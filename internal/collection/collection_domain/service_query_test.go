@@ -21,6 +21,8 @@ package collection_domain
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/collection/collection_dto"
 )
 
@@ -36,9 +38,7 @@ func TestApplyQueryOptions(t *testing.T) {
 	t.Run("NoFiltersNoLocale", func(t *testing.T) {
 		options := &collection_dto.FetchOptions{Filters: map[string]any{}}
 		result := service.applyQueryOptions(items, options)
-		if len(result) != 3 {
-			t.Errorf("expected 3 items, got %d", len(result))
-		}
+		assert.Len(t, result, 3)
 	})
 
 	t.Run("WithLocaleFilter", func(t *testing.T) {
@@ -47,9 +47,7 @@ func TestApplyQueryOptions(t *testing.T) {
 			Filters: map[string]any{},
 		}
 		result := service.applyQueryOptions(items, options)
-		if len(result) != 2 {
-			t.Errorf("expected 2 en items, got %d", len(result))
-		}
+		assert.Len(t, result, 2, "expected 2 en items")
 	})
 
 	t.Run("WithSorting", func(t *testing.T) {
@@ -61,12 +59,8 @@ func TestApplyQueryOptions(t *testing.T) {
 			},
 		}
 		result := service.applyQueryOptions(items, options)
-		if len(result) != 3 {
-			t.Fatalf("expected 3 items, got %d", len(result))
-		}
-		if result[0].Metadata["title"] != "Gamma" {
-			t.Errorf("expected first item 'Gamma' (desc sort), got %v", result[0].Metadata["title"])
-		}
+		require.Len(t, result, 3)
+		assert.Equal(t, "Gamma", result[0].Metadata["title"], "expected first item 'Gamma' (desc sort)")
 	})
 
 	t.Run("WithPagination", func(t *testing.T) {
@@ -79,18 +73,14 @@ func TestApplyQueryOptions(t *testing.T) {
 			},
 		}
 		result := service.applyQueryOptions(items, options)
-		if len(result) != 2 {
-			t.Errorf("expected 2 items (page 1, size 2), got %d", len(result))
-		}
+		assert.Len(t, result, 2, "expected 2 items (page 1, size 2)")
 	})
 }
 
 func TestConvertToPointerSlice(t *testing.T) {
 	t.Run("Empty", func(t *testing.T) {
 		result := convertToPointerSlice(nil)
-		if len(result) != 0 {
-			t.Errorf("expected empty, got %d", len(result))
-		}
+		assert.Empty(t, result)
 	})
 
 	t.Run("Multiple", func(t *testing.T) {
@@ -99,33 +89,25 @@ func TestConvertToPointerSlice(t *testing.T) {
 			{ID: "2"},
 		}
 		result := convertToPointerSlice(items)
-		if len(result) != 2 {
-			t.Fatalf("expected 2, got %d", len(result))
-		}
-		if result[0].ID != "1" || result[1].ID != "2" {
-			t.Error("pointer values do not match originals")
-		}
+		require.Len(t, result, 2)
+		assert.Equal(t, "1", result[0].ID, "pointer values do not match originals")
+		assert.Equal(t, "2", result[1].ID, "pointer values do not match originals")
 	})
 }
 
 func TestConvertToValueSlice(t *testing.T) {
 	t.Run("Empty", func(t *testing.T) {
 		result := convertToValueSlice(nil)
-		if len(result) != 0 {
-			t.Errorf("expected empty, got %d", len(result))
-		}
+		assert.Empty(t, result)
 	})
 
 	t.Run("Multiple", func(t *testing.T) {
 		a := collection_dto.ContentItem{ID: "a"}
 		b := collection_dto.ContentItem{ID: "b"}
 		result := convertToValueSlice([]*collection_dto.ContentItem{&a, &b})
-		if len(result) != 2 {
-			t.Fatalf("expected 2, got %d", len(result))
-		}
-		if result[0].ID != "a" || result[1].ID != "b" {
-			t.Error("value copies do not match originals")
-		}
+		require.Len(t, result, 2)
+		assert.Equal(t, "a", result[0].ID, "value copies do not match originals")
+		assert.Equal(t, "b", result[1].ID, "value copies do not match originals")
 	})
 }
 
@@ -138,23 +120,17 @@ func TestApplyLocaleFilter(t *testing.T) {
 
 	t.Run("EmptyLocale", func(t *testing.T) {
 		result := applyLocaleFilter(items, "")
-		if len(result) != 3 {
-			t.Errorf("expected all 3 items, got %d", len(result))
-		}
+		assert.Len(t, result, 3, "expected all 3 items")
 	})
 
 	t.Run("Matching", func(t *testing.T) {
 		result := applyLocaleFilter(items, "en")
-		if len(result) != 2 {
-			t.Errorf("expected 2 en items, got %d", len(result))
-		}
+		assert.Len(t, result, 2, "expected 2 en items")
 	})
 
 	t.Run("NoMatch", func(t *testing.T) {
 		result := applyLocaleFilter(items, "de")
-		if len(result) != 0 {
-			t.Errorf("expected 0 items, got %d", len(result))
-		}
+		assert.Empty(t, result)
 	})
 }
 
@@ -166,16 +142,12 @@ func TestApplyCustomFilters(t *testing.T) {
 
 	t.Run("NoKey", func(t *testing.T) {
 		result := applyCustomFilters(items, map[string]any{})
-		if len(result) != 2 {
-			t.Errorf("expected 2 items unchanged, got %d", len(result))
-		}
+		assert.Len(t, result, 2, "expected 2 items unchanged")
 	})
 
 	t.Run("WrongType", func(t *testing.T) {
 		result := applyCustomFilters(items, map[string]any{"_filterGroup": "not-a-filter"})
-		if len(result) != 2 {
-			t.Errorf("expected 2 items unchanged, got %d", len(result))
-		}
+		assert.Len(t, result, 2, "expected 2 items unchanged")
 	})
 
 	t.Run("Valid", func(t *testing.T) {
@@ -186,9 +158,7 @@ func TestApplyCustomFilters(t *testing.T) {
 			},
 		}
 		result := applyCustomFilters(items, map[string]any{"_filterGroup": fg})
-		if len(result) != 1 {
-			t.Errorf("expected 1 published item, got %d", len(result))
-		}
+		assert.Len(t, result, 1, "expected 1 published item")
 	})
 }
 
@@ -204,25 +174,19 @@ func TestApplySorting(t *testing.T) {
 	t.Run("NoKey", func(t *testing.T) {
 		items := makeItems()
 		applySorting(items, map[string]any{})
-		if items[0].Metadata["title"] != "Banana" {
-			t.Error("expected items unchanged when no _sort key")
-		}
+		assert.Equal(t, "Banana", items[0].Metadata["title"], "expected items unchanged when no _sort key")
 	})
 
 	t.Run("WrongType", func(t *testing.T) {
 		items := makeItems()
 		applySorting(items, map[string]any{"_sort": "not-a-slice"})
-		if items[0].Metadata["title"] != "Banana" {
-			t.Error("expected items unchanged for wrong _sort type")
-		}
+		assert.Equal(t, "Banana", items[0].Metadata["title"], "expected items unchanged for wrong _sort type")
 	})
 
 	t.Run("EmptyOptions", func(t *testing.T) {
 		items := makeItems()
 		applySorting(items, map[string]any{"_sort": []collection_dto.SortOption{}})
-		if items[0].Metadata["title"] != "Banana" {
-			t.Error("expected items unchanged for empty sort options")
-		}
+		assert.Equal(t, "Banana", items[0].Metadata["title"], "expected items unchanged for empty sort options")
 	})
 
 	t.Run("Valid", func(t *testing.T) {
@@ -232,9 +196,7 @@ func TestApplySorting(t *testing.T) {
 				{Field: "title", Order: collection_dto.SortAsc},
 			},
 		})
-		if items[0].Metadata["title"] != "Apple" {
-			t.Errorf("expected first item 'Apple' after asc sort, got %v", items[0].Metadata["title"])
-		}
+		assert.Equal(t, "Apple", items[0].Metadata["title"], "expected first item 'Apple' after asc sort")
 	})
 }
 
@@ -248,16 +210,12 @@ func TestApplyPagination(t *testing.T) {
 
 	t.Run("NoKey", func(t *testing.T) {
 		result := applyPagination(items, map[string]any{})
-		if len(result) != 4 {
-			t.Errorf("expected 4 items, got %d", len(result))
-		}
+		assert.Len(t, result, 4)
 	})
 
 	t.Run("WrongType", func(t *testing.T) {
 		result := applyPagination(items, map[string]any{"_pagination": 42})
-		if len(result) != 4 {
-			t.Errorf("expected 4 items unchanged, got %d", len(result))
-		}
+		assert.Len(t, result, 4, "expected 4 items unchanged")
 	})
 
 	t.Run("Valid", func(t *testing.T) {
@@ -267,8 +225,6 @@ func TestApplyPagination(t *testing.T) {
 				PageSize: 2,
 			},
 		})
-		if len(result) != 2 {
-			t.Errorf("expected 2 items (page 2 of 4), got %d", len(result))
-		}
+		assert.Len(t, result, 2, "expected 2 items (page 2 of 4)")
 	})
 }

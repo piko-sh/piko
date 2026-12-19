@@ -45,6 +45,7 @@ import (
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/logger/logger_dto"
 	"piko.sh/piko/internal/profiler"
+	"piko.sh/piko/internal/schemagen/schemagen_dto"
 	"piko.sh/piko/internal/seo/seo_domain"
 	"piko.sh/piko/internal/seo/seo_dto"
 	"piko.sh/piko/internal/shutdown"
@@ -72,6 +73,29 @@ const (
 	// //line directives in generated code, so debuggers can set breakpoints in .pk files.
 	envDwarfLineDirectives = "PIKO_DWARF_LINE_DIRECTIVES"
 
+	// envSchemasCompatibility names the variable that selects the schema compatibility mode.
+	envSchemasCompatibility = "PIKO_SCHEMAS_COMPATIBILITY"
+
+	// envSchemasCompatibilityOverride names the variable a piko CLI flag sets to choose the
+	// schema compatibility mode for one invocation. It wins over every option.
+	envSchemasCompatibilityOverride = "PIKO_SCHEMAS_COMPATIBILITY_OVERRIDE"
+
+	// envTypeCacheCompression names the variable that turns type cache compression on or
+	// off.
+	envTypeCacheCompression = "PIKO_TYPE_CACHE_COMPRESSION"
+
+	// envAnnotationCacheCompression names the variable that turns annotation cache
+	// compression on or off.
+	envAnnotationCacheCompression = "PIKO_ANNOTATION_CACHE_COMPRESSION"
+
+	// envAnnotationCacheMaxStringBytes names the variable that limits one string in a
+	// persisted annotation cache entry.
+	envAnnotationCacheMaxStringBytes = "PIKO_ANNOTATION_CACHE_MAX_STRING_BYTES"
+
+	// envAnnotationCacheMaxDepth names the variable that limits the nesting depth of a
+	// persisted annotation cache entry.
+	envAnnotationCacheMaxDepth = "PIKO_ANNOTATION_CACHE_MAX_DEPTH"
+
 	// envPort names the environment variable that supplies the HTTP port unless WithPort
 	// overrides it.
 	envPort = "PIKO_PORT"
@@ -98,6 +122,9 @@ const (
 
 	// GenerateModeSQL runs the querier code generator against registered databases.
 	GenerateModeSQL = bootstrap.GenerateModeSQL
+
+	// GenerateModeSchemas generates only the Go packages defined by Periwinkle schemas.
+	GenerateModeSchemas = bootstrap.GenerateModeSchemas
 
 	// GenerateModeAssets runs annotation to discover template-derived asset requirements,
 	// then builds static assets. Code emission is skipped.
@@ -368,20 +395,19 @@ func (s *SSRServer) WithSymbols(symbolSources ...templater_domain.SymbolExports)
 	}
 }
 
-// Generate produces a Piko build using the two-phase bootstrap process.
+// Generate builds the project for the requested mode.
 //
-// For dev-i mode, this also builds the daemon infrastructure to set up routes on the
-// AppRouter, allowing the server to serve requests immediately after generation
-// completes. The daemon is not started; use Run to actually start serving HTTP requests.
+// The dev-i mode prepares the interpreter and routes. Call Run to start the HTTP server.
 //
 // Takes runMode (string) which specifies the execution mode for the build.
 //
-// Returns error when configuration bootstrap fails, interpreter provider is missing for
-// dev-i mode, or the build process fails.
+// Returns error when the mode is invalid, dev-i lacks an interpreter provider, or setup
+// or generation fails.
 func (s *SSRServer) Generate(ctx context.Context, runMode string) error {
 	if !isGenerateMode(runMode) && runMode != RunModeDevInterpreted {
-		return fmt.Errorf("generate mode %q is not one of %q, %q, %q, %q or %q",
-			runMode, GenerateModeAll, GenerateModeManifest, GenerateModeAssets, GenerateModeSQL, RunModeDevInterpreted)
+		return fmt.Errorf("generate mode %q is not one of %q, %q, %q, %q, %q or %q",
+			runMode, GenerateModeAll, GenerateModeManifest, GenerateModeAssets, GenerateModeSQL, GenerateModeSchemas,
+			RunModeDevInterpreted)
 	}
 
 	dependencies := &bootstrap.Dependencies{
@@ -1110,14 +1136,14 @@ func isRunMode(mode string) bool {
 	}
 }
 
-// isGenerateMode reports whether mode names a generate mode (all, manifest, assets, sql).
+// isGenerateMode recognises all, manifest, assets, sql and schemas.
 //
 // Takes mode (string) which is the requested generate mode.
 //
 // Returns bool which is true when mode is a generate mode.
 func isGenerateMode(mode string) bool {
 	switch mode {
-	case GenerateModeAll, GenerateModeManifest, GenerateModeAssets, GenerateModeSQL:
+	case GenerateModeAll, GenerateModeManifest, GenerateModeAssets, GenerateModeSQL, GenerateModeSchemas:
 		return true
 	default:
 		return false
@@ -1153,6 +1179,12 @@ func New(opts ...bootstrap.Option) *SSRServer {
 		l.Warn(ctx, "Ignoring an invalid environment variable", logger_domain.Error(err))
 	}
 	opts = append(environmentOptions, opts...)
+	overrideOptions, err := environmentOverrideOptions(os.Getenv)
+	if err != nil {
+		ctx, l := logger_domain.From(context.Background(), log)
+		l.Warn(ctx, "Ignoring an invalid environment variable", logger_domain.Error(err))
+	}
+	opts = append(opts, overrideOptions...)
 	server := SSRServer{}
 	server.AppRouter = chi.NewRouter()
 	server.options = opts
@@ -1373,7 +1405,91 @@ func environmentDefaultOptions(lookup func(string) string) ([]bootstrap.Option, 
 			options = append(options, bootstrap.WithExperimentalDwarfLineDirectives(enabled))
 		}
 	}
+
+	options, problems = appendSchemaCompatibility(options, problems, lookup, envSchemasCompatibility)
+	options, problems = appendCacheEnvironmentOptions(options, problems, lookup)
 	return options, errors.Join(problems...)
+}
+
+// environmentOverrideOptions reads the variables that a piko CLI flag sets for one
+// invocation. They are applied after every explicit option, so the flag wins.
+//
+// Takes lookup (func(string) string) which reads an environment variable.
+//
+// Returns []bootstrap.Option which holds the overrides.
+// Returns error which wraps errInvalidEnvironmentValue for a malformed variable.
+func environmentOverrideOptions(lookup func(string) string) ([]bootstrap.Option, error) {
+	options, problems := appendSchemaCompatibility(nil, nil, lookup, envSchemasCompatibilityOverride)
+	return options, errors.Join(problems...)
+}
+
+// appendSchemaCompatibility appends the schema compatibility mode a variable names.
+//
+// Takes options ([]bootstrap.Option) which receives the option.
+// Takes problems ([]error) which receives a parse failure.
+// Takes lookup (func(string) string) which reads an environment variable.
+// Takes name (string) which names the variable.
+//
+// Returns []bootstrap.Option which holds options with the mode appended when set.
+// Returns []error which holds problems with any parse failure appended.
+func appendSchemaCompatibility(options []bootstrap.Option, problems []error, lookup func(string) string, name string) ([]bootstrap.Option, []error) {
+	rawMode := strings.TrimSpace(lookup(name))
+	if rawMode == "" {
+		return options, problems
+	}
+	mode, err := schemagen_dto.ParseCompatibilityMode(rawMode)
+	if err != nil {
+		return options, append(problems, fmt.Errorf("%w: %s: %w", errInvalidEnvironmentValue, name, err))
+	}
+	return append(options, bootstrap.WithSchemaCompatibilityMode(mode)), problems
+}
+
+// appendCacheEnvironmentOptions appends the cache settings the environment supplies.
+//
+// Takes options ([]bootstrap.Option) which receives the options.
+// Takes problems ([]error) which receives parse failures.
+// Takes lookup (func(string) string) which reads an environment variable.
+//
+// Returns []bootstrap.Option which holds options with the cache settings appended.
+// Returns []error which holds problems with any parse failures appended.
+func appendCacheEnvironmentOptions(options []bootstrap.Option, problems []error, lookup func(string) string) ([]bootstrap.Option, []error) {
+	for _, variable := range []struct {
+		apply func(bool) bootstrap.Option
+		name  string
+	}{
+		{apply: bootstrap.WithTypeCacheCompression, name: envTypeCacheCompression},
+		{apply: bootstrap.WithAnnotationCacheCompression, name: envAnnotationCacheCompression},
+	} {
+		raw := strings.TrimSpace(lookup(variable.name))
+		if raw == "" {
+			continue
+		}
+		enabled, err := strconv.ParseBool(raw)
+		if err != nil {
+			problems = append(problems, fmt.Errorf("%w: %s=%q is not a boolean: %w", errInvalidEnvironmentValue, variable.name, raw, err))
+			continue
+		}
+		options = append(options, variable.apply(enabled))
+	}
+	for _, variable := range []struct {
+		apply func(int) bootstrap.Option
+		name  string
+	}{
+		{apply: bootstrap.WithAnnotationCacheMaxStringBytes, name: envAnnotationCacheMaxStringBytes},
+		{apply: bootstrap.WithAnnotationCacheMaxDepth, name: envAnnotationCacheMaxDepth},
+	} {
+		raw := strings.TrimSpace(lookup(variable.name))
+		if raw == "" {
+			continue
+		}
+		value, err := strconv.Atoi(raw)
+		if err != nil || value < 0 {
+			problems = append(problems, fmt.Errorf("%w: %s=%q is not a non-negative number", errInvalidEnvironmentValue, variable.name, raw))
+			continue
+		}
+		options = append(options, variable.apply(value))
+	}
+	return options, problems
 }
 
 // environmentPort reads a TCP port from an environment variable.

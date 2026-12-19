@@ -75,53 +75,51 @@ func TestMockEncoder_EncodeCollection(t *testing.T) {
 	})
 }
 
-func TestMockEncoder_DecodeCollectionItem(t *testing.T) {
+func TestMockEncoder_OpenCollection(t *testing.T) {
 	t.Parallel()
 
-	t.Run("nil DecodeCollectionItemFunc returns zero values", func(t *testing.T) {
+	t.Run("nil OpenCollectionFunc returns an empty collection", func(t *testing.T) {
 		t.Parallel()
 		m := &MockEncoder{}
 
-		meta, content, excerpt, err := m.DecodeCollectionItem([]byte("blob"), "/blog/hello")
+		items, err := m.OpenCollection([]byte("blob"))
 
 		assert.NoError(t, err)
-		assert.Nil(t, meta)
-		assert.Nil(t, content)
-		assert.Nil(t, excerpt)
-		assert.Equal(t, int64(1), m.DecodeCollectionItemCallCount.Load())
+		assert.Zero(t, items.Len())
+		assert.Equal(t, int64(1), m.OpenCollectionCallCount.Load())
 	})
 
-	t.Run("delegates to DecodeCollectionItemFunc", func(t *testing.T) {
+	t.Run("delegates to OpenCollectionFunc", func(t *testing.T) {
 		t.Parallel()
-		wantMeta := []byte(`{"title":"Hello"}`)
-		wantContent := []byte(`<p>Hello</p>`)
-		wantExcerpt := []byte(`<p>Hello...</p>`)
+		want := collection_dto.EncodedItems{{
+			Slug:       "hello",
+			Metadata:   map[string]any{"title": "Hello"},
+			ContentAST: []byte(`<p>Hello</p>`),
+			ExcerptAST: []byte(`<p>Hello...</p>`),
+		}}
 		m := &MockEncoder{
-			DecodeCollectionItemFunc: func(blob []byte, route string) ([]byte, []byte, []byte, error) {
+			OpenCollectionFunc: func(blob []byte) (collection_dto.EncodedCollection, error) {
 				assert.Equal(t, []byte("blob"), blob)
-				assert.Equal(t, "/blog/hello", route)
-				return wantMeta, wantContent, wantExcerpt, nil
+				return want, nil
 			},
 		}
 
-		meta, content, excerpt, err := m.DecodeCollectionItem([]byte("blob"), "/blog/hello")
+		items, err := m.OpenCollection([]byte("blob"))
 
 		require.NoError(t, err)
-		assert.Equal(t, wantMeta, meta)
-		assert.Equal(t, wantContent, content)
-		assert.Equal(t, wantExcerpt, excerpt)
+		assert.Equal(t, want, items)
 	})
 
-	t.Run("propagates error from DecodeCollectionItemFunc", func(t *testing.T) {
+	t.Run("propagates error from OpenCollectionFunc", func(t *testing.T) {
 		t.Parallel()
 		wantErr := errors.New("decoding failed")
 		m := &MockEncoder{
-			DecodeCollectionItemFunc: func(_ []byte, _ string) ([]byte, []byte, []byte, error) {
-				return nil, nil, nil, wantErr
+			OpenCollectionFunc: func(_ []byte) (collection_dto.EncodedCollection, error) {
+				return nil, wantErr
 			},
 		}
 
-		_, _, _, err := m.DecodeCollectionItem(nil, "")
+		_, err := m.OpenCollection(nil)
 
 		assert.ErrorIs(t, err, wantErr)
 	})
@@ -136,19 +134,17 @@ func TestMockEncoder_ZeroValueIsUsable(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Nil(t, blob)
 
-	meta, content, excerpt, err := m.DecodeCollectionItem(nil, "")
+	items, err := m.OpenCollection(nil)
 	assert.NoError(t, err)
-	assert.Nil(t, meta)
-	assert.Nil(t, content)
-	assert.Nil(t, excerpt)
+	assert.Zero(t, items.Len())
 }
 
 func TestMockEncoder_ConcurrentAccess(t *testing.T) {
 	t.Parallel()
 
 	m := &MockEncoder{
-		EncodeCollectionFunc:     func(_ []collection_dto.ContentItem) ([]byte, error) { return nil, nil },
-		DecodeCollectionItemFunc: func(_ []byte, _ string) ([]byte, []byte, []byte, error) { return nil, nil, nil, nil },
+		EncodeCollectionFunc: func(_ []collection_dto.ContentItem) ([]byte, error) { return nil, nil },
+		OpenCollectionFunc:   func(_ []byte) (collection_dto.EncodedCollection, error) { return collection_dto.EncodedItems(nil), nil },
 	}
 
 	const goroutines = 50
@@ -157,12 +153,12 @@ func TestMockEncoder_ConcurrentAccess(t *testing.T) {
 	for range goroutines {
 		wg.Go(func() {
 			_, _ = m.EncodeCollection(nil)
-			_, _, _, _ = m.DecodeCollectionItem(nil, "")
+			_, _ = m.OpenCollection(nil)
 		})
 	}
 
 	wg.Wait()
 
 	assert.Equal(t, int64(goroutines), m.EncodeCollectionCallCount.Load())
-	assert.Equal(t, int64(goroutines), m.DecodeCollectionItemCallCount.Load())
+	assert.Equal(t, int64(goroutines), m.OpenCollectionCallCount.Load())
 }

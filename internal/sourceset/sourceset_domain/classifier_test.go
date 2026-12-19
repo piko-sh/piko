@@ -43,6 +43,7 @@ func fixtureLayout(e2e bool) sourceset_dto.Layout {
 		Components: "components",
 		Assets:     "lib",
 		I18n:       "locales",
+		Schemas:    "schemas",
 		E2E:        sourceset_dto.E2ELayout{Dir: "e2e", Enabled: e2e},
 	}
 }

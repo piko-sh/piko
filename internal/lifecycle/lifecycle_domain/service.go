@@ -40,7 +40,9 @@ import (
 	"piko.sh/piko/internal/component/component_domain"
 	"piko.sh/piko/internal/component/component_dto"
 	"piko.sh/piko/internal/config"
+	"piko.sh/piko/internal/coordinator/coordinator_domain"
 	"piko.sh/piko/internal/coordinator/coordinator_dto"
+	"piko.sh/piko/internal/limitutil"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/registry/registry_domain"
 	"piko.sh/piko/internal/render/render_domain"
@@ -118,6 +120,15 @@ type lifecycleService struct {
 	// in production mode.
 	devEventNotifier RebuildNotifier
 
+	// schemaRegenerator updates packages on schema changes unless nil.
+	schemaRegenerator SchemaRegenerator
+
+	// diagnosticOutput prints schema diagnostics unless nil.
+	diagnosticOutput coordinator_domain.DiagnosticOutputPort
+
+	// schemaDiagnosticNotifier sends schema diagnostics to browsers unless nil.
+	schemaDiagnosticNotifier SchemaDiagnosticNotifier
+
 	// lifetime is the context the service owns for background rebuild work; beginStopping
 	// cancels it. Built on first use by lifetimeContext.
 	lifetime context.Context
@@ -132,9 +143,6 @@ type lifecycleService struct {
 	// stopChan signals goroutines to stop; closed by Stop.
 	stopChan chan struct{}
 
-	// unsubscribe cancels the build notification subscription; nil if not subscribed.
-	unsubscribe func()
-
 	// classifier caches source classification rules for the resolver's current module name.
 	classifier atomic.Pointer[moduleClassifier]
 
@@ -148,13 +156,19 @@ type lifecycleService struct {
 	// cancelLifetime cancels lifetime.
 	cancelLifetime context.CancelCauseFunc
 
-	// websiteConfig provides theme/font/favicon metadata for theme building.
-	websiteConfig config.WebsiteConfig
+	// unsubscribe cancels the build notification subscription, or is nil when inactive.
+	unsubscribe func()
+
+	// echoes tracks recent generated writes to avoid duplicate rebuilds.
+	echoes generatedEchoes
 
 	// pathsConfig holds the resolved source directory paths for this lifecycle instance. All
 	// fields are value types; pointer-to-value conversion is performed in the bootstrap
 	// layer.
 	pathsConfig LifecyclePathsConfig
+
+	// websiteConfig supplies the theme, font and favicon settings.
+	websiteConfig config.WebsiteConfig
 
 	// externalComponents holds component definitions from WithComponents() that need module
 	// resolution at build time.
@@ -165,6 +179,12 @@ type lifecycleService struct {
 
 	// entryPoints holds the discovered package entry points; protected by mu.
 	entryPoints []annotator_dto.EntryPoint
+
+	// schemaReloader runs schema regeneration off the watch loop with concurrency 1.
+	schemaReloader schemaReloadRunner
+
+	// schemaRegenerationTimeout limits one regeneration.
+	schemaRegenerationTimeout time.Duration
 
 	// rebuildWG tracks in-flight targeted rebuild goroutines so Stop can wait for them to
 	// drain before returning.
@@ -242,6 +262,15 @@ type LifecycleServiceDependencies struct {
 	// production mode.
 	DevEventNotifier RebuildNotifier
 
+	// SchemaRegenerator handles schema reloads when set.
+	SchemaRegenerator SchemaRegenerator
+
+	// DiagnosticOutput prints schema diagnostics in the terminal when set.
+	DiagnosticOutput coordinator_domain.DiagnosticOutputPort
+
+	// SchemaDiagnosticNotifier sends schema diagnostics to connected browsers when set.
+	SchemaDiagnosticNotifier SchemaDiagnosticNotifier
+
 	// StyleDependencies identifies the components to rebuild after a stylesheet edit when
 	// builds are enabled.
 	StyleDependencies StyleDependencyRecord
@@ -277,6 +306,9 @@ type LifecycleServiceDependencies struct {
 	// WebsiteConfig provides theme/font/favicon metadata for the lifecycle service's theme
 	// rebuild step.
 	WebsiteConfig config.WebsiteConfig
+
+	// SchemaReloadLimits bounds schema regeneration in the development watcher.
+	SchemaReloadLimits SchemaReloadLimits
 
 	// ProductionMode reports whether this is a compiled production run, which skips
 	// re-seeding external components from source that is not present in the image.
@@ -339,16 +371,15 @@ func (ls *lifecycleService) Start(ctx context.Context) error {
 	return nil
 }
 
-// Stop shuts down the lifecycle service and releases its resources. It refuses new
-// background rebuilds, cancels the ones running, and waits for them to drain, bounded by
-// rebuildDrainTimeout, before returning.
+// Stop shuts down the file watcher and cancels background rebuilds.
 //
-// Returns error when the file watcher fails to close or when outstanding rebuilds do not
-// drain within the timeout.
+// Shutdown rejects new rebuilds, discards queued schema changes and waits up to
+// rebuildDrainTimeout for outstanding work.
 //
-// Concurrency: idempotent via sync.Once; awaits the rebuild WaitGroup under a
-// context-bounded drain timeout. No work is added to the WaitGroup once stopping has
-// begun, so the wait cannot race an Add.
+// Returns error if the watcher fails to close or the wait ends early.
+//
+// Concurrency: Shutdown runs once. Concurrent callers wait for it to finish.
+// Only the caller that performs shutdown receives any shutdown error.
 func (ls *lifecycleService) Stop(ctx context.Context) error {
 	ctx, span, l := log.Span(ctx, "LifecycleService.Stop")
 	defer span.End()
@@ -368,6 +399,7 @@ func (ls *lifecycleService) Stop(ctx context.Context) error {
 		}
 
 		ls.targetedRebuildBatcher().stop()
+		ls.schemaReloader.clearPending()
 
 		drainCtx, cancel := context.WithTimeoutCause(ctx, rebuildDrainTimeout,
 			fmt.Errorf("targeted rebuild drain exceeded %s", rebuildDrainTimeout))
@@ -711,44 +743,50 @@ func NewLifecycleService(dependencies *LifecycleServiceDependencies) LifecycleSe
 	}
 
 	return &lifecycleService{
-		pathsConfig:             dependencies.PathsConfig,
-		websiteConfig:           dependencies.WebsiteConfig,
-		watcherAdapter:          dependencies.WatcherAdapter,
-		productionMode:          dependencies.ProductionMode,
-		registryBlobsReadOnly:   dependencies.RegistryBlobsReadOnly,
-		registryService:         dependencies.RegistryService,
-		coordinatorService:      dependencies.CoordinatorService,
-		resolver:                dependencies.Resolver,
-		renderRegistryPort:      dependencies.RenderRegistryPort,
-		renderer:                dependencies.Renderer,
-		fs:                      fileSystem,
-		clock:                   clk,
-		assetPipeline:           dependencies.AssetPipeline,
-		interpretedOrchestrator: dependencies.InterpretedOrchestrator,
-		devEventNotifier:        dependencies.DevEventNotifier,
-		publisher:               dependencies.Publisher,
-		generations:             generationWatermark{},
-		classifier:              atomic.Pointer[moduleClassifier]{},
-		fullRecoveryPending:     atomic.Bool{},
-		artefactReconciler:      dependencies.ArtefactReconciler,
-		componentRegistry:       dependencies.ComponentRegistry,
-		externalComponents:      dependencies.ExternalComponents,
-		captchaService:          dependencies.CaptchaService,
-		stopChan:                make(chan struct{}),
-		unsubscribe:             nil,
-		entryPoints:             nil,
-		initialEntryPoints:      dependencies.InitialEntryPoints,
-		mu:                      sync.RWMutex{},
-		stopOnce:                sync.Once{},
-		gcTimer:                 nil,
-		styleDependencies:       dependencies.StyleDependencies,
-		rebuildWG:               sync.WaitGroup{},
-		targetedRebuilds:        nil,
-		targetedRebuildsOnce:    sync.Once{},
-		lifetime:                nil,
-		cancelLifetime:          nil,
-		lifetimeOnce:            sync.Once{},
-		spawnMu:                 sync.Mutex{},
-		stopping:                false,
+		pathsConfig:               dependencies.PathsConfig,
+		websiteConfig:             dependencies.WebsiteConfig,
+		watcherAdapter:            dependencies.WatcherAdapter,
+		productionMode:            dependencies.ProductionMode,
+		registryBlobsReadOnly:     dependencies.RegistryBlobsReadOnly,
+		registryService:           dependencies.RegistryService,
+		coordinatorService:        dependencies.CoordinatorService,
+		resolver:                  dependencies.Resolver,
+		renderRegistryPort:        dependencies.RenderRegistryPort,
+		renderer:                  dependencies.Renderer,
+		fs:                        fileSystem,
+		clock:                     clk,
+		assetPipeline:             dependencies.AssetPipeline,
+		interpretedOrchestrator:   dependencies.InterpretedOrchestrator,
+		devEventNotifier:          dependencies.DevEventNotifier,
+		schemaRegenerator:         dependencies.SchemaRegenerator,
+		diagnosticOutput:          dependencies.DiagnosticOutput,
+		schemaDiagnosticNotifier:  dependencies.SchemaDiagnosticNotifier,
+		echoes:                    newGeneratedEchoes(dependencies.SchemaReloadLimits),
+		schemaReloader:            newSchemaReloadRunner(dependencies.SchemaReloadLimits),
+		schemaRegenerationTimeout: limitutil.PositiveOr(dependencies.SchemaReloadLimits.RegenerationTimeout, defaultSchemaRegenerationTimeout),
+		publisher:                 dependencies.Publisher,
+		generations:               generationWatermark{},
+		classifier:                atomic.Pointer[moduleClassifier]{},
+		fullRecoveryPending:       atomic.Bool{},
+		artefactReconciler:        dependencies.ArtefactReconciler,
+		componentRegistry:         dependencies.ComponentRegistry,
+		externalComponents:        dependencies.ExternalComponents,
+		captchaService:            dependencies.CaptchaService,
+		stopChan:                  make(chan struct{}),
+		unsubscribe:               nil,
+		entryPoints:               nil,
+		initialEntryPoints:        dependencies.InitialEntryPoints,
+		mu:                        sync.RWMutex{},
+		stopOnce:                  sync.Once{},
+		gcTimer:                   nil,
+		styleDependencies:         dependencies.StyleDependencies,
+		rebuildWG:                 sync.WaitGroup{},
+		targetedRebuilds:          nil,
+		targetedRebuildsOnce:      sync.Once{},
+		lifetime:                  nil,
+		cancelLifetime:            nil,
+		lifetimeOnce:              sync.Once{},
+		spawnMu:                   sync.Mutex{},
+		stopping:                  false,
 	}
 }

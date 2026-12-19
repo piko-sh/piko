@@ -170,7 +170,7 @@ func TestPrepareQuerierStatements_AFailedPrepareStopsStartUp(t *testing.T) {
 	t.Parallel()
 
 	database, _ := openCountingDB(t)
-	prepareErr := errors.New("no such column: data_fbs")
+	prepareErr := errors.New("no such column: data_pwk")
 	failing := func(context.Context, *sql.DB) (*registrydb.PreparedDBTX, error) {
 		return nil, prepareErr
 	}

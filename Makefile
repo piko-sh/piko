@@ -251,6 +251,11 @@ go-mod-upgrade-dry: ## Report available dependency upgrades without applying the
 go-mod-major: ## List available major version upgrades across all go.mod files
 	@$(HACK_DIR)/go/mod-major.sh
 
+.PHONY: go-mod-drop
+go-mod-drop: ## Remove MODULE from every go.mod and go.sum (DRY_RUN=1 to preview)
+	@test -n "$(MODULE)" || { echo "usage: make go-mod-drop MODULE=<module path> [DRY_RUN=1]"; exit 1; }
+	@$(HACK_DIR)/go/drop-dependency.sh $(if $(DRY_RUN),--dry-run) $(MODULE)
+
 .PHONY: go-mod-verify
 go-mod-verify: ## Verify go.mod files are tidy
 	@$(HACK_DIR)/go/mod-verify.sh
@@ -274,8 +279,12 @@ verify-generated: ## Check generated files, the frontend bundle and golden tests
 	@$(HACK_DIR)/verify/generated.sh
 
 .PHONY: verify-generated-fast
-verify-generated-fast: ## Check interpreter symbols, diagnostics docs and DAL code
+verify-generated-fast: ## Check generated files and schema compatibility
 	@$(HACK_DIR)/verify/generated.sh --fast
+
+.PHONY: verify-schema-compat
+verify-schema-compat: ## Check for breaking Periwinkle schema changes
+	@$(HACK_DIR)/verify/schema-compat.sh
 
 .PHONY: verify-frontend-bundle
 verify-frontend-bundle: ## Check the embedded bundle against a fresh frontend build
@@ -284,7 +293,7 @@ verify-frontend-bundle: ## Check the embedded bundle against a fresh frontend bu
 ##@ Analysis
 
 .PHONY: cloc
-CLOC_OPTS := --vcs=git --quiet --exclude-dir=testdata,examples,ast_schema_gen,collection_schema_gen,pagecontract_schema_gen,i18n_schema_gen,inspector_schema_gen,registry_schema_gen,search_schema_gen
+CLOC_OPTS := --vcs=git --quiet --exclude-dir=testdata,examples --not-match-d='_pwk$$'
 
 cloc: ## Count lines of code
 	@echo "=== Source ==="
@@ -302,12 +311,8 @@ cloc: ## Count lines of code
 ##@ Tools
 
 .PHONY: tools-download
-tools-download: ## Download all required tools (flatc, protoc)
+tools-download: ## Download protoc and the pinned Periwinkle CLI
 	@$(HACK_DIR)/tools/download.sh
-
-.PHONY: tools-flatc
-tools-flatc: ## Download flatc (FlatBuffers compiler)
-	@$(HACK_DIR)/tools/flatc.sh
 
 .PHONY: tools-protoc
 tools-protoc: ## Download protoc (Protocol Buffers compiler)
@@ -316,7 +321,7 @@ tools-protoc: ## Download protoc (Protocol Buffers compiler)
 ##@ Generate
 
 .PHONY: generate-all
-generate-all: ## Run all code generators (dal, flatc, protoc, qt, interp symbols, diagnostics docs)
+generate-all: ## Run all code generators
 	@$(HACK_DIR)/generate/all.sh
 
 .PHONY: generate-dal
@@ -327,9 +332,13 @@ generate-dal: ## Generate Go code from SQL using generate_dal
 generate-dal-validate: ## Validate generated DAL code is up to date
 	@$(HACK_DIR)/generate/dal.sh --validate
 
-.PHONY: generate-flatc
-generate-flatc: ## Generate Go code from FlatBuffers schemas
-	@$(HACK_DIR)/generate/flatc.sh
+.PHONY: generate-periwinkle
+generate-periwinkle: ## Generate Go code from Periwinkle schemas
+	@$(HACK_DIR)/generate/periwinkle.sh
+
+.PHONY: generate-periwinkle-check
+generate-periwinkle-check: ## Check Go code generated from Periwinkle schemas is up to date
+	@$(HACK_DIR)/generate/periwinkle.sh --check
 
 .PHONY: generate-protoc
 generate-protoc: ## Generate Go code from Protocol Buffers

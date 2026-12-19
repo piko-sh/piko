@@ -48,6 +48,7 @@ intellijPlatform {
             - CSS language injection in style blocks
             - TypeScript injection in JavaScript script blocks
             - LSP support for template blocks
+            - Periwinkle schema (.pwk) file type with diagnostics from the Piko LSP
         """.trimIndent()
     }
 

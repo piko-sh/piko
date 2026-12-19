@@ -29,7 +29,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 	"text/template"
@@ -48,6 +47,7 @@ import (
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/render/render_domain"
 	"piko.sh/piko/internal/shutdown"
+	"piko.sh/piko/internal/testutil"
 	browserpkg "piko.sh/piko/wdk/browser"
 	"piko.sh/piko/wdk/logger"
 	"piko.sh/safedisk"
@@ -257,10 +257,7 @@ func (h *layouterHarness) buildServer() error {
 		return fmt.Errorf("reading go.mod: %w", err)
 	}
 
-	goModString := string(goModContent)
-	replacePattern := regexp.MustCompile(`replace piko\.sh/piko => \.\./[^\n]+`)
-	updatedGoModContent := replacePattern.ReplaceAllString(goModString,
-		fmt.Sprintf("replace piko.sh/piko => %s", pikoProjectRoot))
+	updatedGoModContent := testutil.PinLocalReplaces(string(goModContent), pikoProjectRoot)
 
 	if err := os.WriteFile(goModPath, []byte(updatedGoModContent), 0644); err != nil {
 		return fmt.Errorf("updating go.mod: %w", err)

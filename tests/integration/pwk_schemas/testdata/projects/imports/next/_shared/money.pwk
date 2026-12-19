@@ -1,0 +1,8 @@
+package shared
+
+schema money
+
+type Money struct {
+    Units uint32
+    Cents uint32
+}

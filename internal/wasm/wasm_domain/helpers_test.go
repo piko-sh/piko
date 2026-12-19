@@ -707,11 +707,12 @@ func (c *trackingConsole) Warn(_ string, _ ...any)  { c.calls["warn"]++ }
 func (c *trackingConsole) Error(_ string, _ ...any) { c.calls["error"]++ }
 
 func TestTypeDataToResponse(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	t.Run("extracts types functions and imports from matching module", func(t *testing.T) {
 		t.Parallel()
-		data := &inspector_dto.TypeData{
+		data := stdlibTypesOf(&inspector_dto.TypeData{
 			Packages: map[string]*inspector_dto.Package{
 				"mymodule/pkg": {
 					Path: "mymodule/pkg",
@@ -741,9 +742,9 @@ func TestTypeDataToResponse(t *testing.T) {
 					},
 				},
 			},
-		}
+		})
 
-		response := typeDataToResponse(data, "mymodule")
+		response := typeDataToResponse(ctx, data.Packages(), "mymodule")
 		assert.Len(t, response.Types, 1)
 		assert.Equal(t, "MyType", response.Types[0].Name)
 		assert.Len(t, response.Functions, 1)
@@ -754,10 +755,10 @@ func TestTypeDataToResponse(t *testing.T) {
 
 	t.Run("empty data returns empty response", func(t *testing.T) {
 		t.Parallel()
-		data := &inspector_dto.TypeData{
+		data := stdlibTypesOf(&inspector_dto.TypeData{
 			Packages: map[string]*inspector_dto.Package{},
-		}
-		response := typeDataToResponse(data, "mymodule")
+		})
+		response := typeDataToResponse(ctx, data.Packages(), "mymodule")
 		assert.Empty(t, response.Types)
 		assert.Empty(t, response.Functions)
 		assert.Empty(t, response.Imports)
@@ -922,12 +923,12 @@ func TestAppendStdlibPackageCompletions(t *testing.T) {
 
 	t.Run("adds package completions", func(t *testing.T) {
 		t.Parallel()
-		data := &inspector_dto.TypeData{
+		data := stdlibTypesOf(&inspector_dto.TypeData{
 			Packages: map[string]*inspector_dto.Package{
 				"fmt":  {Path: "fmt"},
 				"time": {Path: "time"},
 			},
-		}
+		})
 		items := appendStdlibPackageCompletions(nil, data)
 		assert.Len(t, items, 2)
 		for _, item := range items {
@@ -971,24 +972,25 @@ func TestBuildCompletionContext(t *testing.T) {
 }
 
 func TestGetPackageMemberCompletions(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	t.Run("nil stdlibData", func(t *testing.T) {
 		t.Parallel()
-		result := getPackageMemberCompletions("fmt", "", nil)
+		result := getPackageMemberCompletions(ctx, "fmt", "", nil)
 		assert.Nil(t, result)
 	})
 
 	t.Run("package not found", func(t *testing.T) {
 		t.Parallel()
-		data := &inspector_dto.TypeData{Packages: map[string]*inspector_dto.Package{}}
-		result := getPackageMemberCompletions("unknown", "", data)
+		data := stdlibTypesOf(&inspector_dto.TypeData{Packages: map[string]*inspector_dto.Package{}})
+		result := getPackageMemberCompletions(ctx, "unknown", "", data)
 		assert.Nil(t, result)
 	})
 
 	t.Run("returns exported types and functions", func(t *testing.T) {
 		t.Parallel()
-		data := &inspector_dto.TypeData{
+		data := stdlibTypesOf(&inspector_dto.TypeData{
 			Packages: map[string]*inspector_dto.Package{
 				"fmt": {
 					NamedTypes: map[string]*inspector_dto.Type{
@@ -1001,14 +1003,14 @@ func TestGetPackageMemberCompletions(t *testing.T) {
 					},
 				},
 			},
-		}
-		items := getPackageMemberCompletions("fmt", "", data)
+		})
+		items := getPackageMemberCompletions(ctx, "fmt", "", data)
 		assert.Len(t, items, 2)
 	})
 
 	t.Run("filters by prefix case-insensitive", func(t *testing.T) {
 		t.Parallel()
-		data := &inspector_dto.TypeData{
+		data := stdlibTypesOf(&inspector_dto.TypeData{
 			Packages: map[string]*inspector_dto.Package{
 				"fmt": {
 					NamedTypes: map[string]*inspector_dto.Type{
@@ -1021,8 +1023,8 @@ func TestGetPackageMemberCompletions(t *testing.T) {
 					},
 				},
 			},
-		}
-		items := getPackageMemberCompletions("fmt", "str", data)
+		})
+		items := getPackageMemberCompletions(ctx, "fmt", "str", data)
 		assert.Len(t, items, 1)
 		assert.Equal(t, "Stringer", items[0].Label)
 	})
@@ -1031,13 +1033,13 @@ func TestGetPackageMemberCompletions(t *testing.T) {
 func TestExtractImportsFromSource(t *testing.T) {
 	t.Parallel()
 
-	stdlibData := &inspector_dto.TypeData{
+	stdlibData := stdlibTypesOf(&inspector_dto.TypeData{
 		Packages: map[string]*inspector_dto.Package{
 			"fmt":  {Path: "fmt"},
 			"time": {Path: "time"},
 			"os":   {Path: "os"},
 		},
-	}
+	})
 
 	t.Run("single import", func(t *testing.T) {
 		t.Parallel()
@@ -1147,16 +1149,17 @@ func TestFormatFunctionHover(t *testing.T) {
 }
 
 func TestFindStdlibTypeContent(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	t.Run("nil stdlibData", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, findStdlibTypeContent("Time", nil))
+		assert.Empty(t, findStdlibTypeContent(ctx, "Time", nil))
 	})
 
 	t.Run("finds type in stdlib", func(t *testing.T) {
 		t.Parallel()
-		data := &inspector_dto.TypeData{
+		data := stdlibTypesOf(&inspector_dto.TypeData{
 			Packages: map[string]*inspector_dto.Package{
 				"time": {
 					NamedTypes: map[string]*inspector_dto.Type{
@@ -1164,17 +1167,17 @@ func TestFindStdlibTypeContent(t *testing.T) {
 					},
 				},
 			},
-		}
-		result := findStdlibTypeContent("Time", data)
+		})
+		result := findStdlibTypeContent(ctx, "Time", data)
 		assert.Contains(t, result, "Time")
 	})
 
 	t.Run("returns empty for unknown type", func(t *testing.T) {
 		t.Parallel()
-		data := &inspector_dto.TypeData{
+		data := stdlibTypesOf(&inspector_dto.TypeData{
 			Packages: map[string]*inspector_dto.Package{},
-		}
-		assert.Empty(t, findStdlibTypeContent("Unknown", data))
+		})
+		assert.Empty(t, findStdlibTypeContent(ctx, "Unknown", data))
 	})
 }
 

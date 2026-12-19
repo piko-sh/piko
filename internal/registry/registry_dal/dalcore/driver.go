@@ -65,18 +65,18 @@ type Driver interface {
 	// Returns error when the query fails.
 	GetMultipleArtefactLayers(ctx context.Context, artefactIDs []string) ([]ArtefactLayerData, error)
 
-	// ListAllArtefactsData returns the FlatBuffer payloads for every artefact.
+	// ListAllArtefactsData returns the Periwinkle payloads for every artefact.
 	//
-	// Returns [][]byte which are the FlatBuffer payloads.
+	// Returns [][]byte which are the Periwinkle payloads, owned by the caller.
 	// Returns error when the query fails.
 	ListAllArtefactsData(ctx context.Context) ([][]byte, error)
 
-	// ListRecentArtefactsData returns the FlatBuffer payloads for the most recently updated
+	// ListRecentArtefactsData returns the Periwinkle payloads for the most recently updated
 	// artefacts, most recent first.
 	//
 	// Takes limit (int) which caps how many payloads are returned.
 	//
-	// Returns [][]byte which are the FlatBuffer payloads.
+	// Returns [][]byte which are the Periwinkle payloads, owned by the caller.
 	// Returns error when the query fails.
 	ListRecentArtefactsData(ctx context.Context, limit int) ([][]byte, error)
 
@@ -163,6 +163,13 @@ type Driver interface {
 	// Returns bool which reports whether a reference record exists.
 	// Returns error when the query fails.
 	GetBlobRefCount(ctx context.Context, storageKey string) (int, bool, error)
+
+	// GetLatestGCHold returns when the newest blob garbage collection hold was recorded.
+	//
+	// Returns int64 which is the hold time in Unix seconds.
+	// Returns bool which is false when no hold exists.
+	// Returns error when the query fails.
+	GetLatestGCHold(ctx context.Context) (int64, bool, error)
 
 	// PopGCHints returns up to limit garbage-collection hints.
 	//
@@ -383,7 +390,7 @@ type ArtefactLayerData struct {
 	// ReleaseID is the layer's release; empty for the runtime layer.
 	ReleaseID string
 
-	// Data is the layer's FlatBuffer payload.
+	// Data is the layer's Periwinkle payload, owned by the caller.
 	Data []byte
 }
 
@@ -459,8 +466,8 @@ type UpsertArtefactParams struct {
 	// SourcePath is the artefact's source path.
 	SourcePath string
 
-	// DataFbs is the FlatBuffer-encoded artefact payload.
-	DataFbs []byte
+	// DataPwk is the Periwinkle-encoded artefact payload.
+	DataPwk []byte
 
 	// CreatedAt is the creation time in Unix seconds.
 	CreatedAt int64
@@ -581,12 +588,6 @@ type InsertDesiredProfileParams struct {
 	// Priority is the profile priority.
 	Priority string
 
-	// ParamsJSON is the JSON-encoded profile parameters.
-	ParamsJSON string
-
-	// TagsJSON is the JSON-encoded resulting tags.
-	TagsJSON string
-
-	// DependsOnJSON is the JSON-encoded dependency list.
-	DependsOnJSON string
+	// ProfilePwk is the Periwinkle-encoded parameters, resulting tags and dependencies.
+	ProfilePwk []byte
 }

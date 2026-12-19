@@ -1,0 +1,174 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Periwinkle",
+  "scopeName": "source.periwinkle",
+  "patterns": [
+    {
+      "include": "#comment"
+    },
+    {
+      "include": "#attribute"
+    },
+    {
+      "include": "#emit-block"
+    },
+    {
+      "include": "#declaration"
+    },
+    {
+      "include": "#keyword"
+    },
+    {
+      "include": "#builtin-type"
+    },
+    {
+      "include": "#constant"
+    },
+    {
+      "include": "#string"
+    },
+    {
+      "include": "#number"
+    },
+    {
+      "include": "#punctuation"
+    }
+  ],
+  "repository": {
+    "comment": {
+      "name": "comment.line.double-slash.periwinkle",
+      "begin": "//",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.comment.periwinkle"
+        }
+      },
+      "end": "$"
+    },
+    "attribute": {
+      "name": "entity.other.attribute-name.periwinkle",
+      "match": "@[A-Za-z_][A-Za-z0-9_]*"
+    },
+    "declaration": {
+      "patterns": [
+        {
+          "comment": "type Name kind: the declared name is an entity.",
+          "match": "\\b(type)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.type.periwinkle"
+            },
+            "2": {
+              "name": "entity.name.type.periwinkle"
+            }
+          }
+        },
+        {
+          "comment": "package name and schema name headers.",
+          "match": "\\b(package|schema)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.$1.periwinkle"
+            },
+            "2": {
+              "name": "entity.name.namespace.periwinkle"
+            }
+          }
+        }
+      ]
+    },
+    "keyword": {
+      "name": "storage.type.periwinkle",
+      "match": "\\b(record|struct|union|enum|map)\\b"
+    },
+    "builtin-type": {
+      "name": "support.type.builtin.periwinkle",
+      "match": "\\b(bool|byte|string|u?int(8|16|32|64)|float(32|64))\\b"
+    },
+    "constant": {
+      "name": "constant.language.boolean.periwinkle",
+      "match": "\\b(true|false)\\b"
+    },
+    "string": {
+      "name": "string.quoted.double.periwinkle",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "name": "constant.character.escape.periwinkle",
+          "match": "\\\\."
+        }
+      ]
+    },
+    "number": {
+      "patterns": [
+        {
+          "name": "constant.numeric.hex.periwinkle",
+          "match": "\\b0[xX][0-9A-Fa-f_]+\\b"
+        },
+        {
+          "name": "constant.numeric.float.periwinkle",
+          "match": "-?\\b[0-9][0-9_]*\\.[0-9_]+([eE][+-]?[0-9]+)?\\b"
+        },
+        {
+          "name": "constant.numeric.integer.periwinkle",
+          "match": "-?\\b[0-9][0-9_]*\\b"
+        }
+      ]
+    },
+    "punctuation": {
+      "patterns": [
+        {
+          "name": "keyword.operator.optional.periwinkle",
+          "match": "\\?"
+        },
+        {
+          "name": "keyword.operator.assignment.periwinkle",
+          "match": "="
+        }
+      ]
+    },
+    "emit-block": {
+      "comment": "emit { ... } chooses the generated Go APIs. Keys and modes are only keywords inside the block.",
+      "begin": "\\b(emit)\\s*(\\{)",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.other.emit.periwinkle"
+        },
+        "2": {
+          "name": "punctuation.section.block.begin.periwinkle"
+        }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.block.end.periwinkle"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#comment"
+        },
+        {
+          "match": "^\\s*(encoder|builder|views|decode|partial|trusted|identity|verify_on_encode|accessors)\\b",
+          "captures": {
+            "1": {
+              "name": "variable.other.property.emit.periwinkle"
+            }
+          }
+        },
+        {
+          "name": "constant.language.emit-mode.periwinkle",
+          "match": "\\b(full|root|none|all)\\b"
+        },
+        {
+          "include": "#constant"
+        },
+        {
+          "name": "support.constant.accessor.periwinkle",
+          "match": "\\b(pinned|bytes|reference|iter|counts)\\b"
+        }
+      ]
+    }
+  }
+}

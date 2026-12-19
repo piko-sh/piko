@@ -99,6 +99,7 @@ func TestOverrideOptions_PopulateServerConfigOverrides(t *testing.T) {
 		WithSVGProjectRoots("assets", "components/icons"),
 		WithMaxPageBodyBytes(4096),
 		WithI18nSourceDir("i18n"),
+		WithSchemasSourceDir("wire"),
 		WithBaseServePath("/base"),
 		WithPartialServePath("/partials"),
 		WithActionServePath("/actions"),
@@ -123,6 +124,28 @@ func TestOverrideOptions_PopulateServerConfigOverrides(t *testing.T) {
 		WithClientScriptCompileMemoBytes(56),
 		WithCoordinatorShutdownTimeout(7*time.Second),
 		WithManifestMaxBytes(8192),
+		WithASTCacheMaxFrameBytes(1<<20),
+		WithASTCacheMaxPruneEntries(500),
+		WithASTCacheCompression(false),
+		WithI18nManifestMaxBytes(2<<20),
+		WithI18nJSONFileMaxBytes(3<<20),
+		WithSearchIndexMaxBytes(4<<20),
+		WithSearchIndexMaxRecords(5000),
+		WithSearchIndexMaxStrings(600),
+		WithSearchMaxPrefixTerms(70),
+		WithSearchMaxQueryBytes(800),
+		WithSearchMaxQueryTerms(9),
+		WithCollectionMaxBytes(10<<20),
+		WithCollectionMaxItems(1100),
+		WithAnnotationCacheCompression(false),
+		WithAnnotationCacheMaxStringBytes(2048),
+		WithAnnotationCacheMaxDepth(32),
+		WithTaskDataLimits(TaskDataLimits{MaxDataBytes: 1 << 20, MaxConfigBytes: 2048, MaxDataDepth: 16, MaxDataValues: 1000}),
+		WithPersistenceMaxRecordBytes(8<<20),
+		WithRegistryMetadataMaxBytes(9<<20),
+		WithStorageObjectMetadataMaxBytes(12288),
+		WithStorageTransformerChainMaxBytes(1536),
+		WithTypeLoadMaxExportEntryBytes(1<<24),
 		WithTypeCacheMaxBytes(16384),
 		WithTypeCacheMaxEntriesPerModule(3),
 		WithGenerationCommitMaxJournalBytes(4096),
@@ -210,6 +233,7 @@ func TestOverrideOptions_PopulateServerConfigOverrides(t *testing.T) {
 	assert.Equal(t, "assets", *paths.AssetsSourceDir)
 	assert.Equal(t, []string{"assets", "components/icons"}, paths.SVGProjectRoots)
 	assert.Equal(t, "i18n", *paths.I18nSourceDir)
+	assert.Equal(t, "wire", *paths.SchemasSourceDir)
 	assert.Equal(t, "/base", *paths.BaseServePath)
 	assert.Equal(t, "/partials", *paths.PartialServePath)
 	assert.Equal(t, "/actions", *paths.ActionServePath)
@@ -225,6 +249,31 @@ func TestOverrideOptions_PopulateServerConfigOverrides(t *testing.T) {
 	assert.Equal(t, 56, *overrides.Build.ClientScriptCompileMemoBytes)
 	assert.Equal(t, 7, *overrides.Build.CoordinatorShutdownTimeout)
 	assert.Equal(t, 8192, *overrides.Build.ManifestMaxBytes)
+	assert.Equal(t, int64(1<<20), *overrides.Build.ASTCacheMaxFrameBytes)
+	assert.Equal(t, 500, *overrides.Build.ASTCacheMaxPruneEntries)
+	assert.False(t, *overrides.Build.ASTCacheCompression)
+	assert.Equal(t, int64(2<<20), *overrides.Build.I18nManifestMaxBytes)
+	assert.Equal(t, int64(3<<20), *overrides.Build.I18nJSONFileMaxBytes)
+	assert.Equal(t, int64(4<<20), *overrides.Build.SearchIndexMaxBytes)
+	assert.Equal(t, int64(5000), *overrides.Build.SearchIndexMaxRecords)
+	assert.Equal(t, 600, *overrides.Build.SearchIndexMaxStrings)
+	assert.Equal(t, 70, *overrides.Build.SearchMaxPrefixTerms)
+	assert.Equal(t, 800, *overrides.Build.SearchMaxQueryBytes)
+	assert.Equal(t, 9, *overrides.Build.SearchMaxQueryTerms)
+	assert.Equal(t, int64(10<<20), *overrides.Build.CollectionMaxBytes)
+	assert.Equal(t, 1100, *overrides.Build.CollectionMaxItems)
+	assert.False(t, *overrides.Build.AnnotationCacheCompression)
+	assert.Equal(t, 2048, *overrides.Build.AnnotationCacheMaxStringBytes)
+	assert.Equal(t, 32, *overrides.Build.AnnotationCacheMaxDepth)
+	assert.Equal(t, int64(1<<20), *overrides.Build.TaskDataMaxBytes)
+	assert.Equal(t, int64(2048), *overrides.Build.TaskConfigMaxBytes)
+	assert.Equal(t, 16, *overrides.Build.TaskDataMaxDepth)
+	assert.Equal(t, 1000, *overrides.Build.TaskDataMaxValues)
+	assert.Equal(t, int64(8<<20), *overrides.Build.PersistenceMaxRecordBytes)
+	assert.Equal(t, int64(9<<20), *overrides.Build.RegistryMetadataMaxBytes)
+	assert.Equal(t, int64(12288), *overrides.Build.StorageObjectMetadataMaxBytes)
+	assert.Equal(t, int64(1536), *overrides.Build.StorageTransformerChainMaxBytes)
+	assert.Equal(t, int64(1<<24), *overrides.Build.TypeLoadMaxExportEntryBytes)
 	assert.Equal(t, 16384, *overrides.Build.TypeCacheMaxBytes)
 	assert.Equal(t, 3, *overrides.Build.TypeCacheMaxEntriesPerModule)
 	assert.Equal(t, int64(4096), *overrides.Build.GenerationCommitMaxJournalBytes)

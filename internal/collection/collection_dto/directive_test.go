@@ -45,8 +45,8 @@ func TestDirectiveIdentity(t *testing.T) {
 	t.Parallel()
 
 	testCases := []struct {
-		name   string
 		change func(directive *CollectionDirectiveInfo)
+		name   string
 	}{
 		{name: "the cache configuration", change: func(directive *CollectionDirectiveInfo) { directive.CacheConfig.TTL = 120 }},
 		{name: "the cache tags", change: func(directive *CollectionDirectiveInfo) { directive.CacheConfig.Tags = []string{"news"} }},

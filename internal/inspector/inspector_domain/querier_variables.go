@@ -19,6 +19,8 @@
 package inspector_domain
 
 import (
+	"context"
+
 	"piko.sh/piko/internal/inspector/inspector_dto"
 )
 
@@ -34,19 +36,20 @@ import (
 // Returns *inspector_dto.Variable which contains the variable's information, or nil if
 // the variable cannot be found.
 func (ti *TypeQuerier) FindPackageVariable(
+	ctx context.Context,
 	pkgAlias, varName, importerPackagePath, importerFilePath string,
 ) *inspector_dto.Variable {
 	exportedVarName := ToExportedName(varName)
-	if ti.typeData == nil || ti.typeData.Packages == nil {
+	if ti.packages == nil {
 		return nil
 	}
 
-	targetPackagePath, pathFound := ti.resolvePackagePath(pkgAlias, importerPackagePath, importerFilePath)
+	targetPackagePath, pathFound := ti.resolvePackagePath(ctx, pkgAlias, importerPackagePath, importerFilePath)
 	if !pathFound {
 		return nil
 	}
 
-	targetPackage, targetPackageFound := ti.typeData.Packages[targetPackagePath]
+	targetPackage, targetPackageFound := ti.packages.Lookup(ctx, targetPackagePath)
 	if !targetPackageFound {
 		return nil
 	}
@@ -75,9 +78,10 @@ func (ti *TypeQuerier) FindPackageVariable(
 // Returns string which is the type string of the variable, or empty string if the
 // variable is not found.
 func (ti *TypeQuerier) FindPackageVariableType(
+	ctx context.Context,
 	pkgAlias, varName, importerPackagePath, importerFilePath string,
 ) string {
-	variable := ti.FindPackageVariable(pkgAlias, varName, importerPackagePath, importerFilePath)
+	variable := ti.FindPackageVariable(ctx, pkgAlias, varName, importerPackagePath, importerFilePath)
 	if variable != nil {
 		return variable.TypeString
 	}

@@ -19,6 +19,7 @@
 package inspector_domain
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -56,6 +57,7 @@ const (
 
 	// importAliasQuote is the double quote placed around import aliases in debug output.
 	importAliasQuote = `"`
+
 	// estimatedLinesPerFileImports is the guessed number of output lines for each file's
 	// imports, used to pre-size the line slice.
 	estimatedLinesPerFileImports = 3
@@ -92,23 +94,18 @@ type DumpOptions struct {
 //
 // Returns string which contains the formatted TypeData representation.
 // Returns error when prepared is nil or serialisation fails.
-func DumpTypeData(prepared *PreparedTypes, opts DumpOptions) (string, error) {
-	if prepared == nil || prepared.typeData == nil {
+func DumpTypeData(ctx context.Context, prepared *PreparedTypes, opts DumpOptions) (string, error) {
+	if prepared == nil || prepared.packages == nil {
 		return "", errors.New("cannot dump TypeData: no prepared types")
 	}
-	originalJSON, err := json.Marshal(prepared.typeData)
+	typeData, err := prepared.TypeData(ctx)
 	if err != nil {
-		return "", fmt.Errorf("failed to create temporary copy of TypeData: %w", err)
+		return "", fmt.Errorf("cannot dump TypeData: %w", err)
 	}
-	var dtoCopy inspector_dto.TypeData
-	if err := json.Unmarshal(originalJSON, &dtoCopy); err != nil {
-		return "", fmt.Errorf("failed to create temporary copy of TypeData: %w", err)
-	}
-
-	filteredDTO := filterDTO(&dtoCopy, opts.FilterPackagePrefixes)
+	filteredDTO := filterDTO(typeData, opts.FilterPackagePrefixes)
 
 	if opts.SanitisePathPrefix != "" {
-		sanitiseDTO(filteredDTO, opts.SanitisePathPrefix, opts.SanitiseModCachePrefix, opts.SanitiseGorootPrefix)
+		filteredDTO = sanitiseDTO(filteredDTO, opts.SanitisePathPrefix, opts.SanitiseModCachePrefix, opts.SanitiseGorootPrefix)
 	}
 
 	switch opts.Format {
@@ -192,55 +189,115 @@ func sanitisePath(path, prefix, modCachePrefix, gorootPrefix string) string {
 	return filepath.ToSlash(path)
 }
 
-// sanitiseDTO replaces absolute file paths with relative paths in the given TypeData
-// structure. Changes are made in place.
+// sanitiseDTO returns a copy of the type data with absolute file paths replaced by
+// relative paths.
 //
-// Takes td (*inspector_dto.TypeData) which is the type data to update.
+// Only the records holding a path are copied. Everything else is shared with td, which is
+// left unchanged.
+//
+// Takes td (*inspector_dto.TypeData) which is the type data to sanitise.
 // Takes prefix (string) which is the path prefix to remove from file paths.
 // Takes modCachePrefix (string) which is the GOMODCACHE prefix to replace.
 // Takes gorootPrefix (string) which is the GOROOT prefix to replace.
-func sanitiseDTO(td *inspector_dto.TypeData, prefix, modCachePrefix, gorootPrefix string) {
-	for _, pkg := range td.Packages {
-		sanitisePackageDTO(pkg, prefix, modCachePrefix, gorootPrefix)
+//
+// Returns *inspector_dto.TypeData which holds the sanitised copy.
+func sanitiseDTO(td *inspector_dto.TypeData, prefix, modCachePrefix, gorootPrefix string) *inspector_dto.TypeData {
+	sanitise := func(path string) string { return sanitisePath(path, prefix, modCachePrefix, gorootPrefix) }
+	sanitised := &inspector_dto.TypeData{
+		Packages:      make(map[string]*inspector_dto.Package, len(td.Packages)),
+		FileToPackage: make(map[string]string, len(td.FileToPackage)),
 	}
-
-	sanitisedFTP := make(map[string]string, len(td.FileToPackage))
-	for path, pkg := range td.FileToPackage {
-		sanitisedFTP[sanitisePath(path, prefix, modCachePrefix, gorootPrefix)] = pkg
+	for packagePath, pkg := range td.Packages {
+		sanitised.Packages[packagePath] = sanitisePackageDTO(pkg, sanitise)
 	}
-	td.FileToPackage = sanitisedFTP
+	for path, packagePath := range td.FileToPackage {
+		sanitised.FileToPackage[sanitise(path)] = packagePath
+	}
+	return sanitised
 }
 
-// sanitisePackageDTO removes a path prefix from all file paths in a package.
+// sanitisePackageDTO returns a copy of a package with every file path sanitised.
 //
-// Takes pkg (*inspector_dto.Package) which is the package to update in place.
-// Takes prefix (string) which is the path prefix to remove from all file paths.
-// Takes modCachePrefix (string) which is the GOMODCACHE prefix to replace.
-// Takes gorootPrefix (string) which is the GOROOT prefix to replace.
-func sanitisePackageDTO(pkg *inspector_dto.Package, prefix, modCachePrefix, gorootPrefix string) {
-	sanitisedFileImports := make(map[string]map[string]string, len(pkg.FileImports))
+// Takes pkg (*inspector_dto.Package) which is the package to copy, or nil.
+// Takes sanitise (func(string) string) which rewrites one file path.
+//
+// Returns *inspector_dto.Package which is the sanitised copy, or nil for a nil package.
+func sanitisePackageDTO(pkg *inspector_dto.Package, sanitise func(string) string) *inspector_dto.Package {
+	if pkg == nil {
+		return nil
+	}
+	clone := *pkg
+	clone.FileImports = make(map[string]map[string]string, len(pkg.FileImports))
 	for path, imports := range pkg.FileImports {
-		sanitisedFileImports[sanitisePath(path, prefix, modCachePrefix, gorootPrefix)] = imports
+		clone.FileImports[sanitise(path)] = imports
 	}
-	pkg.FileImports = sanitisedFileImports
+	clone.NamedTypes = mapCopies(pkg.NamedTypes, func(namedType *inspector_dto.Type) {
+		namedType.DefinedInFilePath = sanitise(namedType.DefinedInFilePath)
+		namedType.Fields = sliceCopies(namedType.Fields, func(field *inspector_dto.Field) {
+			field.DefinitionFilePath = sanitise(field.DefinitionFilePath)
+		})
+		namedType.Methods = sliceCopies(namedType.Methods, func(method *inspector_dto.Method) {
+			method.DefinitionFilePath = sanitise(method.DefinitionFilePath)
+		})
+	})
+	clone.Funcs = mapCopies(pkg.Funcs, func(function *inspector_dto.Function) {
+		function.DefinitionFilePath = sanitise(function.DefinitionFilePath)
+	})
+	clone.Variables = mapCopies(pkg.Variables, func(variable *inspector_dto.Variable) {
+		variable.DefinedInFilePath = sanitise(variable.DefinedInFilePath)
+	})
+	return &clone
+}
 
-	for _, typ := range pkg.NamedTypes {
-		typ.DefinedInFilePath = sanitisePath(typ.DefinedInFilePath, prefix, modCachePrefix, gorootPrefix)
-		for _, field := range typ.Fields {
-			field.DefinitionFilePath = sanitisePath(field.DefinitionFilePath, prefix, modCachePrefix, gorootPrefix)
-		}
-		for _, method := range typ.Methods {
-			method.DefinitionFilePath = sanitisePath(method.DefinitionFilePath, prefix, modCachePrefix, gorootPrefix)
-		}
+// mapCopies copies each record of a map and changes the copy, leaving the originals
+// unchanged.
+//
+// Takes values (map[string]*T) which holds the records, nil entries included.
+// Takes change (func(*T)) which changes one copy.
+//
+// Returns map[string]*T which holds the changed copies, or nil when values is nil.
+func mapCopies[T any](values map[string]*T, change func(*T)) map[string]*T {
+	if values == nil {
+		return nil
 	}
+	copies := make(map[string]*T, len(values))
+	for key, value := range values {
+		copies[key] = changedCopy(value, change)
+	}
+	return copies
+}
 
-	for _, inspectedFunction := range pkg.Funcs {
-		inspectedFunction.DefinitionFilePath = sanitisePath(inspectedFunction.DefinitionFilePath, prefix, modCachePrefix, gorootPrefix)
+// sliceCopies copies each record of a slice and changes the copy, leaving the originals
+// unchanged.
+//
+// Takes values ([]*T) which holds the records, nil entries included.
+// Takes change (func(*T)) which changes one copy.
+//
+// Returns []*T which holds the changed copies, or nil when values is nil.
+func sliceCopies[T any](values []*T, change func(*T)) []*T {
+	if values == nil {
+		return nil
 	}
+	copies := make([]*T, len(values))
+	for index, value := range values {
+		copies[index] = changedCopy(value, change)
+	}
+	return copies
+}
 
-	for _, v := range pkg.Variables {
-		v.DefinedInFilePath = sanitisePath(v.DefinedInFilePath, prefix, modCachePrefix, gorootPrefix)
+// changedCopy copies one record and changes the copy.
+//
+// Takes value (*T) which is the record, or nil.
+// Takes change (func(*T)) which changes the copy.
+//
+// Returns *T which is the changed copy, or nil for a nil record.
+func changedCopy[T any](value *T, change func(*T)) *T {
+	if value == nil {
+		return nil
 	}
+	clone := *value
+	change(&clone)
+	return &clone
 }
 
 // dumpReadable creates a sorted, readable text dump of the full TypeData structure. It

@@ -19,7 +19,6 @@ require (
 	github.com/fsnotify/fsnotify v1.10.1 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
-	github.com/google/flatbuffers v25.12.19+incompatible // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/klauspost/compress v1.20.4 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.1 // indirect
@@ -29,7 +28,8 @@ require (
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	piko.sh/json v0.1.1 // indirect
-	piko.sh/safeconv v0.1.0 // indirect
-	piko.sh/safedisk v0.3.0 // indirect
+	piko.sh/periwinkle v0.4.1 // indirect
+	piko.sh/safeconv v0.2.0 // indirect
+	piko.sh/safedisk v0.4.0 // indirect
 	piko.sh/sharded v0.2.0 // indirect
 )

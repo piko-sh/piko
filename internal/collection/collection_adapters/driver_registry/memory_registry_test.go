@@ -103,13 +103,8 @@ func TestNewMemoryRegistry(t *testing.T) {
 
 	require.NotNil(t, registry, "NewMemoryRegistry returned nil")
 
-	if registry.providers == nil {
-		t.Error("providers map was not initialised")
-	}
-
-	if count := registry.count(); count != 0 {
-		t.Errorf("new registry should be empty, got count=%d", count)
-	}
+	assert.NotNil(t, registry.providers, "providers map was not initialised")
+	assert.Equal(t, 0, registry.count(), "new registry should be empty")
 }
 
 func TestRegister_Success(t *testing.T) {
@@ -117,35 +112,19 @@ func TestRegister_Success(t *testing.T) {
 	provider := &mockProvider{name: "markdown", providerType: collection_domain.ProviderTypeStatic}
 
 	err := registry.Register(provider)
-	if err != nil {
-		t.Fatalf("Register failed: %v", err)
-	}
+	require.NoError(t, err, "Register failed")
 
-	if count := registry.count(); count != 1 {
-		t.Errorf("expected count=1 after registration, got %d", count)
-	}
-
-	if !registry.Has("markdown") {
-		t.Error("registry should contain 'markdown' provider")
-	}
+	assert.Equal(t, 1, registry.count(), "expected count=1 after registration")
+	assert.True(t, registry.Has("markdown"), "registry should contain 'markdown' provider")
 }
 
 func TestRegister_NilProvider(t *testing.T) {
 	registry := NewMemoryRegistry()
 
 	err := registry.Register(nil)
-	if err == nil {
-		t.Fatal("expected error when registering nil provider")
-	}
-
-	expectedMessage := "cannot register nil provider"
-	if err.Error() != expectedMessage {
-		t.Errorf("expected error message %q, got %q", expectedMessage, err.Error())
-	}
-
-	if count := registry.count(); count != 0 {
-		t.Errorf("registry should be empty after failed registration, got count=%d", count)
-	}
+	require.Error(t, err, "expected error when registering nil provider")
+	assert.EqualError(t, err, "cannot register nil provider")
+	assert.Equal(t, 0, registry.count(), "registry should be empty after failed registration")
 }
 
 func TestRegister_EmptyName(t *testing.T) {
@@ -153,18 +132,9 @@ func TestRegister_EmptyName(t *testing.T) {
 	provider := &mockProvider{name: "", providerType: collection_domain.ProviderTypeStatic}
 
 	err := registry.Register(provider)
-	if err == nil {
-		t.Fatal("expected error when registering provider with empty name")
-	}
-
-	expectedMessage := "provider name cannot be empty"
-	if err.Error() != expectedMessage {
-		t.Errorf("expected error message %q, got %q", expectedMessage, err.Error())
-	}
-
-	if count := registry.count(); count != 0 {
-		t.Errorf("registry should be empty after failed registration, got count=%d", count)
-	}
+	require.Error(t, err, "expected error when registering provider with empty name")
+	assert.EqualError(t, err, "provider name cannot be empty")
+	assert.Equal(t, 0, registry.count(), "registry should be empty after failed registration")
 }
 
 func TestRegister_Duplicate(t *testing.T) {
@@ -173,23 +143,12 @@ func TestRegister_Duplicate(t *testing.T) {
 	provider2 := &mockProvider{name: "markdown", providerType: collection_domain.ProviderTypeDynamic}
 
 	err := registry.Register(provider1)
-	if err != nil {
-		t.Fatalf("first Register failed: %v", err)
-	}
+	require.NoError(t, err, "first Register failed")
 
 	err = registry.Register(provider2)
-	if err == nil {
-		t.Fatal("expected error when registering duplicate provider")
-	}
-
-	expectedMessage := "provider 'markdown' is already registered"
-	if err.Error() != expectedMessage {
-		t.Errorf("expected error message %q, got %q", expectedMessage, err.Error())
-	}
-
-	if count := registry.count(); count != 1 {
-		t.Errorf("registry should have count=1 after duplicate attempt, got %d", count)
-	}
+	require.Error(t, err, "expected error when registering duplicate provider")
+	assert.EqualError(t, err, "provider 'markdown' is already registered")
+	assert.Equal(t, 1, registry.count(), "registry should have count=1 after duplicate attempt")
 }
 
 func TestGet_Found(t *testing.T) {
@@ -197,37 +156,22 @@ func TestGet_Found(t *testing.T) {
 	expected := &mockProvider{name: "cms", providerType: collection_domain.ProviderTypeDynamic}
 
 	err := registry.Register(expected)
-	if err != nil {
-		t.Fatalf("Register failed: %v", err)
-	}
+	require.NoError(t, err, "Register failed")
 
 	provider, ok := registry.Get("cms")
-	if !ok {
-		t.Fatal("Get returned ok=false for registered provider")
-	}
-
+	require.True(t, ok, "Get returned ok=false for registered provider")
 	require.NotNil(t, provider, "Get returned nil provider")
 
-	if provider.Name() != expected.Name() {
-		t.Errorf("expected provider name %q, got %q", expected.Name(), provider.Name())
-	}
-
-	if provider.Type() != expected.Type() {
-		t.Errorf("expected provider type %q, got %q", expected.Type(), provider.Type())
-	}
+	assert.Equal(t, expected.Name(), provider.Name(), "provider name")
+	assert.Equal(t, expected.Type(), provider.Type(), "provider type")
 }
 
 func TestGet_NotFound(t *testing.T) {
 	registry := NewMemoryRegistry()
 
 	provider, ok := registry.Get("nonexistent")
-	if ok {
-		t.Error("Get returned ok=true for nonexistent provider")
-	}
-
-	if provider != nil {
-		t.Error("Get returned non-nil provider for nonexistent name")
-	}
+	assert.False(t, ok, "Get returned ok=true for nonexistent provider")
+	assert.Nil(t, provider, "Get returned non-nil provider for nonexistent name")
 }
 
 func TestList_Empty(t *testing.T) {
@@ -236,9 +180,7 @@ func TestList_Empty(t *testing.T) {
 	names := registry.List()
 	require.NotNil(t, names, "List returned nil")
 
-	if len(names) != 0 {
-		t.Errorf("expected empty list, got %d names", len(names))
-	}
+	assert.Empty(t, names, "expected empty list")
 }
 
 func TestList_Multiple(t *testing.T) {
@@ -251,15 +193,11 @@ func TestList_Multiple(t *testing.T) {
 	}
 
 	for _, p := range providers {
-		if err := registry.Register(p); err != nil {
-			t.Fatalf("Register failed: %v", err)
-		}
+		require.NoError(t, registry.Register(p), "Register failed")
 	}
 
 	names := registry.List()
-	if len(names) != 3 {
-		t.Fatalf("expected 3 provider names, got %d", len(names))
-	}
+	require.Len(t, names, 3, "expected 3 provider names")
 
 	nameMap := make(map[string]bool)
 	for _, name := range names {
@@ -267,9 +205,7 @@ func TestList_Multiple(t *testing.T) {
 	}
 
 	for _, p := range providers {
-		if !nameMap[p.name] {
-			t.Errorf("expected provider %q to be in list", p.name)
-		}
+		assert.True(t, nameMap[p.name], "expected provider %q to be in list", p.name)
 	}
 }
 
@@ -277,42 +213,27 @@ func TestHas(t *testing.T) {
 	registry := NewMemoryRegistry()
 	provider := &mockProvider{name: "markdown", providerType: collection_domain.ProviderTypeStatic}
 
-	if registry.Has("markdown") {
-		t.Error("Has returned true for unregistered provider")
-	}
+	assert.False(t, registry.Has("markdown"), "Has returned true for unregistered provider")
 
 	err := registry.Register(provider)
-	if err != nil {
-		t.Fatalf("Register failed: %v", err)
-	}
+	require.NoError(t, err, "Register failed")
 
-	if !registry.Has("markdown") {
-		t.Error("Has returned false for registered provider")
-	}
-
-	if registry.Has("nonexistent") {
-		t.Error("Has returned true for non-existent provider")
-	}
+	assert.True(t, registry.Has("markdown"), "Has returned false for registered provider")
+	assert.False(t, registry.Has("nonexistent"), "Has returned true for non-existent provider")
 }
 
 func Test_count(t *testing.T) {
 	registry := NewMemoryRegistry()
 
-	if count := registry.count(); count != 0 {
-		t.Errorf("expected count=0 for empty registry, got %d", count)
-	}
+	assert.Equal(t, 0, registry.count(), "expected count=0 for empty registry")
 
 	providers := []string{"markdown", "cms", "database", "api"}
 	for _, name := range providers {
 		p := &mockProvider{name: name, providerType: collection_domain.ProviderTypeStatic}
-		if err := registry.Register(p); err != nil {
-			t.Fatalf("Register failed: %v", err)
-		}
+		require.NoError(t, registry.Register(p), "Register failed")
 	}
 
-	if count := registry.count(); count != len(providers) {
-		t.Errorf("expected count=%d, got %d", len(providers), count)
-	}
+	assert.Equal(t, len(providers), registry.count())
 }
 
 func Test_clear(t *testing.T) {
@@ -323,33 +244,19 @@ func Test_clear(t *testing.T) {
 			name:         string(rune('a' + i)),
 			providerType: collection_domain.ProviderTypeStatic,
 		}
-		if err := registry.Register(p); err != nil {
-			t.Fatalf("Register failed: %v", err)
-		}
+		require.NoError(t, registry.Register(p), "Register failed")
 	}
 
-	if count := registry.count(); count != 5 {
-		t.Fatalf("expected count=5 before clear, got %d", count)
-	}
+	require.Equal(t, 5, registry.count(), "expected count=5 before clear")
 
 	registry.clear()
 
-	if count := registry.count(); count != 0 {
-		t.Errorf("expected count=0 after clear, got %d", count)
-	}
-
-	if names := registry.List(); len(names) != 0 {
-		t.Errorf("expected empty list after clear, got %d names", len(names))
-	}
+	assert.Equal(t, 0, registry.count(), "expected count=0 after clear")
+	assert.Empty(t, registry.List(), "expected empty list after clear")
 
 	p := &mockProvider{name: "newprovider", providerType: collection_domain.ProviderTypeStatic}
-	if err := registry.Register(p); err != nil {
-		t.Errorf("Register failed after clear: %v", err)
-	}
-
-	if count := registry.count(); count != 1 {
-		t.Errorf("expected count=1 after registering post-clear, got %d", count)
-	}
+	assert.NoError(t, registry.Register(p), "Register failed after clear")
+	assert.Equal(t, 1, registry.count(), "expected count=1 after registering post-clear")
 }
 
 func TestConcurrentRegister(t *testing.T) {
@@ -370,9 +277,7 @@ func TestConcurrentRegister(t *testing.T) {
 
 	wg.Wait()
 
-	if count := registry.count(); count != numGoroutines {
-		t.Errorf("expected count=%d after concurrent registration, got %d", numGoroutines, count)
-	}
+	assert.Equal(t, numGoroutines, registry.count(), "count after concurrent registration")
 }
 
 func TestConcurrentGet(t *testing.T) {
@@ -383,9 +288,7 @@ func TestConcurrentGet(t *testing.T) {
 			name:         string(rune('a' + i)),
 			providerType: collection_domain.ProviderTypeStatic,
 		}
-		if err := registry.Register(p); err != nil {
-			t.Fatalf("Register failed: %v", err)
-		}
+		require.NoError(t, registry.Register(p), "Register failed")
 	}
 
 	const numGoroutines = 100
@@ -395,9 +298,7 @@ func TestConcurrentGet(t *testing.T) {
 		wg.Go(func() {
 			name := string(rune('a' + (id % 10)))
 			provider, ok := registry.Get(name)
-			if !ok {
-				t.Errorf("Get returned ok=false for registered provider %q", name)
-			}
+			assert.True(t, ok, "Get returned ok=false for registered provider %q", name)
 			assert.NotNil(t, provider, "Get returned nil provider for %q", name)
 		})
 	}
@@ -413,9 +314,7 @@ func TestConcurrentMixedOperations(t *testing.T) {
 			name:         string(rune('a' + i)),
 			providerType: collection_domain.ProviderTypeStatic,
 		}
-		if err := registry.Register(p); err != nil {
-			t.Fatalf("Register failed: %v", err)
-		}
+		require.NoError(t, registry.Register(p), "Register failed")
 	}
 
 	const numGoroutines = 100
@@ -440,7 +339,5 @@ func TestConcurrentMixedOperations(t *testing.T) {
 
 	wg.Wait()
 
-	if count := registry.count(); count != 5 {
-		t.Errorf("expected count=5 after concurrent mixed operations, got %d", count)
-	}
+	assert.Equal(t, 5, registry.count(), "expected count=5 after concurrent mixed operations")
 }

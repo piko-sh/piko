@@ -23,6 +23,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/healthprobe/healthprobe_dto"
 	"piko.sh/piko/wdk/clock"
 )
@@ -30,9 +32,7 @@ import (
 func mustCastToCollectionServiceHealth(t *testing.T, service CollectionService) *collectionService {
 	t.Helper()
 	cs, ok := service.(*collectionService)
-	if !ok {
-		t.Fatal("expected *collectionService")
-	}
+	require.True(t, ok, "expected *collectionService")
 	return cs
 }
 
@@ -41,9 +41,7 @@ func TestCollectionService_Name(t *testing.T) {
 	service := mustCastToCollectionServiceHealth(t, NewCollectionService(context.Background(), registry))
 
 	name := service.Name()
-	if name != "CollectionService" {
-		t.Errorf("Expected name 'CollectionService', got %q", name)
-	}
+	assert.Equal(t, "CollectionService", name)
 }
 
 func TestCollectionService_Check_Liveness(t *testing.T) {
@@ -56,21 +54,13 @@ func TestCollectionService_Check_Liveness(t *testing.T) {
 
 	status := service.Check(context.Background(), healthprobe_dto.CheckTypeLiveness)
 
-	if status.Name != "CollectionService" {
-		t.Errorf("Expected name 'CollectionService', got %q", status.Name)
-	}
+	assert.Equal(t, "CollectionService", status.Name)
 
-	if status.State != healthprobe_dto.StateHealthy {
-		t.Errorf("Expected StateHealthy, got %v", status.State)
-	}
+	assert.Equal(t, healthprobe_dto.StateHealthy, status.State)
 
-	if status.Message != "Collection service is running" {
-		t.Errorf("Expected message 'Collection service is running', got %q", status.Message)
-	}
+	assert.Equal(t, "Collection service is running", status.Message)
 
-	if status.Timestamp != baseTime {
-		t.Errorf("Expected timestamp %v, got %v", baseTime, status.Timestamp)
-	}
+	assert.Equal(t, baseTime, status.Timestamp)
 }
 
 func TestCollectionService_Check_Liveness_NilRegistry(t *testing.T) {
@@ -85,13 +75,9 @@ func TestCollectionService_Check_Liveness_NilRegistry(t *testing.T) {
 
 	status := service.Check(context.Background(), healthprobe_dto.CheckTypeLiveness)
 
-	if status.State != healthprobe_dto.StateUnhealthy {
-		t.Errorf("Expected StateUnhealthy for nil registry, got %v", status.State)
-	}
+	assert.Equal(t, healthprobe_dto.StateUnhealthy, status.State, "expected StateUnhealthy for nil registry")
 
-	if status.Message != "Provider registry is not initialised" {
-		t.Errorf("Expected 'Provider registry is not initialised', got %q", status.Message)
-	}
+	assert.Equal(t, "Provider registry is not initialised", status.Message)
 }
 
 func TestCollectionService_Check_Readiness_NoProviders(t *testing.T) {
@@ -104,13 +90,9 @@ func TestCollectionService_Check_Readiness_NoProviders(t *testing.T) {
 
 	status := service.Check(context.Background(), healthprobe_dto.CheckTypeReadiness)
 
-	if status.State != healthprobe_dto.StateHealthy {
-		t.Errorf("Expected StateHealthy for no providers, got %v", status.State)
-	}
+	assert.Equal(t, healthprobe_dto.StateHealthy, status.State, "expected StateHealthy for no providers")
 
-	if status.Message != "No collection providers configured" {
-		t.Errorf("Expected 'No collection providers configured', got %q", status.Message)
-	}
+	assert.Equal(t, "No collection providers configured", status.Message)
 }
 
 func TestCollectionService_Check_Readiness_WithProviders(t *testing.T) {
@@ -128,18 +110,12 @@ func TestCollectionService_Check_Readiness_WithProviders(t *testing.T) {
 
 	status := service.Check(context.Background(), healthprobe_dto.CheckTypeReadiness)
 
-	if status.Name != "CollectionService" {
-		t.Errorf("Expected name 'CollectionService', got %q", status.Name)
-	}
+	assert.Equal(t, "CollectionService", status.Name)
 
-	if len(status.Dependencies) != 1 {
-		t.Errorf("Expected 1 dependency, got %d", len(status.Dependencies))
-	}
+	require.Len(t, status.Dependencies, 1)
 
 	dependency := status.Dependencies[0]
-	if dependency.State != healthprobe_dto.StateHealthy {
-		t.Errorf("Expected provider to be StateHealthy (no health check, skipped), got %v", dependency.State)
-	}
+	assert.Equal(t, healthprobe_dto.StateHealthy, dependency.State, "expected provider to be StateHealthy (no health check, skipped)")
 }
 
 func TestCollectionService_Check_Readiness_WithHealthyProvider(t *testing.T) {
@@ -157,13 +133,9 @@ func TestCollectionService_Check_Readiness_WithHealthyProvider(t *testing.T) {
 
 	status := service.Check(context.Background(), healthprobe_dto.CheckTypeReadiness)
 
-	if status.State != healthprobe_dto.StateHealthy {
-		t.Errorf("Expected StateHealthy, got %v", status.State)
-	}
+	assert.Equal(t, healthprobe_dto.StateHealthy, status.State)
 
-	if status.Message != "Collection service ready with 1 provider(s)" {
-		t.Errorf("Expected ready message, got %q", status.Message)
-	}
+	assert.Equal(t, "Collection service ready with 1 provider(s)", status.Message, "expected ready message")
 }
 
 func TestCollectionService_Check_Readiness_WithUnhealthyProvider(t *testing.T) {
@@ -181,13 +153,9 @@ func TestCollectionService_Check_Readiness_WithUnhealthyProvider(t *testing.T) {
 
 	status := service.Check(context.Background(), healthprobe_dto.CheckTypeReadiness)
 
-	if status.State != healthprobe_dto.StateUnhealthy {
-		t.Errorf("Expected StateUnhealthy, got %v", status.State)
-	}
+	assert.Equal(t, healthprobe_dto.StateUnhealthy, status.State)
 
-	if status.Message != "Collection service has provider issues" {
-		t.Errorf("Expected 'Collection service has provider issues', got %q", status.Message)
-	}
+	assert.Equal(t, "Collection service has provider issues", status.Message)
 }
 
 func TestCollectionService_Check_Readiness_MixedProviders(t *testing.T) {
@@ -209,13 +177,9 @@ func TestCollectionService_Check_Readiness_MixedProviders(t *testing.T) {
 
 	status := service.Check(context.Background(), healthprobe_dto.CheckTypeReadiness)
 
-	if status.State != healthprobe_dto.StateUnhealthy {
-		t.Errorf("Expected StateUnhealthy (one provider unhealthy), got %v", status.State)
-	}
+	assert.Equal(t, healthprobe_dto.StateUnhealthy, status.State, "expected StateUnhealthy (one provider unhealthy)")
 
-	if len(status.Dependencies) != 2 {
-		t.Errorf("Expected 2 dependencies, got %d", len(status.Dependencies))
-	}
+	assert.Len(t, status.Dependencies, 2)
 }
 
 func TestCollectionService_Check_Readiness_DegradedProvider(t *testing.T) {
@@ -233,72 +197,52 @@ func TestCollectionService_Check_Readiness_DegradedProvider(t *testing.T) {
 
 	status := service.Check(context.Background(), healthprobe_dto.CheckTypeReadiness)
 
-	if status.State != healthprobe_dto.StateDegraded {
-		t.Errorf("Expected StateDegraded, got %v", status.State)
-	}
+	assert.Equal(t, healthprobe_dto.StateDegraded, status.State)
 }
 
 func TestAggregateState_HealthyToHealthy(t *testing.T) {
 	result := aggregateState(healthprobe_dto.StateHealthy, healthprobe_dto.StateHealthy)
-	if result != healthprobe_dto.StateHealthy {
-		t.Errorf("Expected StateHealthy, got %v", result)
-	}
+	assert.Equal(t, healthprobe_dto.StateHealthy, result)
 }
 
 func TestAggregateState_HealthyToDegraded(t *testing.T) {
 	result := aggregateState(healthprobe_dto.StateHealthy, healthprobe_dto.StateDegraded)
-	if result != healthprobe_dto.StateDegraded {
-		t.Errorf("Expected StateDegraded, got %v", result)
-	}
+	assert.Equal(t, healthprobe_dto.StateDegraded, result)
 }
 
 func TestAggregateState_HealthyToUnhealthy(t *testing.T) {
 	result := aggregateState(healthprobe_dto.StateHealthy, healthprobe_dto.StateUnhealthy)
-	if result != healthprobe_dto.StateUnhealthy {
-		t.Errorf("Expected StateUnhealthy, got %v", result)
-	}
+	assert.Equal(t, healthprobe_dto.StateUnhealthy, result)
 }
 
 func TestAggregateState_DegradedToHealthy(t *testing.T) {
 	result := aggregateState(healthprobe_dto.StateDegraded, healthprobe_dto.StateHealthy)
-	if result != healthprobe_dto.StateDegraded {
-		t.Errorf("Expected StateDegraded (preserve worse state), got %v", result)
-	}
+	assert.Equal(t, healthprobe_dto.StateDegraded, result, "expected StateDegraded (preserve worse state)")
 }
 
 func TestAggregateState_DegradedToDegraded(t *testing.T) {
 	result := aggregateState(healthprobe_dto.StateDegraded, healthprobe_dto.StateDegraded)
-	if result != healthprobe_dto.StateDegraded {
-		t.Errorf("Expected StateDegraded, got %v", result)
-	}
+	assert.Equal(t, healthprobe_dto.StateDegraded, result)
 }
 
 func TestAggregateState_DegradedToUnhealthy(t *testing.T) {
 	result := aggregateState(healthprobe_dto.StateDegraded, healthprobe_dto.StateUnhealthy)
-	if result != healthprobe_dto.StateUnhealthy {
-		t.Errorf("Expected StateUnhealthy, got %v", result)
-	}
+	assert.Equal(t, healthprobe_dto.StateUnhealthy, result)
 }
 
 func TestAggregateState_UnhealthyToHealthy(t *testing.T) {
 	result := aggregateState(healthprobe_dto.StateUnhealthy, healthprobe_dto.StateHealthy)
-	if result != healthprobe_dto.StateUnhealthy {
-		t.Errorf("Expected StateUnhealthy (preserve worse state), got %v", result)
-	}
+	assert.Equal(t, healthprobe_dto.StateUnhealthy, result, "expected StateUnhealthy (preserve worse state)")
 }
 
 func TestAggregateState_UnhealthyToDegraded(t *testing.T) {
 	result := aggregateState(healthprobe_dto.StateUnhealthy, healthprobe_dto.StateDegraded)
-	if result != healthprobe_dto.StateUnhealthy {
-		t.Errorf("Expected StateUnhealthy (preserve worse state), got %v", result)
-	}
+	assert.Equal(t, healthprobe_dto.StateUnhealthy, result, "expected StateUnhealthy (preserve worse state)")
 }
 
 func TestAggregateState_UnhealthyToUnhealthy(t *testing.T) {
 	result := aggregateState(healthprobe_dto.StateUnhealthy, healthprobe_dto.StateUnhealthy)
-	if result != healthprobe_dto.StateUnhealthy {
-		t.Errorf("Expected StateUnhealthy, got %v", result)
-	}
+	assert.Equal(t, healthprobe_dto.StateUnhealthy, result)
 }
 
 func TestGetProviderStatus_NoHealthCheck(t *testing.T) {
@@ -308,18 +252,11 @@ func TestGetProviderStatus_NoHealthCheck(t *testing.T) {
 
 	status := getProviderStatus(context.Background(), healthprobe_dto.CheckTypeReadiness, "no-health", provider)
 
-	if status.State != healthprobe_dto.StateHealthy {
-		t.Errorf("Expected StateHealthy for provider without health check (skipped), got %v", status.State)
-	}
+	assert.Equal(t, healthprobe_dto.StateHealthy, status.State, "expected StateHealthy for provider without health check (skipped)")
 
-	if status.Message != "Provider does not support health checks (skipped)" {
-		t.Errorf("Expected health check not supported message, got %q", status.Message)
-	}
+	assert.Equal(t, "Provider does not support health checks (skipped)", status.Message, "expected health check not supported message")
 
-	expectedName := "no-health (Provider)"
-	if status.Name != expectedName {
-		t.Errorf("Expected name %q, got %q", expectedName, status.Name)
-	}
+	assert.Equal(t, "no-health (Provider)", status.Name)
 }
 
 func TestGetProviderStatus_WithHealthCheck(t *testing.T) {
@@ -329,13 +266,10 @@ func TestGetProviderStatus_WithHealthCheck(t *testing.T) {
 
 	status := getProviderStatus(context.Background(), healthprobe_dto.CheckTypeReadiness, "healthy", provider)
 
-	if status.State != healthprobe_dto.StateHealthy {
-		t.Errorf("Expected StateHealthy, got %v", status.State)
-	}
+	assert.Equal(t, healthprobe_dto.StateHealthy, status.State)
 
-	if status.Name != "healthy" {
-		t.Errorf("Expected name 'healthy', got %q", status.Name)
-	}
+	assert.Equal(t, "healthy", status.Name)
+
 }
 
 type mockHealthyProvider struct {

@@ -1,0 +1,208 @@
+// Copyright 2026 PolitePixels Limited
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// This project stands against fascism, authoritarianism, and all forms of
+// oppression. We built this to empower people, not to enable those who would
+// strip others of their rights and dignity.
+
+package export_cache_pwk
+
+schema export_cache
+
+// Encoders check every frame against the limits registered for its root.
+emit {
+	partial                  false
+	decode                   root
+	accessors                none
+	verify_on_encode_default true
+}
+
+// ExportEntry holds the export data of one dependency package.
+@root
+type ExportEntry record {
+	// Data is the package's export data, as written by gcexportdata.
+	Data []byte
+}
+
+// ListedModule describes a package's module or its replacement.
+@dag
+type ListedModule record {
+	// Path is the module path.
+	Path string
+
+	// Version is the module version.
+	Version string
+
+	// Replace is the module that replaces this one, if any.
+	Replace ?ListedModule
+
+	// Time is when the version was created, in RFC 3339 form.
+	Time ?string @nullable
+
+	// Main is true for the main module.
+	Main bool
+
+	// Indirect is true when the module is only an indirect dependency of the main module.
+	Indirect bool
+
+	// Dir is the directory holding the module's files, if any.
+	Dir string
+
+	// GoMod is the path of the go.mod file used for the module, if any.
+	GoMod string
+
+	// GoVersion is the module's Go version.
+	GoVersion string
+
+	// Error is the error loading the module, if any.
+	Error ?string @nullable
+}
+
+// ListedPackageError is an error go list reported for a package.
+type ListedPackageError record {
+	// Pos is the position where the error occurred.
+	Pos string
+
+	// Err is the error message.
+	Err string
+
+	// ImportStack lists the packages that led to the failing one, its importer last.
+	ImportStack []string
+}
+
+// ListedPackage describes one package reported by go list.
+type ListedPackage record {
+	// Module is the module containing the package, if any.
+	Module ?ListedModule
+
+	// Error is the error go list reported, if any.
+	Error ?ListedPackageError
+
+	// ImportMap maps source import paths to resolved import paths.
+	ImportMap map[string]string
+
+	// Dir is the package directory.
+	Dir string
+
+	// ImportPath is the canonical import path.
+	ImportPath string
+
+	// Name is the package name.
+	Name string
+
+	// GoFiles lists the Go source file names.
+	GoFiles []string
+
+	// CgoFiles lists the Go source file names that import "C".
+	CgoFiles []string
+
+	// IgnoredGoFiles lists the Go source file names excluded by build constraints.
+	IgnoredGoFiles []string
+
+	// CompiledGoFiles lists the compiled Go source file names.
+	CompiledGoFiles []string
+
+	// EmbedFiles lists the files the package embeds, relative to its directory.
+	EmbedFiles []string
+
+	// Imports lists the import paths the package uses.
+	Imports []string
+
+	// DepOnly is true when the package is only a dependency.
+	DepOnly bool
+
+	// Standard is true for a standard library package.
+	Standard bool
+}
+
+// RecordedFile is one file's content digest.
+type RecordedFile record {
+	// Path is the file's absolute path.
+	Path string
+
+	// Digest is the xxhash of the content, or zero when the file was absent.
+	Digest uint64
+
+	// Present is true when the file existed.
+	Present bool
+}
+
+// RecordedStat stores a file's size and modification time.
+type RecordedStat record {
+	// Path is the file's absolute path.
+	Path string
+
+	// ModTime is the modification time in nanoseconds since the epoch.
+	ModTime int64
+
+	// Size is the size in bytes.
+	Size int64
+}
+
+// RecordedSource stores a Go file's header digest, size and modification time.
+type RecordedSource record {
+	// Name is the file's base name.
+	Name string
+
+	// ModTime is the modification time in Unix nanoseconds or zero for an overlay file.
+	ModTime int64
+
+	// Size is the size in bytes or -1 for an overlay file.
+	Size int64
+
+	// Header is the digest of everything go list reads from the file.
+	Header uint64
+}
+
+// RecordMode says how much of a directory a recording covers.
+type RecordMode enum uint8 {
+	ListingEntries = 0
+	AllEntries     = 1
+	FullContent    = 2
+}
+
+// RecordedDirectory is one source directory's entries and file digests.
+type RecordedDirectory record {
+	// Path is the directory's absolute path.
+	Path string
+
+	// Entries lists directory entry names in sorted order.
+	Entries []string
+
+	// Sources holds the file digests, sorted by name.
+	Sources []RecordedSource
+
+	// Mode says how much of the directory is recorded.
+	Mode RecordMode
+}
+
+// ListingEntry stores go list results and the inputs used to validate them.
+@root
+type ListingEntry record {
+	// Packages holds the listing.
+	Packages []ListedPackage
+
+	// Files holds the digest of each module and workspace file the listing depends on.
+	Files []RecordedFile
+
+	// Stats records the size and modification time of each required toolchain file.
+	Stats []RecordedStat
+
+	// Directories holds the source directories that decide which packages exist and what
+	// they import.
+	Directories []RecordedDirectory
+
+	// Present lists files outside the recorded directories that must still exist.
+	Present []string
+}

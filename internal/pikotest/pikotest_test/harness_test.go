@@ -390,14 +390,7 @@ func rewriteGoModReplace(t *testing.T, directory string) {
 	content, err := os.ReadFile(goModPath)
 	require.NoError(t, err, "Failed to read go.mod in temp directory")
 
-	lines := strings.Split(string(content), "\n")
-	for i, line := range lines {
-		if strings.HasPrefix(strings.TrimSpace(line), "replace piko.sh/piko =>") {
-			lines[i] = "replace piko.sh/piko => " + repoRoot
-		}
-	}
-
-	require.NoError(t, os.WriteFile(goModPath, []byte(strings.Join(lines, "\n")), 0644))
+	require.NoError(t, os.WriteFile(goModPath, []byte(testutil.PinLocalReplaces(string(content), repoRoot)), 0644))
 }
 
 func findRepoRoot() (string, error) {

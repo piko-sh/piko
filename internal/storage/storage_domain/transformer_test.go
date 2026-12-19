@@ -31,6 +31,7 @@ import (
 	"piko.sh/piko/internal/storage/storage_adapters/provider_mock"
 	"piko.sh/piko/internal/storage/storage_domain"
 	"piko.sh/piko/internal/storage/storage_dto"
+	"piko.sh/piko/internal/storage/storage_schema"
 )
 
 type mockTransformer struct {
@@ -518,7 +519,9 @@ func TestTransformerWrapper_Put_WithTransformers(t *testing.T) {
 	assert.NotNil(t, calls[0].Metadata)
 	metadataValue, ok := calls[0].Metadata["x-piko-transformers"]
 	assert.True(t, ok, "transformer metadata key should be present")
-	assert.Contains(t, metadataValue, "upper", "metadata should contain the transformer name")
+	recorded, err := storage_schema.DecodeTransformerChain(metadataValue, 64)
+	require.NoError(t, err)
+	assert.Contains(t, recorded, "upper", "metadata should contain the transformer name")
 
 	assert.Equal(t, int64(-1), calls[0].Size, "size should be -1 after transformation")
 }
@@ -558,7 +561,7 @@ func TestTransformerWrapper_Get_WithReverseTransform(t *testing.T) {
 
 	transformedContent := []byte("HELLO WORLD")
 	metadata := map[string]string{
-		"x-piko-transformers": `["upper"]`,
+		"x-piko-transformers": mustEncodeChain(t, "upper"),
 	}
 
 	seedErr := mockProvider.Put(ctx, &storage_dto.PutParams{
@@ -1080,7 +1083,7 @@ func TestTransformerWrapper_Get_RecordedOrderIsNotResortedByPriority(t *testing.
 		Key:        "mislabelled.txt",
 		Reader:     strings.NewReader("B-A-payload"),
 		Size:       int64(len("B-A-payload")),
-		Metadata:   map[string]string{"x-piko-transformers": `["strictB","strictA"]`},
+		Metadata:   map[string]string{"x-piko-transformers": mustEncodeChain(t, "strictB", "strictA")},
 	}))
 
 	_, err := readThroughWrapper(t, wrapper, storage_dto.GetParams{Repository: "repo", Key: "mislabelled.txt"})
@@ -1099,7 +1102,7 @@ func TestTransformerWrapper_Get_RecordedUnknownTransformer(t *testing.T) {
 		Key:        "file.txt",
 		Reader:     bytes.NewReader([]byte("DATA")),
 		Size:       4,
-		Metadata:   map[string]string{"x-piko-transformers": `["upper","missing"]`},
+		Metadata:   map[string]string{"x-piko-transformers": mustEncodeChain(t, "upper", "missing")},
 	}))
 
 	_, err := wrapper.Get(ctx, storage_dto.GetParams{Repository: "repo", Key: "file.txt"})
@@ -1112,7 +1115,7 @@ func TestTransformerWrapper_Get_TooManyRecordedTransformersFallsBack(t *testing.
 
 	names := make([]string, 65)
 	for i := range names {
-		names[i] = `"upper"`
+		names[i] = "upper"
 	}
 
 	ctx := t.Context()
@@ -1121,7 +1124,7 @@ func TestTransformerWrapper_Get_TooManyRecordedTransformersFallsBack(t *testing.
 		Key:        "file.txt",
 		Reader:     bytes.NewReader([]byte("DATA")),
 		Size:       4,
-		Metadata:   map[string]string{"x-piko-transformers": "[" + strings.Join(names, ",") + "]"},
+		Metadata:   map[string]string{"x-piko-transformers": mustEncodeChain(t, names...)},
 	}))
 
 	result, err := wrapper.Get(ctx, storage_dto.GetParams{Repository: "repo", Key: "file.txt"})
@@ -1183,4 +1186,11 @@ func TestTransformerWrapper_Passthrough_CopyToAnotherRepository(t *testing.T) {
 	require.Len(t, copyCalls, 1)
 	assert.Equal(t, "src-repo", copyCalls[0].SourceRepository)
 	assert.Equal(t, "dst-repo", copyCalls[0].DestinationRepository)
+}
+
+func mustEncodeChain(t *testing.T, names ...string) string {
+	t.Helper()
+	text, err := storage_schema.EncodeTransformerChain(names)
+	require.NoError(t, err)
+	return text
 }

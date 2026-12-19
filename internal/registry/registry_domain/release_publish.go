@@ -19,6 +19,7 @@
 package registry_domain
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -27,6 +28,7 @@ import (
 	"slices"
 	"time"
 
+	"piko.sh/periwinkle/wire/digest"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/registry/registry_dto"
 	"piko.sh/piko/internal/registry/registry_schema"
@@ -235,18 +237,6 @@ type publishConfig struct {
 // PublishOption configures optional PublishRelease behaviour.
 type PublishOption func(*publishConfig)
 
-// WithBlobReplicator makes the publish copy each variant's bytes into the shared blob
-// store before writing its record.
-//
-// Takes replicate (BlobReplicator) which copies one variant's bytes when absent.
-//
-// Returns PublishOption which enables byte replication.
-func WithBlobReplicator(replicate BlobReplicator) PublishOption {
-	return func(config *publishConfig) {
-		config.replicateBlob = replicate
-	}
-}
-
 // PublishOutcome reports what a PublishRelease call did, so the boot path can log it and
 // gate a readiness probe without inspecting the lease itself. Its values are declared
 // with the package constants above so that all const declarations precede the package
@@ -271,70 +261,79 @@ func (o PublishOutcome) String() string {
 	}
 }
 
-// SeedDigest computes a stable content digest over a set of artefact layers, independent
-// of their order, so two nodes of one release compute the same digest and a different
-// build under the same release id computes a different one.
+// WithBlobReplicator makes the publish copy each variant's bytes into the shared blob
+// store before writing its record.
 //
-// Takes artefacts ([]*registry_dto.ArtefactMeta) which are the release's artefact layers.
+// Takes replicate (BlobReplicator) which copies one variant's bytes when absent.
 //
-// Returns string which is the hex-encoded digest.
-func SeedDigest(artefacts []*registry_dto.ArtefactMeta) string {
-	payloads := make([]string, 0, len(artefacts))
+// Returns PublishOption which enables byte replication.
+func WithBlobReplicator(replicate BlobReplicator) PublishOption {
+	return func(config *publishConfig) {
+		config.replicateBlob = replicate
+	}
+}
+
+// SeedDigest hashes artefact layers independently of input order, ReleaseID and Status.
+//
+// The digest covers the sorted pwkd1-sha256 digests of the non-nil layers.
+//
+// Takes artefacts ([]*registry_dto.ArtefactMeta) which holds the release's artefact
+// layers.
+//
+// Returns string which is the hex-encoded SHA-256 digest.
+// Returns error when a layer cannot be hashed, for example because of invalid UTF-8.
+func SeedDigest(artefacts []*registry_dto.ArtefactMeta) (string, error) {
+	digests := make([]digest.Digest, 0, len(artefacts))
 	for _, artefact := range artefacts {
 		if artefact == nil {
 			continue
 		}
-		payloads = append(payloads, string(registry_schema.BuildArtefactMeta(artefact)))
+		sum, err := registry_schema.DigestArtefactMeta(artefact)
+		if err != nil {
+			return "", fmt.Errorf("computing seed digest for artefact '%s': %w", artefact.ID, err)
+		}
+		digests = append(digests, sum)
 	}
-	slices.Sort(payloads)
+	slices.SortFunc(digests, func(left, right digest.Digest) int {
+		return bytes.Compare(left[:], right[:])
+	})
 
 	hasher := sha256.New()
-	for _, payload := range payloads {
-		_, _ = hasher.Write([]byte(payload))
-		_, _ = hasher.Write([]byte{0})
+	for _, sum := range digests {
+		_, _ = hasher.Write(sum[:])
 	}
-	return hex.EncodeToString(hasher.Sum(nil))
+	return hex.EncodeToString(hasher.Sum(nil)), nil
 }
 
-// PublishRelease publishes a release's artefact layers into a shared overlay using the
-// lock-free claim-then-insert protocol, so a canary or rolling deploy can put two
-// releases on one shared database and each node can serve the other release's assets by
-// storage key.
+// PublishRelease shares a release's artefact layers with other nodes in the overlay.
 //
-// The protocol: claim the release lease; if this caller wins, clone and stamp every
-// artefact with the release id and write it as an immutable (id, release) layer with
-// InsertArtefactLayerIfAbsent, incrementing blob reference counts only for layers
-// actually inserted, so two nodes racing to publish the same release each write
-// byte-identical rows and reference counts never double. A caller that does not win the
-// claim inspects the existing lease: a published lease with a matching digest is a
-// completed publish (zero work), a published lease with a different digest is a hard
-// error wrapped with ErrReleaseDigestConflict (two binaries under one release id), and a
-// still-publishing lease is left for its owner unless the owner's heartbeat is older than
-// publishingTakeoverTTL, in which case the stale lease is deleted and the publish
-// re-claimed (the owner died mid-flight).
+// A published release with the same digest needs no work. A different digest for
+// the same release ID conflicts. A publishing lease stays with its owner unless its
+// heartbeat is older than publishingTakeoverTTL.
 //
-// Publishing is an optimisation for multi-node serving, never a correctness requirement:
-// a node always serves its own release from its own immutable base, so a failed or
-// skipped publish only degrades cross-release serving. Callers therefore treat a returned
-// error as non-fatal, except a digest conflict, which is a deploy misconfiguration to
-// surface loudly.
+// Each new layer and its blob references commit together. A retry skips existing
+// layers, so a partial failure leaves earlier layers intact without double-counting
+// references. A node can still serve its own release from its local base.
 //
-// Takes overlay (MetadataStore) which is the shared writable overlay; publishing is a
-// no-op unless it also implements ReleasePublisher.
-// Takes releaseID (string) which identifies the release being published; it must be
-// non-empty.
-// Takes digest (string) which is the release payload digest (see SeedDigest).
-// Takes artefacts ([]*registry_dto.ArtefactMeta) which are the release's artefact layers.
-// Takes now (time.Time) which is the claim and heartbeat time.
-// Takes options (...PublishOption) which configure release publication.
+// A nil option causes a panic.
 //
-// Returns PublishOutcome which describes what happened.
-// Returns error when the release id is empty, a digest conflict is detected, or a store
-// call fails.
+// Takes overlay (MetadataStore) which must implement ReleasePublisher to publish.
+// Takes releaseID (string) which identifies the release.
+// Takes releaseDigest (string) which is the payload digest from SeedDigest.
+// Takes artefacts ([]*registry_dto.ArtefactMeta) which supplies the layers to clone
+// and publish, skipping nil entries.
+// Takes now (time.Time) which timestamps the claim and the completed lease.
+// Takes options (...PublishOption) which configure blob replication.
+//
+// Returns PublishOutcome which describes the claim. PublishOutcomePublished can
+// accompany an error after a successful claim.
+// Returns error which wraps ErrReleaseDigestConflict for a conflicting digest or
+// reports an empty release ID, replication failure or store error. An unsupported
+// overlay returns nil before checking the ID.
 func PublishRelease(
 	ctx context.Context,
 	overlay MetadataStore,
-	releaseID, digest string,
+	releaseID, releaseDigest string,
 	artefacts []*registry_dto.ArtefactMeta,
 	now time.Time,
 	options ...PublishOption,
@@ -354,13 +353,13 @@ func PublishRelease(
 	}
 
 	nowSeconds := now.Unix()
-	won, err := publisher.ClaimRelease(ctx, releaseID, digest, nowSeconds, nowSeconds)
+	won, err := publisher.ClaimRelease(ctx, releaseID, releaseDigest, nowSeconds, nowSeconds)
 	if err != nil {
 		return PublishOutcomeUnsupported, fmt.Errorf("claiming release '%s': %w", releaseID, err)
 	}
 
 	if !won {
-		tookOver, outcome, takeoverErr := takeOverContestedRelease(ctx, publisher, releaseID, digest, now)
+		tookOver, outcome, takeoverErr := takeOverContestedRelease(ctx, publisher, releaseID, releaseDigest, now)
 		if takeoverErr != nil {
 			return outcome, takeoverErr
 		}
@@ -388,28 +387,25 @@ func PublishRelease(
 	return PublishOutcomePublished, nil
 }
 
-// takeOverContestedRelease attempts to recover a publish whose owner died mid-flight.
-// When the contested lease is still publishing and its heartbeat is older than
-// publishingTakeoverTTL, it deletes the stale lease and makes exactly one re-claim
-// attempt.
+// takeOverContestedRelease tries once to claim a stale publishing lease.
+//
+// Only a heartbeat older than publishingTakeoverTTL permits a takeover.
 //
 // Takes publisher (ReleasePublisher) which owns the lease rows.
-// Takes releaseID (string) which identifies the release whose publishing lease is
-// accessed.
-// Takes digest (string) which identifies the release payload.
-// Takes now (time.Time) which is the claim time.
+// Takes releaseID (string) which identifies the contested release.
+// Takes releaseDigest (string) which identifies the release payload.
+// Takes now (time.Time) which sets the claim time and the cutoff for stale leases.
 //
-// Returns bool which reports whether this caller now owns the publish.
-// Returns PublishOutcome which is the contested lease's terminal outcome for a caller
-// that does not take over, so the caller can report it without re-reading the lease.
-// Returns error when a lease read, delete, or claim fails.
+// Returns bool which reports whether this caller won the new claim.
+// Returns PublishOutcome which describes the original claim when no takeover occurs.
+// Returns error when the published digest conflicts or a lease operation fails.
 func takeOverContestedRelease(
 	ctx context.Context,
 	publisher ReleasePublisher,
-	releaseID, digest string,
+	releaseID, releaseDigest string,
 	now time.Time,
 ) (bool, PublishOutcome, error) {
-	outcome, lease, err := inspectContestedRelease(ctx, publisher, releaseID, digest)
+	outcome, lease, err := inspectContestedRelease(ctx, publisher, releaseID, releaseDigest)
 	if err != nil {
 		return false, outcome, err
 	}
@@ -431,7 +427,7 @@ func takeOverContestedRelease(
 	}
 
 	nowSeconds := now.Unix()
-	won, err := publisher.ClaimRelease(ctx, releaseID, digest, nowSeconds, nowSeconds)
+	won, err := publisher.ClaimRelease(ctx, releaseID, releaseDigest, nowSeconds, nowSeconds)
 	if err != nil {
 		return false, outcome, fmt.Errorf("re-claiming release '%s' after takeover: %w", releaseID, err)
 	}
@@ -598,30 +594,22 @@ func maybeHeartbeat(
 	return nowFunc(), nil
 }
 
-// inspectContestedRelease reads the lease another node already wrote and classifies what
-// a caller that lost the publish claim faces. It never signals the caller to proceed
-// itself; a stale-publishing takeover is a separate decision made by
-// takeOverContestedRelease.
-//
-// A published lease carrying the same digest means the publish is already complete, so
-// the caller does nothing (PublishOutcomeAlreadyPublished). A published lease carrying a
-// different digest means two different binaries claimed one release id, which is
-// unrecoverable and returned as an ErrReleaseDigestConflict-wrapped error. Any other
-// state (still publishing, or a lease that vanished) is reported as
-// PublishOutcomeInProgress.
+// inspectContestedRelease checks a competing claim without changing the lease.
 //
 // Takes publisher (ReleasePublisher) which owns the lease rows.
 // Takes releaseID (string) which identifies the contested release.
-// Takes digest (string) which is this build's release payload digest.
+// Takes releaseDigest (string) which is this build's release payload digest.
 //
-// Returns PublishOutcome which is the terminal outcome for the caller.
-// Returns ReleaseLease which is the contested lease when it exists, for staleness
-// inspection.
-// Returns error when a digest conflict is detected or the lease read fails.
+// Returns PublishOutcome which is PublishOutcomeAlreadyPublished for a matching
+// published lease, PublishOutcomeInProgress for a missing or unpublished lease and
+// PublishOutcomeUnsupported on error.
+// Returns ReleaseLease which holds the competing lease, or the zero value if absent.
+// Returns error which wraps ErrReleaseDigestConflict for a different published
+// digest or the underlying error if the lease read fails.
 func inspectContestedRelease(
 	ctx context.Context,
 	publisher ReleasePublisher,
-	releaseID, digest string,
+	releaseID, releaseDigest string,
 ) (PublishOutcome, ReleaseLease, error) {
 	lease, exists, err := publisher.GetRelease(ctx, releaseID)
 	if err != nil {
@@ -631,34 +619,32 @@ func inspectContestedRelease(
 		return PublishOutcomeInProgress, ReleaseLease{}, nil
 	}
 	if lease.State == ReleaseStatePublished {
-		if lease.PublishDigest != digest {
+		if lease.PublishDigest != releaseDigest {
 			return PublishOutcomeUnsupported, lease, fmt.Errorf(
 				"release '%s' already published a different payload (existing digest %q, this build %q): two builds must not share a release id: %w",
-				releaseID, lease.PublishDigest, digest, ErrReleaseDigestConflict)
+				releaseID, lease.PublishDigest, releaseDigest, ErrReleaseDigestConflict)
 		}
 		return PublishOutcomeAlreadyPublished, lease, nil
 	}
 	return PublishOutcomeInProgress, lease, nil
 }
 
-// CheckReleaseConflict reports whether the overlay already holds a published release
-// under releaseID with a different payload digest, which means two different builds share
-// one release id. It only reads the release lease, so it is cheap enough to run before a
-// node starts serving.
+// CheckReleaseConflict checks whether a published release ID has a different digest.
 //
-// Takes overlay (MetadataStore) which is the shared writable overlay; an overlay that
-// does not implement ReleasePublisher holds no releases, so it never conflicts.
+// Missing or unpublished leases and overlays without release support never conflict.
+//
+// Takes overlay (MetadataStore) which stores the release leases.
 // Takes releaseID (string) which identifies the release this build serves.
-// Takes digest (string) which is this build's release payload digest (see SeedDigest).
+// Takes releaseDigest (string) which is this build's payload digest from SeedDigest.
 //
-// Returns error which wraps ErrReleaseDigestConflict on a conflict, wraps the read error
-// when the lease cannot be read, and is nil otherwise.
-func CheckReleaseConflict(ctx context.Context, overlay MetadataStore, releaseID, digest string) error {
+// Returns error which wraps ErrReleaseDigestConflict on a conflict or the read error
+// when the lease cannot be read.
+func CheckReleaseConflict(ctx context.Context, overlay MetadataStore, releaseID, releaseDigest string) error {
 	publisher, ok := overlay.(ReleasePublisher)
 	if !ok {
 		return nil
 	}
-	_, _, err := inspectContestedRelease(ctx, publisher, releaseID, digest)
+	_, _, err := inspectContestedRelease(ctx, publisher, releaseID, releaseDigest)
 	return err
 }
 
@@ -772,14 +758,13 @@ func retireReleaseInTransaction(ctx context.Context, transactionStore MetadataSt
 
 // ReplaceRelease atomically replaces a release's layers and lease.
 //
-// New blob references are counted before old references are released, so blobs shared by
-// both builds stay live throughout the replacement.
+// Blob replication precedes the transaction. The replacement counts new references
+// before releasing old ones so blobs shared by both builds stay live.
 //
 // Takes overlay (MetadataStore) which is the shared writable overlay.
 // Takes releaseID (string) which identifies the release to replace.
-// Takes digest (string) which fingerprints the replacement payload.
-// Takes artefacts ([]*registry_dto.ArtefactMeta) which are the replacement seed
-// artefacts.
+// Takes releaseDigest (string) which fingerprints the replacement payload.
+// Takes artefacts ([]*registry_dto.ArtefactMeta) which supplies the replacement layers.
 // Takes now (time.Time) which stamps the replacement lease.
 // Takes opts (...PublishOption) which configure optional behaviour such as blob
 // replication.
@@ -791,7 +776,7 @@ func retireReleaseInTransaction(ctx context.Context, transactionStore MetadataSt
 func ReplaceRelease(
 	ctx context.Context,
 	overlay MetadataStore,
-	releaseID, digest string,
+	releaseID, releaseDigest string,
 	artefacts []*registry_dto.ArtefactMeta,
 	now time.Time,
 	opts ...PublishOption,
@@ -817,7 +802,7 @@ func ReplaceRelease(
 
 	ctx, l := logger_domain.From(ctx, log)
 	err = overlay.RunAtomic(ctx, func(ctx context.Context, transactionStore MetadataStore) error {
-		return replaceReleaseInTransaction(ctx, transactionStore, releaseID, digest, layers, now.Unix())
+		return replaceReleaseInTransaction(ctx, transactionStore, releaseID, releaseDigest, layers, now.Unix())
 	})
 	if err != nil {
 		return PublishOutcomeUnsupported, err
@@ -865,16 +850,15 @@ func prepareReleaseLayers(
 //
 // Takes transactionStore (MetadataStore) which is the transaction-scoped store.
 // Takes releaseID (string) which identifies the release being replaced.
-// Takes digest (string) which fingerprints the replacement payload.
-// Takes layers ([]*registry_dto.ArtefactMeta) which are the pre-stamped replacement
-// layers.
-// Takes nowSeconds (int64) which stamps the replacement lease timestamps.
+// Takes releaseDigest (string) which fingerprints the replacement payload.
+// Takes layers ([]*registry_dto.ArtefactMeta) which holds the stamped replacement layers.
+// Takes nowSeconds (int64) which sets the lease times in Unix seconds.
 //
-// Returns error when any step fails, rolling the transaction back.
+// Returns error when the caller must roll back the transaction.
 func replaceReleaseInTransaction(
 	ctx context.Context,
 	transactionStore MetadataStore,
-	releaseID, digest string,
+	releaseID, releaseDigest string,
 	layers []*registry_dto.ArtefactMeta,
 	nowSeconds int64,
 ) error {
@@ -891,7 +875,7 @@ func replaceReleaseInTransaction(
 		return fmt.Errorf("dropping release '%s' lease for replacement: %w", releaseID, err)
 	}
 
-	won, err := publisher.ClaimRelease(ctx, releaseID, digest, nowSeconds, nowSeconds)
+	won, err := publisher.ClaimRelease(ctx, releaseID, releaseDigest, nowSeconds, nowSeconds)
 	if err != nil {
 		return fmt.Errorf("claiming replacement lease for release '%s': %w", releaseID, err)
 	}

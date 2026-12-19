@@ -16,6 +16,5 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
-// Package pagecontract_adapters reads project manifests from JSON or versioned
-// FlatBuffers.
+// Package pagecontract_adapters encodes and loads the binary project manifest.
 package pagecontract_adapters

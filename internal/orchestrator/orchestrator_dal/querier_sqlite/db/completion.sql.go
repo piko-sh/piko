@@ -36,9 +36,9 @@ type ListFailedForBuildRow struct {
 	WorkflowID         string       `json:"workflow_id"`
 	Executor           string       `json:"executor"`
 	Priority           int32        `json:"priority"`
-	Payload            string       `json:"payload"`
-	Config             string       `json:"config"`
-	Result             Null[string] `json:"result"`
+	Payload            []byte       `json:"payload"`
+	Config             []byte       `json:"config"`
+	Result             []byte       `json:"result"`
 	Status             string       `json:"status"`
 	ExecuteAt          int64        `json:"execute_at"`
 	Attempt            int32        `json:"attempt"`
@@ -53,8 +53,8 @@ type ListFailedForBuildRow struct {
 	OwnerInstance      string       `json:"owner_instance"`
 	LastPublishedAt    int64        `json:"last_published_at"`
 	RerunID            Null[string] `json:"rerun_id"`
-	RerunPayload       Null[string] `json:"rerun_payload"`
-	RerunConfig        Null[string] `json:"rerun_config"`
+	RerunPayload       []byte       `json:"rerun_payload"`
+	RerunConfig        []byte       `json:"rerun_config"`
 }
 
 func (queries *Queries) ListFailedForBuild(ctx context.Context, buildTag string) ([]ListFailedForBuildRow, error) {
@@ -64,16 +64,12 @@ func (queries *Queries) ListFailedForBuild(ctx context.Context, buildTag string)
 	}
 	defer rows.Close()
 	var results []ListFailedForBuildRow
-	if rows.Next() {
+	for rows.Next() {
 		var row ListFailedForBuildRow
-		scanArgs := []any{&row.ID, &row.WorkflowID, &row.Executor, pikoScanNumber(&row.Priority), &row.Payload, &row.Config, &row.Result, &row.Status, &row.ExecuteAt, pikoScanNumber(&row.Attempt), &row.LastError, &row.CreatedAt, &row.UpdatedAt, &row.DeduplicationKey, &row.BuildTag, &row.IsFatal, &row.ScheduledExecuteAt, &row.Background, &row.OwnerInstance, &row.LastPublishedAt, &row.RerunID, &row.RerunPayload, &row.RerunConfig}
-		for more := true; more; more = rows.Next() {
-			row = ListFailedForBuildRow{}
-			if err := rows.Scan(scanArgs...); err != nil {
-				return nil, err
-			}
-			results = append(results, row)
+		if err := rows.Scan(&row.ID, &row.WorkflowID, &row.Executor, pikoScanNumber(&row.Priority), &row.Payload, &row.Config, &row.Result, &row.Status, &row.ExecuteAt, pikoScanNumber(&row.Attempt), &row.LastError, &row.CreatedAt, &row.UpdatedAt, &row.DeduplicationKey, &row.BuildTag, &row.IsFatal, &row.ScheduledExecuteAt, &row.Background, &row.OwnerInstance, &row.LastPublishedAt, &row.RerunID, &row.RerunPayload, &row.RerunConfig); err != nil {
+			return nil, err
 		}
+		results = append(results, row)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

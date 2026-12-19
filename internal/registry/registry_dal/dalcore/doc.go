@@ -16,11 +16,5 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
-// Package dalcore holds the dialect-agnostic registry DAL implementation.
-//
-// [Core] owns all FlatBuffer serialisation, transaction lifecycle, and domain mapping
-// that is identical across SQL dialects. It delegates every touch of a generated query to
-// a per-dialect [Driver], whose concrete implementation lives in each querier_<dialect>
-// package. This keeps the shared body in one place while each dialect's generated db
-// package is imported by exactly one thin driver.
+// Package dalcore implements registry operations shared across SQL dialects.
 package dalcore

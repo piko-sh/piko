@@ -19,6 +19,7 @@
 package annotator_domain
 
 import (
+	"context"
 	"fmt"
 	goast "go/ast"
 	"strings"
@@ -54,16 +55,16 @@ type propParser struct {
 // Takes importerFilePath (string) which is the file path for type lookup.
 //
 // Returns error when collecting from an embedded field fails.
-func (p *propParser) collectProps(typeExpr goast.Expr, importerPackagePath, importerFilePath string) error {
-	resolvedType, _, resolved := p.inspector.ResolveCanonicalNamedType(typeExpr,
-		p.inspector.CanonicalTypeStringOf(typeExpr, importerPackagePath, importerFilePath))
+func (p *propParser) collectProps(ctx context.Context, typeExpr goast.Expr, importerPackagePath, importerFilePath string) error {
+	resolvedType, _, resolved := p.inspector.ResolveCanonicalNamedType(ctx, typeExpr,
+		p.inspector.CanonicalTypeStringOf(ctx, typeExpr, importerPackagePath, importerFilePath))
 	if !resolved {
-		resolvedType, _ = p.inspector.ResolveExprToNamedType(typeExpr, importerPackagePath, importerFilePath)
+		resolvedType, _ = p.inspector.ResolveExprToNamedType(ctx, typeExpr, importerPackagePath, importerFilePath)
 	}
 	if resolvedType == nil {
 		return nil
 	}
-	return p.collectFields(resolvedType, importerPackagePath, importerFilePath)
+	return p.collectFields(ctx, resolvedType, importerPackagePath, importerFilePath)
 }
 
 // collectFields gathers property definitions from the fields of a resolved named type.
@@ -73,10 +74,10 @@ func (p *propParser) collectProps(typeExpr goast.Expr, importerPackagePath, impo
 // Takes importerFilePath (string) which is the file path for embedded lookups.
 //
 // Returns error when collecting from an embedded field fails.
-func (p *propParser) collectFields(resolvedType *inspector_dto.Type, importerPackagePath, importerFilePath string) error {
+func (p *propParser) collectFields(ctx context.Context, resolvedType *inspector_dto.Type, importerPackagePath, importerFilePath string) error {
 	for _, field := range resolvedType.Fields {
 		if field.IsEmbedded {
-			if err := p.collectFromEmbeddedField(field, importerPackagePath, importerFilePath); err != nil {
+			if err := p.collectFromEmbeddedField(ctx, field, importerPackagePath, importerFilePath); err != nil {
 				return fmt.Errorf("collecting props from embedded field %q: %w", field.Name, err)
 			}
 			continue
@@ -122,13 +123,13 @@ func (p *propParser) collectFields(resolvedType *inspector_dto.Type, importerPac
 // field records no declaring file.
 //
 // Returns error when property collection fails.
-func (p *propParser) collectFromEmbeddedField(field *inspector_dto.Field, importerPackagePath, importerFilePath string) error {
+func (p *propParser) collectFromEmbeddedField(ctx context.Context, field *inspector_dto.Field, importerPackagePath, importerFilePath string) error {
 	packagePath, filePath := embeddedFieldContext(field, importerPackagePath, importerFilePath)
-	if embedded := p.inspector.LookupCanonical(strings.TrimPrefix(field.CanonicalTypeString, "*")); embedded != nil && !embedded.IsAlias {
-		return p.collectFields(embedded, packagePath, filePath)
+	if embedded := p.inspector.LookupCanonical(ctx, strings.TrimPrefix(field.CanonicalTypeString, "*")); embedded != nil && !embedded.IsAlias {
+		return p.collectFields(ctx, embedded, packagePath, filePath)
 	}
 
-	return p.collectProps(inspector_domain.FieldTypeExpression(field), packagePath, filePath)
+	return p.collectProps(ctx, inspector_domain.FieldTypeExpression(field), packagePath, filePath)
 }
 
 // embeddedFieldContext returns the package and file an embedded field's type string is
@@ -324,11 +325,11 @@ func (p *propParser) validateQueryType(field *inspector_dto.Field, queryParam st
 //
 // Takes vc (*annotator_dto.VirtualComponent) which is the component to check.
 // Takes inspector (TypeInspectorPort) which provides type lookup.
-// Takes ctx (*AnalysisContext) which holds the analysis state.
+// Takes analysisContext (*AnalysisContext) which holds the analysis state.
 //
 // Returns map[string]validPropInfo which maps property names to their details.
 // Returns error when property collection fails.
-func getValidPropsForComponent(vc *annotator_dto.VirtualComponent, inspector TypeInspectorPort, ctx *AnalysisContext) (map[string]validPropInfo, error) {
+func getValidPropsForComponent(ctx context.Context, vc *annotator_dto.VirtualComponent, inspector TypeInspectorPort, analysisContext *AnalysisContext) (map[string]validPropInfo, error) {
 	if vc == nil || vc.Source.Script == nil || vc.Source.Script.PropsTypeExpression == nil {
 		return make(map[string]validPropInfo), nil
 	}
@@ -336,13 +337,13 @@ func getValidPropsForComponent(vc *annotator_dto.VirtualComponent, inspector Typ
 		inspector:  inspector,
 		vc:         vc,
 		validProps: make(map[string]validPropInfo),
-		ctx:        ctx,
+		ctx:        analysisContext,
 	}
 
 	importerPackagePath := vc.CanonicalGoPackagePath
 	importerFilePath := vc.VirtualGoFilePath
 
-	err := parser.collectProps(vc.Source.Script.PropsTypeExpression, importerPackagePath, importerFilePath)
+	err := parser.collectProps(ctx, vc.Source.Script.PropsTypeExpression, importerPackagePath, importerFilePath)
 	return parser.validProps, err
 }
 

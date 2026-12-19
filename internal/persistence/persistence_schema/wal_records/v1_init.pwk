@@ -1,0 +1,129 @@
+// Copyright 2026 PolitePixels Limited
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// This project stands against fascism, authoritarianism, and all forms of
+// oppression. We built this to empower people, not to enable those who would
+// strip others of their rights and dignity.
+
+package wal_records_pwk
+
+schema wal_records
+
+emit {
+	partial                  false
+	decode                   root
+	accessors                none
+	verify_on_encode_default true
+}
+
+// ArtefactRecord stores one layer of a registry artefact in the write-ahead log.
+@root
+type ArtefactRecord record {
+	// ReleaseID is the release layer the artefact belongs to.
+	ReleaseID string
+
+	// Metadata is the artefact encoded with the registry's artefact metadata schema.
+	Metadata []byte
+}
+
+// TaskSettings holds a task's execution settings.
+type TaskSettings struct {
+	// TimeoutNanoseconds is the longest a run may take, in nanoseconds.
+	TimeoutNanoseconds int64
+
+	// MaxRetries limits the number of retries after a failure.
+	MaxRetries int64
+
+	// Priority gives higher values precedence over lower ones.
+	Priority int64
+}
+
+// TaskRerun describes a run requested after the current task finishes.
+type TaskRerun record {
+	// ID identifies the new task.
+	ID string
+
+	// Settings holds the rerun's execution settings.
+	Settings TaskSettings
+
+	// Payload holds the rerun's input map, omitted when nil.
+	Payload ?value
+}
+
+// TaskRecord stores an orchestrator task in the write-ahead log.
+//
+// Timestamps count nanoseconds since the Unix epoch. An absent timestamp represents
+// the zero time.
+@root
+type TaskRecord record {
+	// ID identifies the task.
+	ID string
+
+	// WorkflowID identifies the task's workflow.
+	WorkflowID string
+
+	// Executor names the executor that runs the task.
+	Executor string
+
+	// Status records the task's current execution state.
+	Status string
+
+	// LastError holds the most recent failure message.
+	LastError string
+
+	// DeduplicationKey prevents duplicate active tasks when set.
+	DeduplicationKey string
+
+	// BuildTag names the build the task belongs to.
+	BuildTag string
+
+	// OwnerInstance names the instance running the task.
+	OwnerInstance string
+
+	// Attempt records the current attempt number, starting at zero.
+	Attempt int64
+
+	// Settings holds the task's execution settings.
+	Settings TaskSettings
+
+	// ExecuteAtNanoseconds records when the task is due.
+	ExecuteAtNanoseconds ?int64
+
+	// CreatedAtNanoseconds is when the task was created.
+	CreatedAtNanoseconds ?int64
+
+	// UpdatedAtNanoseconds is when the task last changed.
+	UpdatedAtNanoseconds ?int64
+
+	// ScheduledExecuteAtNanoseconds sets the dispatch time, with no delay when absent.
+	ScheduledExecuteAtNanoseconds ?int64
+
+	// LastPublishedAtNanoseconds is when the task was last published.
+	LastPublishedAtNanoseconds ?int64
+
+	// IsFatal is true when the task failed in a way that must not be retried.
+	IsFatal bool
+
+	// Background excludes the task from build completion checks.
+	Background bool
+
+	// Payload holds the task's input map, omitted when nil.
+	Payload ?value
+
+	// Result holds the task's output map, omitted when nil.
+	Result ?value
+
+	// Rerun is the rerun requested for the task, if any.
+	Rerun ?TaskRerun
+}

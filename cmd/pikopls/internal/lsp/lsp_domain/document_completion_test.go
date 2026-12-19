@@ -19,6 +19,7 @@
 package lsp_domain
 
 import (
+	"context"
 	goast "go/ast"
 	"strings"
 	"testing"
@@ -1317,7 +1318,7 @@ func TestGetRefCompletions_WithRefs(t *testing.T) {
 
 func TestGetStateFieldCompletionsJS_NilComponent(t *testing.T) {
 	document := &document{}
-	result, err := document.getStateFieldCompletionsJS("")
+	result, err := document.getStateFieldCompletionsJS(t.Context(), "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1328,7 +1329,7 @@ func TestGetStateFieldCompletionsJS_NilComponent(t *testing.T) {
 
 func TestGetPropsFieldCompletionsJS_NilComponent(t *testing.T) {
 	document := &document{}
-	result, err := document.getPropsFieldCompletionsJS("")
+	result, err := document.getPropsFieldCompletionsJS(t.Context(), "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1572,7 +1573,7 @@ func TestGetFieldCompletionsJS_NilTypeInspector(t *testing.T) {
 		Source: &annotator_dto.ParsedComponent{},
 	}
 
-	result, err := document.getFieldCompletionsJS(comp, goast.NewIdent("State"), "", formatStateFieldDoc)
+	result, err := document.getFieldCompletionsJS(t.Context(), comp, goast.NewIdent("State"), "", formatStateFieldDoc)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1635,7 +1636,7 @@ func TestLookupTypeByCanonicalPath(t *testing.T) {
 	expected := &inspector_dto.Type{Name: "User", PackagePath: "example.org/b/models"}
 	var requestedPath, requestedName string
 	inspector := &mockTypeInspector{
-		LookupNamedFunc: func(packagePath, typeName string) *inspector_dto.Type {
+		LookupNamedFunc: func(_ context.Context, packagePath, typeName string) *inspector_dto.Type {
 			requestedPath, requestedName = packagePath, typeName
 			return expected
 		},
@@ -1647,7 +1648,7 @@ func TestLookupTypeByCanonicalPath(t *testing.T) {
 		CanonicalPackagePath: "example.org/b/models",
 	}
 
-	require.Same(t, expected, lookupTypeByCanonicalPath(inspector, resolved))
+	require.Same(t, expected, lookupTypeByCanonicalPath(t.Context(), inspector, resolved))
 	assert.Equal(t, "example.org/b/models", requestedPath)
 	assert.Equal(t, "User", requestedName)
 }
@@ -1656,12 +1657,12 @@ func TestLookupTypeByCanonicalPath_WithoutCanonicalPath(t *testing.T) {
 	t.Parallel()
 
 	inspector := &mockTypeInspector{
-		LookupNamedFunc: func(_, _ string) *inspector_dto.Type {
+		LookupNamedFunc: func(_ context.Context, _, _ string) *inspector_dto.Type {
 			t.Fatal("LookupNamed must not be called without a canonical package path")
 			return nil
 		},
 	}
 
-	assert.Nil(t, lookupTypeByCanonicalPath(inspector, nil))
-	assert.Nil(t, lookupTypeByCanonicalPath(inspector, &ast_domain.ResolvedTypeInfo{TypeExpression: goast.NewIdent("User")}))
+	assert.Nil(t, lookupTypeByCanonicalPath(t.Context(), inspector, nil))
+	assert.Nil(t, lookupTypeByCanonicalPath(t.Context(), inspector, &ast_domain.ResolvedTypeInfo{TypeExpression: goast.NewIdent("User")}))
 }

@@ -54,7 +54,7 @@ type collectionService struct {
 	// hybridRegistry stores snapshots of provider collections for runtime access.
 	hybridRegistry HybridRegistryPort
 
-	// encoder converts collection items to FlatBuffer format.
+	// encoder converts collection items to the binary collection format.
 	encoder CollectionEncoderPort
 
 	// clock provides time operations for health checks and timestamps.
@@ -600,9 +600,9 @@ func (s *collectionService) trackExternalSandbox(sandbox safedisk.Sandbox) {
 	s.sandboxMutex.Unlock()
 }
 
-// newDefaultCollectionEncoder returns the default FlatBuffer encoder for production use.
+// newDefaultCollectionEncoder selects the registry's current encoder.
 //
 // Returns CollectionEncoderPort which provides the standard encoder.
 func newDefaultCollectionEncoder() CollectionEncoderPort {
-	return staticCollectionRegistry.encoder
+	return collectionEncoder()
 }

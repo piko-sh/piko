@@ -307,14 +307,14 @@ type StoredScriptsPort interface {
 	UnchangedScripts(ctx context.Context, scripts []CompiledScript) (map[string]struct{}, error)
 }
 
-// I18nEmitterPort encodes global translations as a FlatBuffer for the generation to stage
-// at dist/i18n.bin.
+// I18nEmitterPort encodes global translations as the binary i18n manifest for the
+// generation to stage at dist/i18n.bin.
 type I18nEmitterPort interface {
-	// EmitI18n encodes the project's translations to a FlatBuffer binary.
+	// EmitI18n encodes the project's translations to the binary i18n manifest.
 	//
 	// Returns []byte which is the encoded binary, or nil when there are no translations and
 	// nothing is staged.
-	// Returns error when the translations cannot be loaded.
+	// Returns error when the translations cannot be loaded or encoded.
 	EmitI18n(ctx context.Context) ([]byte, error)
 }
 

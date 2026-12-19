@@ -19,6 +19,7 @@
 package inspector_domain
 
 import (
+	"context"
 	goast "go/ast"
 
 	"piko.sh/piko/internal/inspector/inspector_dto"
@@ -36,19 +37,20 @@ import (
 // Returns *inspector_dto.FunctionSignature which contains the function's signature, or
 // nil if the function cannot be found.
 func (ti *TypeQuerier) FindFuncSignature(
+	ctx context.Context,
 	pkgAlias, functionName, importerPackagePath, importerFilePath string,
 ) *inspector_dto.FunctionSignature {
 	exportedFuncName := ToExportedName(functionName)
-	if ti.typeData == nil || ti.typeData.Packages == nil {
+	if ti.packages == nil {
 		return nil
 	}
 
-	targetPackagePath, pathFound := ti.resolvePackagePath(pkgAlias, importerPackagePath, importerFilePath)
+	targetPackagePath, pathFound := ti.resolvePackagePath(ctx, pkgAlias, importerPackagePath, importerFilePath)
 	if !pathFound {
 		return nil
 	}
 
-	targetPackage, targetPackageFound := ti.typeData.Packages[targetPackagePath]
+	targetPackage, targetPackageFound := ti.packages.Lookup(ctx, targetPackagePath)
 	if !targetPackageFound {
 		return nil
 	}
@@ -73,39 +75,38 @@ func (ti *TypeQuerier) FindFuncSignature(
 // Returns goast.Expr which is the AST node for the first return type, or nil if the
 // function is not found or has no return values.
 func (ti *TypeQuerier) FindFuncReturnType(
+	ctx context.Context,
 	pkgAlias, functionName, importerPackagePath, importerFilePath string,
 ) goast.Expr {
-	sig := ti.FindFuncSignature(pkgAlias, functionName, importerPackagePath, importerFilePath)
+	sig := ti.FindFuncSignature(ctx, pkgAlias, functionName, importerPackagePath, importerFilePath)
 
 	return FirstResultExpression(sig)
 }
 
-// FindFuncInfo finds a top-level function and returns the full Function DTO including
-// location information. This is used when the caller needs access to the definition
-// location (file, line, column) for go-to-definition.
+// FindFuncInfo finds a top-level function and its source location.
 //
 // Takes pkgAlias (string) which is the package alias to resolve.
-// Takes functionName (string) which is the name of the function to find.
-// Takes importerPackagePath (string) which is the import path of the calling package.
-// Takes importerFilePath (string) which provides file-scoped context for alias
-// resolution.
+// Takes functionName (string) which supplies the function name.
+// Takes importerPackagePath (string) which identifies the importing package.
+// Takes importerFilePath (string) which supplies the file scope for alias resolution.
 //
-// Returns *inspector_dto.Function which contains the function definition with location
-// details, or nil if the function cannot be found.
+// Returns *inspector_dto.Function which describes the declaration, or nil when the
+// function cannot be found.
 func (ti *TypeQuerier) FindFuncInfo(
+	ctx context.Context,
 	pkgAlias, functionName, importerPackagePath, importerFilePath string,
 ) *inspector_dto.Function {
 	exportedFuncName := ToExportedName(functionName)
-	if ti.typeData == nil || ti.typeData.Packages == nil {
+	if ti.packages == nil {
 		return nil
 	}
 
-	targetPackagePath, pathFound := ti.resolvePackagePath(pkgAlias, importerPackagePath, importerFilePath)
+	targetPackagePath, pathFound := ti.resolvePackagePath(ctx, pkgAlias, importerPackagePath, importerFilePath)
 	if !pathFound {
 		return nil
 	}
 
-	targetPackage, targetPackageFound := ti.typeData.Packages[targetPackagePath]
+	targetPackage, targetPackageFound := ti.packages.Lookup(ctx, targetPackagePath)
 	if !targetPackageFound {
 		return nil
 	}

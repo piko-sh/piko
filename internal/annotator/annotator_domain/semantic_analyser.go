@@ -386,7 +386,7 @@ func setupAndPopulateRootContext(
 	ctx, l := logger_domain.From(ctx, log)
 	if l.Enabled(ctx, logger_domain.LevelTrace) {
 		l.Trace(ctx, "--- [TYPE INSPECTOR STATE SNAPSHOT] ---")
-		for _, line := range resolver.inspector.Debug(mainVirtualComponent.CanonicalGoPackagePath, mainVirtualComponent.VirtualGoFilePath) {
+		for _, line := range resolver.inspector.Debug(ctx, mainVirtualComponent.CanonicalGoPackagePath, mainVirtualComponent.VirtualGoFilePath) {
 			l.Trace(ctx, line)
 		}
 		l.Trace(ctx, "--- [END SNAPSHOT] ---")

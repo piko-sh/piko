@@ -110,7 +110,7 @@ type TypeInspectorPort interface {
 	//
 	// Returns *inspector_dto.Type which is the resolved type information.
 	// Returns string which is the package path of the resolved type.
-	ResolveExprToNamedType(expression goast.Expr, importerPackagePath, importerFilePath string) (*inspector_dto.Type, string)
+	ResolveExprToNamedType(ctx context.Context, expression goast.Expr, importerPackagePath, importerFilePath string) (*inspector_dto.Type, string)
 
 	// LookupNamed returns the named type declared in a package, by canonical identity.
 	//
@@ -118,7 +118,7 @@ type TypeInspectorPort interface {
 	// Takes typeName (string) which is the type's name within that package.
 	//
 	// Returns *inspector_dto.Type which is the declared type, or nil when unknown.
-	LookupNamed(packagePath, typeName string) *inspector_dto.Type
+	LookupNamed(ctx context.Context, packagePath, typeName string) *inspector_dto.Type
 
 	// ResolveCanonicalNamedType resolves a type expression to its named type from the
 	// canonical type string recorded with it, without consulting any import alias.
@@ -129,7 +129,7 @@ type TypeInspectorPort interface {
 	// Returns *inspector_dto.Type which is the named type, or nil for a predeclared type.
 	// Returns string which is the package qualifier written in the expression.
 	// Returns bool which is false when the canonical string cannot vouch for the expression.
-	ResolveCanonicalNamedType(expression goast.Expr, canonical string) (*inspector_dto.Type, string, bool)
+	ResolveCanonicalNamedType(ctx context.Context, expression goast.Expr, canonical string) (*inspector_dto.Type, string, bool)
 
 	// ResolveToUnderlyingAST resolves a type expression to its underlying AST node.
 	//
@@ -194,7 +194,7 @@ type TypeInspectorPort interface {
 	//
 	// Returns *inspector_dto.Function which contains the function details, or nil if not
 	// found.
-	FindFuncInfo(pkgAlias, functionName, importerPackagePath, importerFilePath string) *inspector_dto.Function
+	FindFuncInfo(ctx context.Context, pkgAlias, functionName, importerPackagePath, importerFilePath string) *inspector_dto.Function
 
 	// FindFuncSignature retrieves the function signature for a given function.
 	//
@@ -205,7 +205,7 @@ type TypeInspectorPort interface {
 	//
 	// Returns *inspector_dto.FunctionSignature which contains the function signature
 	// details, or nil if not found.
-	FindFuncSignature(pkgAlias, functionName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature
+	FindFuncSignature(ctx context.Context, pkgAlias, functionName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature
 
 	// FindMethodSignature locates the signature of a method on the given type.
 	//
@@ -222,19 +222,23 @@ type TypeInspectorPort interface {
 	//
 	// Returns *inspector_domain.ImplementationIndex which provides access to implementation
 	// mappings.
-	GetImplementationIndex() *inspector_domain.ImplementationIndex
+	// Returns error when the index could not be built.
+	GetImplementationIndex(ctx context.Context) (*inspector_domain.ImplementationIndex, error)
 
 	// GetTypeHierarchyIndex returns the type hierarchy index.
 	//
 	// Returns *inspector_domain.TypeHierarchyIndex which provides access to the type
 	// hierarchy data.
-	GetTypeHierarchyIndex() *inspector_domain.TypeHierarchyIndex
+	// Returns error when the index could not be built.
+	GetTypeHierarchyIndex(ctx context.Context) (*inspector_domain.TypeHierarchyIndex, error)
 
-	// GetAllPackages returns all packages in the inspector.
+	// LookupPackage returns the package at an import path.
 	//
-	// Returns map[string]*inspector_dto.Package which maps package paths to their package
-	// data.
-	GetAllPackages() map[string]*inspector_dto.Package
+	// Takes packagePath (string) which is the import path.
+	//
+	// Returns *inspector_dto.Package which is the package.
+	// Returns bool which is false when the build has no usable package at the path.
+	LookupPackage(ctx context.Context, packagePath string) (*inspector_dto.Package, bool)
 }
 
 // ProjectBuilder retrieves or builds a module's editor analysis.
@@ -281,5 +285,6 @@ type TypeFactsInspectorPort interface {
 	// Takes facts (annotator_dto.TypeFacts) which is the result's handle, or nil.
 	//
 	// Returns []inspector_dto.WorkspaceSymbol which is empty for a nil or unknown handle.
-	WorkspaceSymbols(facts annotator_dto.TypeFacts) []inspector_dto.WorkspaceSymbol
+	// Returns error when the symbols could not be collected.
+	WorkspaceSymbols(ctx context.Context, facts annotator_dto.TypeFacts) ([]inspector_dto.WorkspaceSymbol, error)
 }

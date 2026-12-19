@@ -81,6 +81,7 @@ func fillExportCache(ctx context.Context, request fillRequest) (int, bool) {
 	state := newTypeCheckState(fileSet, request.sizes, request.overlay, request.options.typeCheckSlots(), true)
 	state.workers = request.options.resolvedLimits().workers
 	state.cache = request.cache
+	state.exports = request.cache.exports
 	state.run(ctx, copies)
 	for path, copied := range copies {
 		if listed := request.packagesByPath[path]; listed.exportFile == "" && copied.exportFile != "" {

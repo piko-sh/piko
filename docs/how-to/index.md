@@ -75,6 +75,7 @@ Choose a task below. If you are building your first site, start with the [tutori
 - [How to use ClickHouse with Piko](database/clickhouse.md)
 - [How to use TimescaleDB with Piko](database/timescaledb.md)
 - [How to plug in a custom database engine](database/custom-engine.md)
+- [How to define a binary format with a Periwinkle schema](schemas.md)
 
 ## Internationalisation
 

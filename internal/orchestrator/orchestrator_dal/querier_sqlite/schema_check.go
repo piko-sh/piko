@@ -21,6 +21,7 @@ package querier_sqlite
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 
 	"piko.sh/piko/internal/orchestrator/orchestrator_dal"
@@ -31,6 +32,13 @@ const (
 	schemaProbe = `SELECT t.build_tag, t.is_fatal, t.scheduled_execute_at, t.background, t.owner_instance,
 t.last_published_at, t.rerun_id, t.rerun_payload, t.rerun_config, n.instance, n.expires_at
 FROM tasks t, nodes n WHERE 1 = 0`
+
+	// binaryColumnsProbe finds a row only once task payloads are stored as binary frames.
+	binaryColumnsProbe = `SELECT 1 FROM pragma_table_info('tasks') WHERE name = 'payload' AND upper(type) = 'BLOB'`
+
+	// schemaRemedy tells the operator how to bring the schema up to date.
+	schemaRemedy = "apply the orchestrator migrations (wdk/db/db_schema_orchestrator_sqlite.Migrations) " +
+		"to this database, or let piko run them by registering them with the database"
 )
 
 // CheckSchema verifies that the orchestrator database has every migration applied.
@@ -42,9 +50,18 @@ FROM tasks t, nodes n WHERE 1 = 0`
 func CheckSchema(ctx context.Context, database *sql.DB) error {
 	rows, err := database.QueryContext(ctx, schemaProbe)
 	if err != nil {
-		return fmt.Errorf("%w: %w; apply the orchestrator migrations (wdk/db/db_schema_orchestrator_sqlite.Migrations) "+
-			"to this database, or let piko run them by registering them with the database",
-			orchestrator_dal.ErrSchemaOutdated, err)
+		return fmt.Errorf("%w: %w; "+schemaRemedy, orchestrator_dal.ErrSchemaOutdated, err)
 	}
-	return rows.Close()
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("closing the schema probe: %w", err)
+	}
+	var found int
+	err = database.QueryRowContext(ctx, binaryColumnsProbe).Scan(&found)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("%w: task payloads are not stored as binary frames; "+schemaRemedy, orchestrator_dal.ErrSchemaOutdated)
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %w; "+schemaRemedy, orchestrator_dal.ErrSchemaOutdated, err)
+	}
+	return nil
 }

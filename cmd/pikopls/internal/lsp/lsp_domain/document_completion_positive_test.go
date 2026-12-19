@@ -294,7 +294,7 @@ func TestGetFieldCompletionsJS_WithFields(t *testing.T) {
 	}
 
 	t.Run("no prefix returns non-embedded fields", func(t *testing.T) {
-		result, err := document.getFieldCompletionsJS(comp, goast.NewIdent("PageState"), "", formatStateFieldDoc)
+		result, err := document.getFieldCompletionsJS(t.Context(), comp, goast.NewIdent("PageState"), "", formatStateFieldDoc)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -305,7 +305,7 @@ func TestGetFieldCompletionsJS_WithFields(t *testing.T) {
 	})
 
 	t.Run("prefix filters fields", func(t *testing.T) {
-		result, err := document.getFieldCompletionsJS(comp, goast.NewIdent("PageState"), "Ti", formatStateFieldDoc)
+		result, err := document.getFieldCompletionsJS(t.Context(), comp, goast.NewIdent("PageState"), "Ti", formatStateFieldDoc)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -321,7 +321,7 @@ func TestGetFieldCompletionsJS_WithFields(t *testing.T) {
 	})
 
 	t.Run("uses props field document formatter", func(t *testing.T) {
-		result, err := document.getFieldCompletionsJS(comp, goast.NewIdent("PageState"), "", formatPropsFieldDoc)
+		result, err := document.getFieldCompletionsJS(t.Context(), comp, goast.NewIdent("PageState"), "", formatPropsFieldDoc)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -355,7 +355,7 @@ func TestGetFieldCompletionsJS_NoFields(t *testing.T) {
 		Source:                 &annotator_dto.ParsedComponent{},
 	}
 
-	result, err := document.getFieldCompletionsJS(comp, goast.NewIdent("EmptyState"), "", formatStateFieldDoc)
+	result, err := document.getFieldCompletionsJS(t.Context(), comp, goast.NewIdent("EmptyState"), "", formatStateFieldDoc)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -903,7 +903,7 @@ func TestGetStateFieldCompletionsJS_WithComponent(t *testing.T) {
 		}).
 		Build()
 
-	result, err := document.getStateFieldCompletionsJS("")
+	result, err := document.getStateFieldCompletionsJS(t.Context(), "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -947,7 +947,7 @@ func TestGetPropsFieldCompletionsJS_WithComponent(t *testing.T) {
 		}).
 		Build()
 
-	result, err := document.getPropsFieldCompletionsJS("")
+	result, err := document.getPropsFieldCompletionsJS(t.Context(), "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1600,11 +1600,11 @@ type resolveNamedTypeMock struct {
 	resolveExprResult *inspector_dto.Type
 }
 
-func (m *resolveNamedTypeMock) ResolveExprToNamedType(_ goast.Expr, _, _ string) (*inspector_dto.Type, string) {
+func (m *resolveNamedTypeMock) ResolveExprToNamedType(_ context.Context, _ goast.Expr, _, _ string) (*inspector_dto.Type, string) {
 	return m.resolveExprResult, ""
 }
 
-func (m *resolveNamedTypeMock) LookupNamed(_, _ string) *inspector_dto.Type {
+func (m *resolveNamedTypeMock) LookupNamed(_ context.Context, _, _ string) *inspector_dto.Type {
 	return m.resolveExprResult
 }
 

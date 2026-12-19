@@ -80,6 +80,12 @@ const (
 	// maxMessageBytes limits the --max-message-bytes setting to 1 GiB.
 	maxMessageBytes = 1 << 30
 
+	// maxSchemaTotalBytes limits the --max-schema-total-bytes setting to 16 GiB.
+	maxSchemaTotalBytes = 16 << 30
+
+	// maxSchemaCheckTimeout limits the --schema-check-timeout setting to one hour.
+	maxSchemaCheckTimeout = time.Hour
+
 	// exitOK is the exit status of a clean run.
 	exitOK = 0
 

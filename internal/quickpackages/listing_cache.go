@@ -40,9 +40,8 @@ import (
 )
 
 const (
-	// listingKeyVersion names the form of a persisted listing. Bump it whenever the listing
-	// or the inputs recorded with it change form.
-	listingKeyVersion = "quickpackages listing 1"
+	// listingKeyVersion distinguishes cache keys for different listing and input formats.
+	listingKeyVersion = "quickpackages listing 2"
 
 	// recursivePatternSuffix ends a pattern that matches every package beneath a directory.
 	recursivePatternSuffix = "/..."
@@ -91,16 +90,6 @@ var (
 	errListingNotPersistable = errors.New("the listing cannot be persisted")
 )
 
-// persistedListing is a go list result kept across processes with the inputs it was
-// derived from.
-type persistedListing struct {
-	// Packages holds the listing.
-	Packages []goListPkg
-
-	// Inputs records what the listing depends on beyond its key.
-	Inputs listingInputs
-}
-
 // listingStore persists one load's listing and restores it when every recorded input
 // still matches.
 type listingStore struct {
@@ -123,26 +112,26 @@ type listingStore struct {
 	limits loadLimits
 }
 
-// restore returns the persisted listing when every input it records still matches.
+// restore reuses a cached listing when all recorded inputs still match.
 //
-// Returns []goListPkg which is the listing.
-// Returns bool which is false when there is none or an input changed.
+// Returns []goListPkg which holds the restored listing, or nil on a cache miss.
+// Returns bool which is false when the entry is missing, unreadable or stale.
 func (s *listingStore) restore(ctx context.Context) ([]goListPkg, bool) {
 	ctx, l := logger_domain.From(ctx, log)
-	data, err := s.cache.readListing(s.key, s.limits.maxGoListOutputBytes)
+	entry, err := s.cache.readListing(s.key)
 	if err != nil {
 		return nil, false
 	}
-	var persisted persistedListing
-	if err := json.Unmarshal(data, &persisted); err != nil {
+	listed, inputs, err := decodeListingEntry(&entry)
+	if err != nil {
 		l.Internal(ctx, "the persisted listing does not decode; listing again", logger_domain.Error(err))
 		return nil, false
 	}
-	if err := s.validate(ctx, persisted.Inputs); err != nil {
+	if err := s.validate(ctx, inputs); err != nil {
 		l.Internal(ctx, "the persisted listing no longer holds; listing again", logger_domain.Error(err))
 		return nil, false
 	}
-	return persisted.Packages, true
+	return listed, true
 }
 
 // persist records the inputs a fresh listing depends on and stores both.
@@ -157,12 +146,12 @@ func (s *listingStore) persist(ctx context.Context, listed []goListPkg, listStar
 		l.Internal(ctx, "not persisting the listing", logger_domain.Error(err))
 		return
 	}
-	data, err := json.Marshal(persistedListing{Packages: listed, Inputs: inputs})
+	entry, err := encodeListingEntry(listed, inputs)
 	if err != nil {
 		l.Warn(ctx, "could not encode the listing", logger_domain.Error(err))
 		return
 	}
-	if err := s.cache.storeListing(s.key, data); err != nil {
+	if err := s.cache.storeListing(s.key, entry); err != nil {
 		l.Warn(ctx, "could not persist the listing", logger_domain.Error(err))
 	}
 }

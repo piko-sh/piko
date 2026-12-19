@@ -1,0 +1,158 @@
+Batch
+	SiteID string
+	APIKey string
+	Source string
+	InstanceID string
+	Hostname string
+	ServiceName string
+	ServiceVersion string
+	Environment string
+	Region string
+	Analytics []AnalyticsEvent
+	Watchdog []WatchdogEvent
+	Logs []LogLine
+	Spans []Span
+	Metrics []MetricPoint
+	Errors []ErrorEvent
+	Profiles []ProfileMetadata
+	Workers []WorkerEvent
+	QueryStatistics []QueryStatistic
+	Emails []EmailEvent
+	SentAtMilliseconds int64
+	Sequence int64
+	StartedAtMilliseconds int64
+	PID int32
+IngestAck
+	Message string
+	Frames int64
+	Events int64
+	OK bool
+KeyValue
+	Key string
+	Value string
+Field
+	Value *wire.Value
+	Key string
+Breadcrumb
+	Category string
+	Message string
+	TimestampMilliseconds int64
+	Level LogLevel
+AnalyticsEvent
+	Hostname string
+	URL string
+	Path string
+	MatchedPattern string
+	Method string
+	Referrer string
+	UserAgent string
+	ClientIP string
+	Locale string
+	UserID string
+	ActionName string
+	EventName string
+	RevenueAmount string
+	RevenueCurrency string
+	Properties []KeyValue
+	TimestampMilliseconds int64
+	DurationMilliseconds int64
+	StatusCode int32
+	Kind AnalyticsKind
+WatchdogEvent
+	EventType string
+	Message string
+	Fields []Field
+	TimestampMilliseconds int64
+	Priority int32
+LogLine
+	LevelName string
+	Logger string
+	Message string
+	TraceID string
+	SpanID string
+	Fields []Field
+	TimestampMilliseconds int64
+	Level LogLevel
+Span
+	TraceID string
+	SpanID string
+	ParentID string
+	Service string
+	Operation string
+	Attributes []Field
+	StartMilliseconds int64
+	DurationMicroseconds int64
+	Kind SpanKind
+	Status Outcome
+MetricPoint
+	Name string
+	Unit string
+	Labels []KeyValue
+	TimestampMilliseconds int64
+	Value float64
+	Kind MetricKind
+ErrorEvent
+	Fingerprint string
+	Type string
+	Value string
+	Culprit string
+	LevelName string
+	Release string
+	Environment string
+	UserID string
+	Stack []string
+	Breadcrumbs []Breadcrumb
+	Context []Field
+	TimestampMilliseconds int64
+	Level LogLevel
+	Handled bool
+ProfileMetadata
+	ProfileType string
+	Reason string
+	ContentEncoding string
+	BlobReference string
+	Fields []KeyValue
+	Blob []uint8
+	TimestampMilliseconds int64
+	SizeBytes int64
+WorkerEvent
+	EventID string
+	RunID string
+	ParentID string
+	Category string
+	Queue string
+	Worker string
+	Error string
+	Attributes []KeyValue
+	TimestampMilliseconds int64
+	DurationMilliseconds int64
+	Attempt int32
+	Status WorkerStatus
+QueryStatistic
+	Connection string
+	Statement string
+	Operation string
+	Error string
+	Attributes []KeyValue
+	TimestampMilliseconds int64
+	DurationMilliseconds int64
+	Rows int64
+	Calls int64
+	Status Outcome
+EmailEvent
+	MessageID string
+	Provider string
+	Template string
+	Recipient string
+	Subject string
+	Event string
+	Error string
+	Attributes []KeyValue
+	TimestampMilliseconds int64
+	Status Outcome
+AnalyticsKind uint8
+LogLevel int8
+SpanKind uint8
+Outcome uint8
+MetricKind uint8
+WorkerStatus uint8

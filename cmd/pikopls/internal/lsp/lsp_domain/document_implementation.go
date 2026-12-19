@@ -20,6 +20,7 @@ package lsp_domain
 
 import (
 	"context"
+	"fmt"
 
 	protocol "github.com/politepixels/golang-language-server"
 	"piko.sh/piko/internal/ast/ast_domain"
@@ -58,7 +59,10 @@ func (d *document) GetImplementations(ctx context.Context, position protocol.Pos
 		logger_domain.String("typeName", typeName),
 		logger_domain.String("packagePath", packagePath))
 
-	index := d.TypeInspector.GetImplementationIndex()
+	index, err := d.TypeInspector.GetImplementationIndex(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("building implementation index: %w", err)
+	}
 	if index == nil {
 		l.Debug(ctx, "GetImplementations: Implementation index not available")
 		return []protocol.Location{}, nil

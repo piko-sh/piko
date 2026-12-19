@@ -32,7 +32,6 @@ import (
 	"piko.sh/piko/internal/render/render_adapters"
 	"piko.sh/piko/internal/render/render_domain"
 	"piko.sh/piko/internal/templater/templater_dto"
-	"piko.sh/piko/internal/wasm/wasm_data"
 	"piko.sh/piko/internal/wasm/wasm_domain"
 	"piko.sh/piko/internal/wasm/wasm_dto"
 )
@@ -166,7 +165,7 @@ func TestRenderAdapter_Render_PreviewWritesProductionStaticAttributesOnce(t *tes
 	t.Parallel()
 
 	adapter := NewRenderAdapter(
-		WithRendererStdlibDataGetter(wasm_data.GetStdlibTypeData),
+		WithRendererStdlibDataGetter(embeddedStdlibTypes),
 		WithHeadlessRenderer(render_adapters.NewHeadlessRendererAdapter(render_domain.NewRenderOrchestrator(nil, nil, nil, nil))),
 	)
 	response, err := adapter.Render(t.Context(), &wasm_dto.RenderFromSourcesRequest{
@@ -186,7 +185,7 @@ func TestRenderAdapter_Render_PreviewKeepsTheStaticPartOfAFoldableClassOrStyle(t
 	t.Parallel()
 
 	adapter := NewRenderAdapter(
-		WithRendererStdlibDataGetter(wasm_data.GetStdlibTypeData),
+		WithRendererStdlibDataGetter(embeddedStdlibTypes),
 		WithHeadlessRenderer(render_adapters.NewHeadlessRendererAdapter(render_domain.NewRenderOrchestrator(nil, nil, nil, nil))),
 	)
 	response, err := adapter.Render(t.Context(), &wasm_dto.RenderFromSourcesRequest{

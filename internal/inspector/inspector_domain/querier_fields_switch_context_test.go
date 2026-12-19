@@ -28,6 +28,7 @@ import (
 )
 
 func TestSwitchToDefiningPackageContext(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	runtimePackage := &inspector_dto.Package{
@@ -74,7 +75,7 @@ func TestSwitchToDefiningPackageContext(t *testing.T) {
 		},
 	}
 
-	querier := &TypeQuerier{typeData: typeData}
+	querier := &TypeQuerier{packages: NewPackageSet(typeData)}
 
 	t.Run("SelectorExpr resolves to defining package", func(t *testing.T) {
 		t.Parallel()
@@ -82,7 +83,7 @@ func TestSwitchToDefiningPackageContext(t *testing.T) {
 		baseType := goastutil.TypeStringToAST("runtime.SearchResult")
 
 		_, resolvedPackagePath, resolvedFilePath := querier.switchToDefiningPackageContext(
-			baseType, "example.com/app", "/src/app/main.go",
+			ctx, baseType, "example.com/app", "/src/app/main.go",
 		)
 
 		assert.Equal(t, "example.com/runtime", resolvedPackagePath)
@@ -98,7 +99,7 @@ func TestSwitchToDefiningPackageContext(t *testing.T) {
 		}
 
 		_, resolvedPackagePath, resolvedFilePath := querier.switchToDefiningPackageContext(
-			baseType, "example.com/app", "/src/app/main.go",
+			ctx, baseType, "example.com/app", "/src/app/main.go",
 		)
 
 		assert.Equal(t, "example.com/runtime", resolvedPackagePath)
@@ -111,7 +112,7 @@ func TestSwitchToDefiningPackageContext(t *testing.T) {
 		baseType := goastutil.TypeStringToAST("unknown.SomeType")
 
 		_, resolvedPackagePath, resolvedFilePath := querier.switchToDefiningPackageContext(
-			baseType, "example.com/app", "/src/app/main.go",
+			ctx, baseType, "example.com/app", "/src/app/main.go",
 		)
 
 		assert.Equal(t, "example.com/app", resolvedPackagePath)
@@ -124,7 +125,7 @@ func TestSwitchToDefiningPackageContext(t *testing.T) {
 		baseType := goast.NewIdent("LocalType")
 
 		_, resolvedPackagePath, resolvedFilePath := querier.switchToDefiningPackageContext(
-			baseType, "example.com/app", "/src/app/main.go",
+			ctx, baseType, "example.com/app", "/src/app/main.go",
 		)
 
 		assert.Equal(t, "example.com/app", resolvedPackagePath)

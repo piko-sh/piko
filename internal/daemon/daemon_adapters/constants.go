@@ -125,123 +125,173 @@ const (
 	// entityTagQuote opens and closes the opaque part of an entity tag. It cannot appear
 	// inside the tag, so the next one always ends it.
 	entityTagQuote = `"`
+
 	// ifNoneMatchAny is the If-None-Match value that matches any current representation.
 	ifNoneMatchAny = '*'
+
 	// ifNoneMatchSeparators are the characters allowed between the entity tags in an
 	// If-None-Match list.
 	ifNoneMatchSeparators = " \t,"
+
 	// cacheControlImmutable is the prod Cache-Control for content-addressed assets, whose
 	// URL names their own bytes so revalidation can never yield a different answer.
 	cacheControlImmutable = "public, max-age=31536000, immutable"
+
 	// cacheControlPrivateNoCache is the default Cache-Control for HTML that Piko renders for
 	// each request. This covers pages, fragments, partials, error pages and redirects.
 	//
 	// Such a response can hold one user's content and CSRF tokens, so a shared cache such as
 	// a CDN must not store it, and a browser must ask the server before it reuses its copy.
 	cacheControlPrivateNoCache = "private, no-cache"
+
 	// cacheControlNoStore is the default Cache-Control for action responses. They answer one
 	// user's call and can carry personal data, so no cache may store them.
 	cacheControlNoStore = "no-store"
+
 	// staticPageCacheControlFormat is the Cache-Control for a page from the static page
 	// cache.
 	//
 	// The %d is the page's MaxAgeSeconds, which only a shared cache such as a CDN uses. A
 	// browser must revalidate the page before every reuse.
 	staticPageCacheControlFormat = "public, max-age=0, s-maxage=%d, must-revalidate"
+
 	// contentTypeJSON is the MIME type for JSON content in HTTP responses.
 	contentTypeJSON = "application/json"
+
 	// contentTypeHTML is the MIME type for HTML content with UTF-8 encoding.
 	contentTypeHTML = "text/html; charset=utf-8"
+
 	// contentTypeMPEGURL is the MIME type for HLS playlist responses.
 	contentTypeMPEGURL = "application/x-mpegURL"
+
 	// contentTypeTextPlain is the MIME type for plain text responses.
 	contentTypeTextPlain = "text/plain; charset=utf-8"
+
 	// contentTypeCSS is the MIME type for CSS files with UTF-8 encoding.
 	contentTypeCSS = "text/css; charset=utf-8"
+
 	// contentTypeJavaScript is the content type of JavaScript written by the server itself,
 	// such as the module that re-exports a versioned bundle.
 	contentTypeJavaScript = "text/javascript; charset=utf-8"
+
 	// contentTypeXML is the MIME type for XML content with UTF-8 encoding.
 	contentTypeXML = "application/xml; charset=utf-8"
+
 	// errMessageInternalServer is the error message returned to clients for internal server
 	// errors.
 	errMessageInternalServer = "Internal Server Error"
+
 	// methodGET is the HTTP GET method string.
 	methodGET = "GET"
+
 	// methodPOST is the HTTP POST method used for page and partial routes.
 	methodPOST = "POST"
+
 	// variantSource is the variant identifier for original source content.
 	variantSource = "source"
+
 	// hlsVariantPrefix is the prefix added to quality names to form HLS variant IDs.
 	hlsVariantPrefix = "hls_"
+
 	// hlsDefaultSegmentDuration is the default duration in seconds for HLS segments.
 	hlsDefaultSegmentDuration = 10.0
+
 	// logFieldQuality is the log field key for video quality level.
 	logFieldQuality = "quality"
+
 	// logFieldChunkID is the log field key for chunk identifiers.
 	logFieldChunkID = "chunkID"
+
 	// msgVariantNotFound is the log message used when a video variant cannot be found.
 	msgVariantNotFound = "Variant not found"
+
 	// logFieldPath is the log field key for request URL paths.
 	logFieldPath = "path"
+
 	// logFieldMethod is the log field key for the HTTP request method.
 	logFieldMethod = "method"
+
 	// logFieldArtefactID is the log field key for artefact identifiers.
 	logFieldArtefactID = "artefactID"
+
 	// logFieldVariantID is the log field key for variant IDs.
 	logFieldVariantID = "variantID"
+
 	// logFieldError is the key for error messages in structured logging.
 	logFieldError = "error"
+
 	// logFieldURL is the logging field key for the request URL.
 	logFieldURL = "url"
+
 	// logFieldOriginalPath is the log field key for the original template path.
 	logFieldOriginalPath = "originalPath"
+
 	// logFieldRoutePattern is the log field key for the URL route pattern.
 	logFieldRoutePattern = "routePattern"
+
 	// logFieldChiPattern is the log field key for the chi-translated route pattern (e.g.
 	// "/docs/*" derived from "/docs/{slug:.+}").
 	logFieldChiPattern = "chiPattern"
+
 	// logFieldLocale is the log field key for the request locale.
 	logFieldLocale = "locale"
+
 	// logFieldI18nStrategy is the log field key for the i18n routing strategy.
 	logFieldI18nStrategy = "i18nStrategy"
+
 	// logFieldIsE2EOnly is the log field key indicating whether a route is only registered
 	// when e2e mode is enabled.
 	logFieldIsE2EOnly = "isE2EOnly"
+
 	// logFieldActionCount is the log field key for the number of actions.
 	logFieldActionCount = "actionCount"
+
 	// logFieldActionName is the log field key for the action name.
 	logFieldActionName = "actionName"
+
 	// logFieldBytesWritten is the log field key for the number of bytes written.
 	logFieldBytesWritten = "bytesWritten"
+
 	// logFieldSelectedVar is the span attribute key for the selected variant name.
 	logFieldSelectedVar = "selectedVariant"
+
 	// logFieldETagMatch is the tracing attribute key that records whether the client's ETag
 	// matched the cached resource.
 	logFieldETagMatch = "etagMatch"
+
 	// logFieldContentEnc is the log field key for content encoding.
 	logFieldContentEnc = "contentEncoding"
+
 	// logFieldHandler is the log field key for the handler name.
 	logFieldHandler = "handler"
+
 	// logFieldRouter is the log field key for HTTP router operations.
 	logFieldRouter = "router"
+
 	// logFieldHTTPBuilder is the log field name for HTTPRouterBuilder entries.
 	logFieldHTTPBuilder = "HTTPRouterBuilder"
+
 	// logFieldCacheFile is the log field value for the cache middleware file.
 	logFieldCacheFile = "driven_middleware_cache.go"
+
 	// logFieldHTTPFile is the file name used for log field identification in HTTP handlers.
 	logFieldHTTPFile = "driven_http.go"
+
 	// logFieldHTTPRouterFile is the filename used in structured log entries for HTTP router
 	// operations.
 	logFieldHTTPRouterFile = "driven_http_router.go"
+
 	// logFieldProfileName is the log field key for the image profile name.
 	logFieldProfileName = "profileName"
+
 	// headerXCacheStatus is the canonical MIME form of the cache status header.
 	headerXCacheStatus = "X-Cache-Status"
+
 	// headerXPPResponseSupport is the canonical MIME form of the response support
 	// negotiation header. CanonicalMIMEHeaderKey("X-PP-Response-Support") lowercases "PP" to
 	// "Pp".
 	headerXPPResponseSupport = "X-Pp-Response-Support"
+
 	// headerXPPRuntime is the canonical MIME form of daemon_frontend.RuntimeVersionHeader,
 	// which names the runtime version a server hands out.
 	headerXPPRuntime = "X-Pp-Runtime"

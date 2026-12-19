@@ -610,8 +610,15 @@ var (
 )
 
 var (
-	// DecodeAST converts FlatBuffers bytes back to a TemplateAST. Used by collection pages
-	// to decode embedded content ASTs.
+	// DecodeAST verifies a frame and decodes its template AST.
+	//
+	// Keep the frame unchanged while using the AST. Its strings and byte slices can share
+	// the frame's storage.
+	//
+	// Takes data ([]byte) which contains the encoded template.
+	//
+	// Returns *TemplateAST which holds the decoded template.
+	// Returns error when the frame is empty, incompatible or corrupt.
 	DecodeAST = ast_adapters.DecodeAST
 
 	// RegisterASTFunc registers a component's compiled BuildAST function with the runtime.
@@ -639,21 +646,11 @@ var (
 	// with sample data.
 	RegisterPreviewFunc = templater_domain.RegisterPreviewFunc
 
-	// RegisterStaticCollectionBlob registers a binary blob for a static collection.
-	// Generated code invokes RegisterStaticCollectionBlob in init() using //go:embed
-	// directives.
+	// RegisterStaticCollectionBlob stores a collection for verification on first use.
 	//
-	// The blob is a FlatBuffer binary that holds all collection items. It is built for
-	// zero-copy access and O(log n) lookups.
-	//
-	// Example generated code:
-	//
-	// 	//go:embed data.bin
-	// 	var collectionBlob []byte
-	//
-	// 	func init() {
-	// 	    pikoruntime.RegisterStaticCollectionBlob("docs", collectionBlob)
-	// 	}
+	// Takes collectionName (string) which identifies the collection.
+	// Takes data ([]byte) which the registry retains without copying. Keep the bytes
+	// unchanged while the collection or its items are in use.
 	RegisterStaticCollectionBlob = collection_domain.RegisterStaticCollectionBlob
 
 	// RegisterEmbeddedRuntime registers the embedded runtime payload (the .piko tree and the
@@ -842,6 +839,10 @@ type advancedSearchConfig struct {
 
 	// caseSensitive enables case-sensitive search matching.
 	caseSensitive bool
+
+	// fuzzyFallback enables Jaro-Winkler matching for terms that match no indexed term
+	// exactly, by prefix or by sound.
+	fuzzyFallback bool
 }
 
 // These types and functions enable hierarchical navigation generation from collections.
@@ -953,18 +954,15 @@ func GetDataLink(tType reflect.Type, r *templater_dto.RequestData) reflect.Value
 	return value
 }
 
-// These functions support Incremental Static Regeneration for collections.
-
-// GetHybridBlob retrieves the current FlatBuffer blob from the hybrid registry.
+// GetHybridBlob looks up a hybrid collection and checks whether to revalidate it.
 //
-// Called by generated code to access hybrid collection data.
-// Returns the current blob and whether background revalidation should be triggered.
+// Takes providerName (string) which identifies the provider.
+// Takes collectionName (string) which identifies the collection.
 //
-// Takes providerName (string) which identifies the provider that owns this collection.
-// Takes collectionName (string) which specifies the collection identifier.
-//
-// Returns []byte which contains the current FlatBuffer blob, or nil if not registered.
-// Returns bool which indicates whether TTL has expired and revalidation should run.
+// Returns []byte which shares the read-only cached data, or nil if the collection is
+// missing.
+// Returns bool which is true when the collection exists and its revalidation TTL is
+// non-positive or shorter than the time since the last revalidation.
 func GetHybridBlob(ctx context.Context, providerName, collectionName string) ([]byte, bool) {
 	return collection_domain.GetHybridBlob(ctx, providerName, collectionName)
 }
@@ -980,30 +978,36 @@ func TriggerHybridRevalidation(ctx context.Context, providerName, collectionName
 	collection_domain.TriggerHybridRevalidation(ctx, providerName, collectionName)
 }
 
-// DecodeCollectionBlob decodes a FlatBuffer collection blob into a typed slice. Each
-// item's metadata JSON is unmarshalled into T.
+// DecodeCollectionBlob verifies a collection and decodes each item's metadata into T.
 //
-// Called by generated hybrid collection getter functions to convert the cached FlatBuffer
-// blob back into the user's typed slice.
+// Items whose metadata cannot be decoded into T are skipped, and an item without metadata
+// decodes as the zero value of T. An empty blob yields a nil slice without an error.
 //
-// Takes blob ([]byte) which is the FlatBuffer-encoded collection data.
+// Takes blob ([]byte) which contains the encoded collection.
 //
-// Returns []T which contains the decoded items.
-// Returns error when the blob cannot be unpacked or decoded.
-func DecodeCollectionBlob[T any](blob []byte) ([]T, error) {
-	return collection_domain.DecodeCollectionBlob[T](blob)
+// Returns []T which contains the decoded items in slug order.
+// Returns error when the collection frame cannot be verified or decoded.
+func DecodeCollectionBlob[T any](ctx context.Context, blob []byte) ([]T, error) {
+	return collection_domain.DecodeCollectionBlob[T](ctx, blob)
 }
 
-// RegisterHybridSnapshot registers a build-time snapshot for runtime use.
+// ReportHybridDecodeFailure logs a decode error before the getter renders an empty
+// collection.
 //
-// Called from generated init() functions to register the embedded FlatBuffer blob and its
-// ETag for hybrid mode operation.
+// Takes providerName (string) which identifies the provider.
+// Takes collectionName (string) which identifies the collection.
+// Takes err (error) which describes the decode failure.
+func ReportHybridDecodeFailure(ctx context.Context, providerName, collectionName string, err error) {
+	collection_domain.ReportHybridDecodeFailure(ctx, providerName, collectionName, err)
+}
+
+// RegisterHybridSnapshot stores a build-time snapshot as the initial hybrid collection.
 //
-// Takes providerName (string) which identifies the provider that generated this snapshot.
-// Takes collectionName (string) which identifies the collection this snapshot belongs to.
-// Takes blob ([]byte) which contains the FlatBuffer-serialised content.
-// Takes etag (string) which is the content fingerprint at build time.
-// Takes hybridConfig (HybridConfig) which specifies the hybrid mode configuration.
+// Takes providerName (string) which identifies the provider.
+// Takes collectionName (string) which identifies the collection.
+// Takes blob ([]byte) which the cache retains without copying. Keep the bytes unchanged.
+// Takes etag (string) which identifies the build-time content.
+// Takes hybridConfig (HybridConfig) which controls revalidation.
 func RegisterHybridSnapshot(
 	ctx context.Context,
 	providerName, collectionName string,
@@ -1264,32 +1268,21 @@ func GetSections(r *templater_dto.RequestData) []Section {
 	return nil
 }
 
-// GetStaticCollectionItem retrieves a single item from a static collection by route.
+// GetStaticCollectionItem finds a static collection item by slug.
 //
-// Performs an O(log n) binary search lookup in the embedded FlatBuffer blob and returns
-// the metadata and ASTs for the requested route.
+// The lookup removes one leading and one trailing slash, maps an empty slug to "index"
+// and limits the slug to 1024 bytes.
 //
-// Used by generated BuildAST code to populate r.CollectionData for collection pages.
+// The first lookup opens the collection. The registry decodes and caches metadata and
+// ASTs on demand. Treat the shared results as read-only.
 //
-// Takes collectionName (string) which is the name of the collection (e.g., "docs",
-// "blog").
-// Takes route (string) which is the URL route to look up (e.g., "/docs/actions").
+// Takes collectionName (string) which identifies the collection.
+// Takes route (string) which is the matched slug, such as "actions" for "/docs/actions".
 //
-// Returns metadata (map[string]any) which is the page metadata.
-// Returns contentAST (*TemplateAST) which is the parsed content.
-// Returns excerptAST (*TemplateAST) which is the parsed excerpt, or nil.
-// Returns err (error) when the collection or route is not found.
-//
-// Example usage in generated code:
-//
-//	metadata, contentAST, excerptAST, err := pikoruntime.GetStaticCollectionItem(r.Context(), "docs", r.URL.Path)
-//	if err == nil {
-//	    r.CollectionData = map[string]any{
-//	        "page":       metadata,
-//	        "contentAST": contentAST,
-//	        "excerptAST": excerptAST,
-//	    }
-//	}
+// Returns metadata (map[string]any) which contains page metadata, or nil if absent.
+// Returns contentAST (*TemplateAST) which contains the content, or nil if absent.
+// Returns excerptAST (*TemplateAST) which contains the excerpt, or nil if absent.
+// Returns err (error) when the collection or slug is missing or decoding fails.
 func GetStaticCollectionItem(ctx context.Context, collectionName, route string) (metadata map[string]any, contentAST *TemplateAST, excerptAST *TemplateAST, err error) {
 	return collection_domain.GetStaticCollectionItem(ctx, collectionName, route)
 }
@@ -1305,8 +1298,8 @@ func GetStaticCollectionItem(ctx context.Context, collectionName, route string) 
 //
 // Returns []map[string]any which contains metadata maps, one per collection item.
 // Returns error when the collection is not found.
-func GetAllCollectionItems(collectionName string) ([]map[string]any, error) {
-	return collection_domain.GetStaticCollectionItems(collectionName)
+func GetAllCollectionItems(ctx context.Context, collectionName string) ([]map[string]any, error) {
+	return collection_domain.GetStaticCollectionItems(ctx, collectionName)
 }
 
 // GetCollectionNavigation returns a lazily initialised navigation tree for a static
@@ -1535,31 +1528,16 @@ func WithSearchMode(mode string) SearchOption {
 	}
 }
 
-// RegisterSearchIndex registers a binary search index blob for runtime zero-copy access.
+// RegisterSearchIndex stores a search index for a collection and mode.
 //
-// This is called by generated code in init() functions (from //go:embed directives) to
-// register the embedded search index binaries.
+// The registry retains the frame and opens it on first use. Keep the bytes unchanged
+// while the index is in use.
 //
-// Takes collectionName (string) which identifies the collection (e.g., "docs", "blog").
-// Takes mode (string) which specifies the search mode ("fast" or "smart").
-// Takes data ([]byte) which contains the FlatBuffer binary blob (embedded via
-// //go:embed).
+// Takes collectionName (string) which identifies the collection.
+// Takes mode (string) which selects "fast" or "smart" search.
+// Takes data ([]byte) which contains the Periwinkle index frame.
 //
-// Returns error when registration fails.
-//
-// Example generated code:
-//
-//	//go:embed search_fast.bin
-//	var searchFastBlob []byte
-//
-//	//go:embed search_smart.bin
-//	var searchSmartBlob []byte
-//
-//	func init() {
-//	    pikoruntime.RegisterStaticCollectionBlob("docs", collectionBlob)
-//	    pikoruntime.RegisterSearchIndex("docs", "fast", searchFastBlob)
-//	    pikoruntime.RegisterSearchIndex("docs", "smart", searchSmartBlob)
-//	}
+// Returns error when mode is neither "fast" nor "smart".
 func RegisterSearchIndex(collectionName, mode string, data []byte) error {
 	return search_adapters.RegisterSearchIndex(collectionName, mode, data)
 }
@@ -1633,29 +1611,27 @@ func WithAdvancedMinScore(score float64) AdvancedSearchOption {
 	}
 }
 
-// AdvancedSearch performs full-text search using the inverted index and BM25 scoring.
+// WithAdvancedFuzzyFallback turns fuzzy matching on or off for query terms that match no
+// indexed term exactly, by prefix or by sound. It is on by default, so a misspelt term
+// still finds close matches.
 //
-// Uses the zero-copy search index embedded in the binary for:
-//   - O(log n) term lookups
-//   - BM25 probabilistic ranking
-//   - Optional stemming and phonetic matching (Smart mode)
+// Takes enabled (bool) which is false to return only exact, prefix and phonetic matches.
 //
-// Takes collectionName (string) which identifies the collection to search (e.g., "docs").
-// Takes query (string) which is the search query text.
-// Takes opts (...AdvancedSearchOption) which provides optional configuration (mode,
-// fields, limit, etc.).
+// Returns AdvancedSearchOption which configures the fuzzy fallback.
+func WithAdvancedFuzzyFallback(enabled bool) AdvancedSearchOption {
+	return func(advancedSearchConfig *advancedSearchConfig) {
+		advancedSearchConfig.fuzzyFallback = enabled
+	}
+}
+
+// AdvancedSearch ranks matches in a collection's embedded index using BM25.
 //
-// Returns []AdvancedSearchResult[T] which contains ranked search results with BM25
-// scores.
-// Returns error when the index is not found or the search fails.
+// Takes collectionName (string) which identifies the collection.
+// Takes query (string) which supplies the search terms.
+// Takes opts (...AdvancedSearchOption) which configure matching, scoring and pagination.
 //
-// Example:
-//
-//	results, err := pikoruntime.AdvancedSearch[Post](ctx, "blog", "golang tutorial",
-//	    WithMode(SearchModeSmart),
-//	    WithAdvancedSearchLimit(10),
-//	    WithAdvancedMinScore(1.0),
-//	)
+// Returns []AdvancedSearchResult[T] which holds the ranked matches and their scores.
+// Returns error when the index cannot be opened or the search fails.
 func AdvancedSearch[T any](
 	ctx context.Context,
 	collectionName string,
@@ -1680,7 +1656,7 @@ func AdvancedSearch[T any](
 		MinScore:                 advancedSearchConfig.minScore,
 		CaseSensitive:            advancedSearchConfig.caseSensitive,
 		FuzzyThreshold:           0,
-		EnableFuzzyFallback:      false,
+		EnableFuzzyFallback:      advancedSearchConfig.fuzzyFallback,
 		FuzzySimilarityThreshold: 0,
 		FuzzyMaxResults:          0,
 	}
@@ -1910,12 +1886,12 @@ func hydrateSearchResults[T any](
 		if err != nil {
 			continue
 		}
-		metadata, _, _, err := collection_domain.GetStaticCollectionItem(ctx, collectionName, docMeta.Route)
+		metadata, err := collection_domain.LookupStaticCollectionItem(ctx, collectionName, docMeta.Slug)
 		if err != nil {
 			continue
 		}
 		var item T
-		if err := collection_domain.ConvertSearchResultToType(metadata, &item); err != nil {
+		if err := metadata.Into(reflect.ValueOf(&item).Elem()); err != nil {
 			continue
 		}
 		results = append(results, AdvancedSearchResult[T]{
@@ -1946,6 +1922,7 @@ func applyAdvancedSearchOptions(opts ...AdvancedSearchOption) advancedSearchConf
 		offset:        0,
 		minScore:      0.0,
 		caseSensitive: false,
+		fuzzyFallback: true,
 	}
 
 	for _, opt := range opts {

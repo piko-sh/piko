@@ -4,7 +4,7 @@ package db
 
 import "context"
 
-const listAllArtefactsWithData = `SELECT id, source_path, created_at, updated_at, data_fbs
+const listAllArtefactsWithData = `SELECT id, source_path, created_at, updated_at, data_pwk
 FROM artefact;`
 
 type ListAllArtefactsWithDataRow struct {
@@ -12,7 +12,7 @@ type ListAllArtefactsWithDataRow struct {
 	SourcePath string `json:"source_path"`
 	CreatedAt  int64  `json:"created_at"`
 	UpdatedAt  int64  `json:"updated_at"`
-	DataFbs    []byte `json:"data_fbs"`
+	DataPwk    []byte `json:"data_pwk"`
 }
 
 func (queries *Queries) ListAllArtefactsWithData(ctx context.Context) ([]ListAllArtefactsWithDataRow, error) {
@@ -24,7 +24,7 @@ func (queries *Queries) ListAllArtefactsWithData(ctx context.Context) ([]ListAll
 	var results []ListAllArtefactsWithDataRow
 	for rows.Next() {
 		var row ListAllArtefactsWithDataRow
-		if err := rows.Scan(&row.ID, &row.SourcePath, &row.CreatedAt, &row.UpdatedAt, &row.DataFbs); err != nil {
+		if err := rows.Scan(&row.ID, &row.SourcePath, &row.CreatedAt, &row.UpdatedAt, &row.DataPwk); err != nil {
 			return nil, err
 		}
 		results = append(results, row)
@@ -35,7 +35,7 @@ func (queries *Queries) ListAllArtefactsWithData(ctx context.Context) ([]ListAll
 	return results, nil
 }
 
-const listRecentArtefactsWithData = `SELECT id, source_path, created_at, updated_at, data_fbs
+const listRecentArtefactsWithData = `SELECT id, source_path, created_at, updated_at, data_pwk
 FROM artefact
 ORDER BY updated_at DESC
 LIMIT ?1;`
@@ -45,7 +45,7 @@ type ListRecentArtefactsWithDataRow struct {
 	SourcePath string `json:"source_path"`
 	CreatedAt  int64  `json:"created_at"`
 	UpdatedAt  int64  `json:"updated_at"`
-	DataFbs    []byte `json:"data_fbs"`
+	DataPwk    []byte `json:"data_pwk"`
 }
 
 func (queries *Queries) ListRecentArtefactsWithData(ctx context.Context, limit int) ([]ListRecentArtefactsWithDataRow, error) {
@@ -61,7 +61,7 @@ func (queries *Queries) ListRecentArtefactsWithData(ctx context.Context, limit i
 		}
 		for more := true; more; more = rows.Next() {
 			var row ListRecentArtefactsWithDataRow
-			if err := rows.Scan(&row.ID, &row.SourcePath, &row.CreatedAt, &row.UpdatedAt, &row.DataFbs); err != nil {
+			if err := rows.Scan(&row.ID, &row.SourcePath, &row.CreatedAt, &row.UpdatedAt, &row.DataPwk); err != nil {
 				return nil, err
 			}
 			results = append(results, row)

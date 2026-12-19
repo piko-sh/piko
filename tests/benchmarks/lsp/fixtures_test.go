@@ -38,8 +38,7 @@ const (
 	typingAnchor       = `<p class="bench-typing">`
 	scriptBodyAnchor   = `Title: "bench page 00`
 	responseFieldsTail = "    Shared benchshared.Model\n}"
-
-	sharedGoSource = `package benchshared
+	sharedGoSource     = `package benchshared
 
 type Model struct {
 	Label string
@@ -50,7 +49,6 @@ func NewModel(label string) Model {
 	return Model{Label: label, Tags: []string{label}}
 }
 `
-
 	benchPageTemplate = `<template>
     <div class="bench">
         <h1>{{ state.Title }}</h1>
@@ -79,21 +77,18 @@ func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, e
 }
 </script>
 `
-
 	gateModelsSource = `package gatemodels
 
 func Label() string {
 	return "gate label"
 }
 `
-
 	gateLibrarySource = `package gatelib
 
 func Greeting() string {
 	return "gate greeting"
 }
 `
-
 	gatePageSource = `<template>
     <div class="gate">{{ state.Label }} {{ state.Greeting }}</div>
 </template>

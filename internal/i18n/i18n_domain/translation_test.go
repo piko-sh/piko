@@ -19,15 +19,16 @@
 package i18n_domain
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 )
 
-func testGetTranslation(store *Store, locale, key string, pool *StrBufPool) *Translation {
-	entry, found := store.Get(locale, key)
+func testGetTranslation(ctx context.Context, store *Store, locale, key string, pool *StrBufPool) *Translation {
+	entry, found := store.Get(ctx, locale, key)
 	if !found {
-		entry, found = store.Get(store.DefaultLocale(), key)
+		entry, found = store.Get(ctx, store.DefaultLocale(), key)
 	}
 	if !found {
 		return NewTranslationFromString(key, key, pool)
@@ -42,7 +43,7 @@ func TestTranslation_SimpleKey(t *testing.T) {
 	})
 	pool := NewStrBufPool(64)
 
-	trans := testGetTranslation(store, "en", "greeting", pool)
+	trans := testGetTranslation(t.Context(), store, "en", "greeting", pool)
 	result := trans.String()
 
 	assert.Equal(t, "Hello, World!", result)
@@ -62,7 +63,7 @@ func TestTranslation_FallbackToKey(t *testing.T) {
 	store.AddTranslations(t.Context(), "en", map[string]string{})
 	pool := NewStrBufPool(64)
 
-	trans := testGetTranslation(store, "en", "missing.key", pool)
+	trans := testGetTranslation(t.Context(), store, "en", "missing.key", pool)
 	result := trans.String()
 
 	assert.Equal(t, "missing.key", result)
@@ -75,7 +76,7 @@ func TestTranslation_StringVar(t *testing.T) {
 	})
 	pool := NewStrBufPool(64)
 
-	trans := testGetTranslation(store, "en", "greeting", pool)
+	trans := testGetTranslation(t.Context(), store, "en", "greeting", pool)
 	trans.StringVar("name", "Alice")
 	result := trans.String()
 
@@ -89,7 +90,7 @@ func TestTranslation_IntVar(t *testing.T) {
 	})
 	pool := NewStrBufPool(64)
 
-	trans := testGetTranslation(store, "en", "count", pool)
+	trans := testGetTranslation(t.Context(), store, "en", "count", pool)
 	trans.IntVar("n", 42)
 	result := trans.String()
 
@@ -103,7 +104,7 @@ func TestTranslation_FloatVar(t *testing.T) {
 	})
 	pool := NewStrBufPool(64)
 
-	trans := testGetTranslation(store, "en", "price", pool)
+	trans := testGetTranslation(t.Context(), store, "en", "price", pool)
 	trans.FloatVar("amount", 19.99)
 	result := trans.String()
 
@@ -117,7 +118,7 @@ func TestTranslation_Var(t *testing.T) {
 	})
 	pool := NewStrBufPool(64)
 
-	trans := testGetTranslation(store, "en", "message", pool)
+	trans := testGetTranslation(t.Context(), store, "en", "message", pool)
 	trans.Var("val", "anything")
 	result := trans.String()
 
@@ -131,11 +132,11 @@ func TestTranslation_Count(t *testing.T) {
 	})
 	pool := NewStrBufPool(64)
 
-	trans := testGetTranslation(store, "en", "items", pool)
+	trans := testGetTranslation(t.Context(), store, "en", "items", pool)
 	trans.Count(1)
 	assert.Equal(t, "one item", trans.String())
 
-	trans = testGetTranslation(store, "en", "items", pool)
+	trans = testGetTranslation(t.Context(), store, "en", "items", pool)
 	trans.Count(5)
 	assert.Equal(t, "5 items", trans.String())
 }
@@ -147,7 +148,7 @@ func TestTranslation_Chaining(t *testing.T) {
 	})
 	pool := NewStrBufPool(64)
 
-	result := testGetTranslation(store, "en", "message", pool).
+	result := testGetTranslation(t.Context(), store, "en", "message", pool).
 		StringVar("name", "Alice").
 		IntVar("count", 3).
 		FloatVar("total", 29.97).
@@ -163,7 +164,7 @@ func TestTranslation_MultipleVars(t *testing.T) {
 	})
 	pool := NewStrBufPool(64)
 
-	trans := testGetTranslation(store, "en", "full", pool)
+	trans := testGetTranslation(t.Context(), store, "en", "full", pool)
 	trans.StringVar("a", "1")
 	trans.StringVar("b", "2")
 	trans.StringVar("c", "3")
@@ -180,7 +181,7 @@ func TestTranslation_OverflowVars(t *testing.T) {
 	})
 	pool := NewStrBufPool(64)
 
-	trans := testGetTranslation(store, "en", "many", pool)
+	trans := testGetTranslation(t.Context(), store, "en", "many", pool)
 	trans.StringVar("a", "1")
 	trans.StringVar("b", "2")
 	trans.StringVar("c", "3")
@@ -203,10 +204,10 @@ func TestTranslation_LocaleFallback(t *testing.T) {
 	})
 	pool := NewStrBufPool(64)
 
-	trans := testGetTranslation(store, "en-GB", "greeting", pool)
+	trans := testGetTranslation(t.Context(), store, "en-GB", "greeting", pool)
 	assert.Equal(t, "Hello, mate", trans.String())
 
-	trans = testGetTranslation(store, "en-GB", "farewell", pool)
+	trans = testGetTranslation(t.Context(), store, "en-GB", "farewell", pool)
 	assert.Equal(t, "Goodbye", trans.String())
 }
 
@@ -257,7 +258,7 @@ func TestTranslation_ImplementsStringer(t *testing.T) {
 	pool := NewStrBufPool(64)
 
 	var stringer interface{ String() string }
-	trans := testGetTranslation(store, "en", "greeting", pool)
+	trans := testGetTranslation(t.Context(), store, "en", "greeting", pool)
 	stringer = trans
 
 	assert.Equal(t, "Hello", stringer.String())
@@ -269,7 +270,7 @@ func BenchmarkTranslation_Simple(b *testing.B) {
 		"greeting": "Hello, ${name}!",
 	})
 	pool := NewStrBufPool(256)
-	entry, _ := store.Get("en", "greeting")
+	entry, _ := store.Get(b.Context(), "en", "greeting")
 	b.ResetTimer()
 
 	for b.Loop() {
@@ -285,7 +286,7 @@ func BenchmarkTranslation_MultipleVars(b *testing.B) {
 		"message": "${a} ${b} ${c} ${d}",
 	})
 	pool := NewStrBufPool(256)
-	entry, _ := store.Get("en", "message")
+	entry, _ := store.Get(b.Context(), "en", "message")
 	b.ResetTimer()
 
 	for b.Loop() {
@@ -304,7 +305,7 @@ func BenchmarkTranslation_WithCount(b *testing.B) {
 		"items": "one item|${count} items",
 	})
 	pool := NewStrBufPool(256)
-	entry, _ := store.Get("en", "items")
+	entry, _ := store.Get(b.Context(), "en", "items")
 	b.ResetTimer()
 
 	i := 0

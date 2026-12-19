@@ -30,6 +30,7 @@ import (
 	"strings"
 	"time"
 
+	"piko.sh/piko/internal/filelock"
 	"piko.sh/piko/internal/generator/generator_domain"
 	"piko.sh/safedisk"
 )
@@ -51,9 +52,6 @@ var (
 
 	// errNoGenerationSandbox reports a generation file store constructed without a sandbox.
 	errNoGenerationSandbox = errors.New("generation file store needs a sandbox")
-
-	// errCommitLockHeld reports that another commit holds the generation commit lock.
-	errCommitLockHeld = errors.New("another generation commit holds the lock")
 
 	// errSymlinkedGenerationPath reports a removal whose path passes through a symbolic
 	// link, which could reach files outside the generated tree.
@@ -91,12 +89,13 @@ func NewSandboxGenerationFileStore(sandbox safedisk.Sandbox) (*SandboxGeneration
 
 // LockCommits waits for the exclusive lock on dist/.piko-generation.lock.
 //
-// Process exit releases the lock. On platforms without file locking, only commits through
-// the same committer are serialised.
+// Returns io.Closer which the caller must close to release the lock.
+// Returns error when opening or creating the directory or file fails, locking fails
+// or the wait is cancelled.
 //
-// Returns io.Closer which releases the lock.
-// Returns error when ctx ends before the lock is free or the lock file cannot be opened
-// or locked.
+// Concurrency: The lock serialises commits across processes until release or process
+// exit. Platforms without file locking serialise only commits through the same
+// committer.
 func (s *SandboxGenerationFileStore) LockCommits(ctx context.Context) (io.Closer, error) {
 	if err := s.sandbox.MkdirAll(commitLockDirectory, generator_domain.DirectoryPermission); err != nil {
 		return nil, fmt.Errorf("creating the directory of the commit lock: %w", err)
@@ -107,14 +106,14 @@ func (s *SandboxGenerationFileStore) LockCommits(ctx context.Context) (io.Closer
 	}
 	var retry *time.Ticker
 	for {
-		err := tryLockFile(handle.Fd())
+		err := filelock.TryLock(handle.Fd())
 		if err == nil {
 			if retry != nil {
 				retry.Stop()
 			}
 			return &commitLock{handle: handle}, nil
 		}
-		if !errors.Is(err, errCommitLockHeld) {
+		if !errors.Is(err, filelock.ErrLocked) {
 			return nil, errors.Join(fmt.Errorf("locking the commit lock: %w", err), handle.Close())
 		}
 		if retry == nil {
@@ -129,11 +128,13 @@ func (s *SandboxGenerationFileStore) LockCommits(ctx context.Context) (io.Closer
 	}
 }
 
-// Close releases the lock.
+// Close unlocks and closes the generation lock file.
 //
-// Returns error when the lock cannot be released or its file closed.
+// Returns error which joins any unlock and close failures.
+//
+// Concurrency: Only the lock owner may release the lock, once per commit.
 func (l *commitLock) Close() error {
-	return errors.Join(unlockFile(l.handle.Fd()), l.handle.Close())
+	return errors.Join(filelock.Unlock(l.handle.Fd()), l.handle.Close())
 }
 
 // WriteFile writes a new file with the generated file mode and syncs it, creating missing

@@ -19,49 +19,34 @@
 package inspector_adapters
 
 import (
-	"bytes"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"math"
-	"slices"
 
-	"github.com/cespare/xxhash/v2"
+	"piko.sh/periwinkle/wire"
+	"piko.sh/piko/internal/inspector/inspector_schema/type_data_pwk"
+	"piko.sh/piko/internal/pwkframe"
 	"piko.sh/safeconv"
 	"piko.sh/safedisk"
 )
 
 const (
-	// typeCacheHeaderMagic identifies the supported binary type cache format.
-	typeCacheHeaderMagic = "PKTYPES5"
-
-	// typeCacheHeaderFixedSize is the size of the magic, the encoder version and the module
-	// root length.
-	typeCacheHeaderFixedSize = len(typeCacheHeaderMagic) + typeCacheHeaderFieldSize + typeCacheHeaderFieldSize
-
-	// typeCacheHeaderFieldSize is the size in bytes of each little-endian uint32 field in
-	// the fixed header.
-	typeCacheHeaderFieldSize = 4
-
 	// maxTypeCacheModuleRootLength bounds the module root a header may carry.
 	maxTypeCacheModuleRootLength = 64 * 1024
-
-	// initialTypeCacheHeaderRead sets the initial buffer size for binary header reads.
-	initialTypeCacheHeaderRead = 64 * 1024
 
 	// defaultTypeCacheMaxFileBytes limits the size of cache files read into memory by
 	// default.
 	defaultTypeCacheMaxFileBytes = safedisk.DefaultReadFileMaxBytes
 
-	// maxTypeCacheStoreKeyLength bounds the store key a header may carry.
+	// maxTypeCacheStoreKeyLength limits the byte length of each store or memo key.
 	maxTypeCacheStoreKeyLength = 1024
 
-	// maxTypeCacheExternalPackages bounds the external package names a header may carry.
+	// maxTypeCacheExternalPackages limits the counts of external packages and module package
+	// keys separately.
 	maxTypeCacheExternalPackages = 1 << 20
 
-	// maxTypeCachePackagePathLength bounds one external package name.
+	// maxTypeCachePackagePathLength limits each package path in bytes.
 	maxTypeCachePackagePathLength = 4096
 
 	// maxTypeCacheReplaceDirectories bounds the replace-target package directories a header
@@ -71,27 +56,24 @@ const (
 	// maxTypeCacheDirectoryLength bounds one replace-target package directory.
 	maxTypeCacheDirectoryLength = 64 * 1024
 
-	// typeCacheLengthSize is the size of one length prefix.
-	typeCacheLengthSize = 4
+	// maxTypeCacheHeaderStringBytes sets the frame's string limit to the largest field
+	// limit.
+	maxTypeCacheHeaderStringBytes = max(maxTypeCacheModuleRootLength, maxTypeCacheDirectoryLength)
 
-	// typeCacheChecksumSize is the size of the checksum ending the header.
-	typeCacheChecksumSize = 8
-
-	// typeCacheSavedAtSize is the size of the save time recorded before the checksum.
-	typeCacheSavedAtSize = 8
+	// typeCacheHeaderMinimumBytes is the size of the fixed part of a header frame.
+	typeCacheHeaderMinimumBytes = wire.HeaderSize
 )
 
 var (
-	// errTypeCacheHeaderBeyondFile reports a header field that extends past the end of the
+	// errTypeCacheHeaderBeyondFile reports a header frame that extends past the end of the
 	// file.
 	errTypeCacheHeaderBeyondFile = fmt.Errorf("%w: header longer than the file", errCorruptTypeData)
 
 	// errTypeCacheHeaderMissing reports a file without a recognised cache header.
 	errTypeCacheHeaderMissing = errors.New("type cache file has no header")
 
-	// errJSONCacheHeaderTooLong reports a JSON cache header line longer than any valid
-	// header.
-	errJSONCacheHeaderTooLong = errors.New("JSON type cache header line is too long")
+	// errTypeCacheHeaderOutOfRange reports a header field beyond its bound.
+	errTypeCacheHeaderOutOfRange = errors.New("type cache header field out of range")
 )
 
 // typeCacheHeader is the part of a persisted entry stored ahead of the type data.
@@ -120,358 +102,133 @@ type typeCacheHeader struct {
 	// same package.
 	savedAtUnixNano int64
 
-	// checksum is the xxhash of the header after the magic, up to the checksum, and of the
-	// payload that follows the header.
-	checksum uint64
-
 	// replaceDirectoriesRecorded is true when the writer recorded replaceDirectories.
 	replaceDirectoriesRecorded bool
 }
 
-// headerFieldReader reads length-prefixed header fields, keeping the first error.
-type headerFieldReader struct {
-	// err records the first field error and prevents further decoding.
-	err error
-
-	// data holds the available prefix of the cache file.
-	data []byte
-
-	// offset is the position of the next field.
-	offset int
-}
-
-// externalPackages reads the counted list of external package paths.
+// appendTypeCacheHeader writes a header frame after the existing bytes of destination.
 //
-// Returns []string which holds the paths, or is nil for an empty list. Discard the result
-// if the reader records an error.
-func (r *headerFieldReader) externalPackages() []string {
-	count := r.length(maxTypeCacheExternalPackages)
-	if count == 0 || r.err != nil {
-		return nil
-	}
-	paths := make([]string, 0, min(count, len(r.data)/typeCacheLengthSize))
-	for index := 0; index < count && r.err == nil; index++ {
-		paths = append(paths, r.lengthPrefixed(maxTypeCachePackagePathLength))
-	}
-	return paths
-}
-
-// modulePackageKeys reads the counted list of module package paths and memo keys.
-//
-// Returns map[string]string which holds the package keys, or is nil for an empty list.
-// Discard the result if the reader records an error.
-func (r *headerFieldReader) modulePackageKeys() map[string]string {
-	count := r.length(maxTypeCacheExternalPackages)
-	if count == 0 || r.err != nil {
-		return nil
-	}
-	keys := make(map[string]string, min(count, len(r.data)/(2*typeCacheLengthSize)))
-	for index := 0; index < count && r.err == nil; index++ {
-		path := r.lengthPrefixed(maxTypeCachePackagePathLength)
-		keys[path] = r.lengthPrefixed(maxTypeCacheStoreKeyLength)
-	}
-	return keys
-}
-
-// replaceDirectories reads the counted list of replace-target package directories.
-//
-// Returns []string which holds the directories, or is nil for an empty list. Discard the
-// result if the reader records an error.
-func (r *headerFieldReader) replaceDirectories() []string {
-	count := r.length(maxTypeCacheReplaceDirectories)
-	if count == 0 || r.err != nil {
-		return nil
-	}
-	directories := make([]string, 0, min(count, len(r.data)/typeCacheLengthSize))
-	for index := 0; index < count && r.err == nil; index++ {
-		directories = append(directories, r.lengthPrefixed(maxTypeCacheDirectoryLength))
-	}
-	return directories
-}
-
-// length reads one length prefix.
-//
-// Takes limit (int) which is the largest accepted value.
-//
-// Returns int which is the length, zero after an error.
-func (r *headerFieldReader) length(limit int) int {
-	if r.err != nil {
-		return 0
-	}
-	if r.offset+typeCacheLengthSize > len(r.data) {
-		r.err = errTypeCacheHeaderBeyondFile
-		return 0
-	}
-	value := int(binary.LittleEndian.Uint32(r.data[r.offset:]))
-	r.offset += typeCacheLengthSize
-	if value > limit {
-		r.err = fmt.Errorf("%w: header field length %d out of range", errCorruptTypeData, value)
-		return 0
-	}
-	return value
-}
-
-// savedAt reads the save time recorded before the checksum.
-//
-// Returns int64 which is the save time in Unix nanoseconds, zero after an error.
-func (r *headerFieldReader) savedAt() int64 {
-	if r.err != nil {
-		return 0
-	}
-	if r.offset+typeCacheSavedAtSize > len(r.data) {
-		r.err = errTypeCacheHeaderBeyondFile
-		return 0
-	}
-	value := binary.LittleEndian.Uint64(r.data[r.offset:])
-	r.offset += typeCacheSavedAtSize
-	if value > math.MaxInt64 {
-		r.err = fmt.Errorf("%w: save time out of range", errCorruptTypeData)
-		return 0
-	}
-	return int64(value)
-}
-
-// checksum reads the checksum ending the header.
-//
-// Returns uint64 which is the checksum, zero after an error.
-func (r *headerFieldReader) checksum() uint64 {
-	if r.err != nil {
-		return 0
-	}
-	if r.offset+typeCacheChecksumSize > len(r.data) {
-		r.err = errTypeCacheHeaderBeyondFile
-		return 0
-	}
-	value := binary.LittleEndian.Uint64(r.data[r.offset:])
-	r.offset += typeCacheChecksumSize
-	return value
-}
-
-// lengthPrefixed reads one length-prefixed string.
-//
-// Takes limit (int) which is the longest accepted string.
-//
-// Returns string which is the field, empty after an error.
-func (r *headerFieldReader) lengthPrefixed(limit int) string {
-	size := r.length(limit)
-	if r.err != nil {
-		return ""
-	}
-	if r.offset+size > len(r.data) {
-		r.err = errTypeCacheHeaderBeyondFile
-		return ""
-	}
-	value := string(r.data[r.offset : r.offset+size])
-	r.offset += size
-	return value
-}
-
-// appendTypeCacheHeader writes a header in front of a payload.
-//
+// Takes destination ([]byte) which receives the frame. Its spare capacity is used first,
+// so the caller can reserve room for the type data frame that follows.
 // Takes header (typeCacheHeader) which is the header to write.
-// Takes payloadSize (int) which is the size the caller will append, used to size the
-// buffer.
+// Takes options (wire.EncodeOptions) which configure encoding. The encoder checks the
+// frame against the registered limits unless options carry their own.
 //
-// Returns []byte which holds the header with capacity for the payload.
-func appendTypeCacheHeader(header typeCacheHeader, payloadSize int) []byte {
-	layeredSize := typeCacheLengthSize + len(header.storeKey) + 2*typeCacheLengthSize
-	for _, path := range header.externalPackages {
-		layeredSize += typeCacheLengthSize + len(path)
+// Returns []byte which is destination followed by the header frame.
+// Returns error when a field is beyond its bound or the frame cannot be encoded.
+func appendTypeCacheHeader(destination []byte, header typeCacheHeader, options wire.EncodeOptions) ([]byte, error) {
+	if err := checkTypeCacheHeaderBounds(header); err != nil {
+		return nil, err
 	}
-	for path, key := range header.modulePackageKeys {
-		layeredSize += 2*typeCacheLengthSize + len(path) + len(key)
+	if header.encoderVersion < 0 || header.encoderVersion > math.MaxUint32 {
+		return nil, fmt.Errorf("%w: encoder version %d", errTypeCacheHeaderOutOfRange, header.encoderVersion)
 	}
-	layeredSize += 2 * typeCacheLengthSize
-	for _, directory := range header.replaceDirectories {
-		layeredSize += typeCacheLengthSize + len(directory)
+	record := type_data_pwk.TypeCacheHeader{
+		ModulePackageKeys:          header.modulePackageKeys,
+		ModuleRoot:                 header.moduleRoot,
+		StoreKey:                   header.storeKey,
+		ExternalPackages:           header.externalPackages,
+		ReplaceDirectories:         header.replaceDirectories,
+		SavedAtUnixNano:            header.savedAtUnixNano,
+		EncoderVersion:             safeconv.IntToUint32(header.encoderVersion),
+		ReplaceDirectoriesRecorded: header.replaceDirectoriesRecorded,
 	}
-	layeredSize += typeCacheSavedAtSize + typeCacheChecksumSize
-	buffer := make([]byte, 0, typeCacheHeaderFixedSize+len(header.moduleRoot)+layeredSize+payloadSize)
-	buffer = append(buffer, typeCacheHeaderMagic...)
-	buffer = binary.LittleEndian.AppendUint32(buffer, uint32(max(header.encoderVersion, 0))) //nolint:gosec // encoder versions are small positive constants
-	buffer = appendLengthPrefixed(buffer, header.moduleRoot)
-	buffer = appendLengthPrefixed(buffer, header.storeKey)
-	buffer = binary.LittleEndian.AppendUint32(buffer, uint32(len(header.externalPackages))) //nolint:gosec // bounded by maxTypeCacheExternalPackages on read
-	for _, path := range header.externalPackages {
-		buffer = appendLengthPrefixed(buffer, path)
+	typeCacheHeaderDefault.Ensure()
+	encoded, err := type_data_pwk.EncodeTypeCacheHeaderWithOptions(destination, &record, options)
+	if err != nil {
+		return nil, fmt.Errorf("encoding type cache header: %w", err)
 	}
-	buffer = binary.LittleEndian.AppendUint32(buffer, uint32(len(header.modulePackageKeys))) //nolint:gosec // bounded by maxTypeCacheExternalPackages on read
-	for _, path := range slices.Sorted(maps.Keys(header.modulePackageKeys)) {
-		buffer = appendLengthPrefixed(buffer, path)
-		buffer = appendLengthPrefixed(buffer, header.modulePackageKeys[path])
-	}
-	buffer = appendReplaceDirectories(buffer, header)
-	buffer = binary.LittleEndian.AppendUint64(buffer, uint64(max(header.savedAtUnixNano, 0))) //nolint:gosec // clamped to non-negative
-	return binary.LittleEndian.AppendUint64(buffer, 0)
+	return encoded, nil
 }
 
-// sealTypeCacheFile writes the checksum of a file's header fields and payload into the
-// end of its header.
+// splitTypeCacheHeader verifies the cache header and separates the stored type data.
 //
-// Takes file ([]byte) which holds the header and the payload.
-// Takes headerSize (int) which is the size of the header, checksum included.
-func sealTypeCacheFile(file []byte, headerSize int) {
-	binary.LittleEndian.PutUint64(file[headerSize-typeCacheChecksumSize:], typeCacheChecksum(file, headerSize))
-}
-
-// typeCacheChecksum hashes the header after the magic and the following payload,
-// excluding the checksum field.
+// Takes data ([]byte) which holds the whole file and backs both results.
 //
-// Takes file ([]byte) which holds the header and the payload.
-// Takes headerSize (int) which is the size of the header, checksum included.
-//
-// Returns uint64 which is the checksum.
-func typeCacheChecksum(file []byte, headerSize int) uint64 {
-	hasher := xxhash.New()
-	_, _ = hasher.Write(file[len(typeCacheHeaderMagic) : headerSize-typeCacheChecksumSize])
-	_, _ = hasher.Write(file[headerSize:])
-	return hasher.Sum64()
-}
-
-// appendReplaceDirectories appends whether the replace-target directories were recorded,
-// then their counted list.
-//
-// Takes buffer ([]byte) which receives the fields.
-// Takes header (typeCacheHeader) which holds the directories.
-//
-// Returns []byte which is the extended buffer.
-func appendReplaceDirectories(buffer []byte, header typeCacheHeader) []byte {
-	recorded := uint32(0)
-	if header.replaceDirectoriesRecorded {
-		recorded = 1
-	}
-	buffer = binary.LittleEndian.AppendUint32(buffer, recorded)
-	buffer = binary.LittleEndian.AppendUint32(buffer, uint32(len(header.replaceDirectories))) //nolint:gosec // bounded by maxTypeCacheReplaceDirectories on read
-	for _, directory := range header.replaceDirectories {
-		buffer = appendLengthPrefixed(buffer, directory)
-	}
-	return buffer
-}
-
-// appendLengthPrefixed appends a string preceded by its little-endian length.
-//
-// Takes buffer ([]byte) which receives the string.
-// Takes value (string) which is the string to append.
-//
-// Returns []byte which is the extended buffer.
-func appendLengthPrefixed(buffer []byte, value string) []byte {
-	buffer = binary.LittleEndian.AppendUint32(buffer, uint32(len(value))) //nolint:gosec // bounded by the per-field limits on read
-	return append(buffer, value...)
-}
-
-// splitTypeCacheHeader separates a cache file into its header and payload, checking the
-// header fields and the payload against the header's checksum.
-//
-// Takes data ([]byte) which is the whole cache file.
-//
-// Returns typeCacheHeader which is the decoded header.
-// Returns []byte which is the payload after the header.
-// Returns error when the header is missing or malformed or the file does not match its
-// checksum.
+// Returns typeCacheHeader which contains the decoded header.
+// Returns []byte which holds the unverified, possibly compressed type data.
+// Returns error when the header is missing, malformed, too large or fails verification.
 func splitTypeCacheHeader(data []byte) (typeCacheHeader, []byte, error) {
-	header, size, err := parseTypeCacheHeader(data)
+	size, err := typeCacheHeaderFrameSize(data)
 	if err != nil {
 		return typeCacheHeader{}, nil, err
 	}
-	if typeCacheChecksum(data, size) != header.checksum {
-		return typeCacheHeader{}, nil, fmt.Errorf("%w: checksum mismatch", errCorruptTypeData)
+	if size > len(data) {
+		return typeCacheHeader{}, nil, errTypeCacheHeaderBeyondFile
+	}
+	header, err := openTypeCacheHeader(data[:size])
+	if err != nil {
+		return typeCacheHeader{}, nil, err
 	}
 	return header, data[size:], nil
 }
 
-// parseTypeCacheHeader decodes the header at the start of data.
+// openTypeCacheHeader verifies one header frame and copies its fields out of the view.
 //
-// Takes data ([]byte) which starts with the header.
+// Takes frame ([]byte) which holds exactly the header frame. Header strings borrow it.
 //
 // Returns typeCacheHeader which is the decoded header.
-// Returns int which is the header's size in bytes.
-// Returns error when the header is missing or malformed.
-func parseTypeCacheHeader(data []byte) (typeCacheHeader, int, error) {
-	encoderVersion, moduleRootLength, err := parseFixedTypeCacheHeader(data)
+// Returns error which wraps errTypeDataSchemaMismatch for a header from another schema,
+// errTypeDataLimitExceeded for a frame beyond the limits, and errCorruptTypeData when the
+// frame fails verification or a field is beyond its bound.
+func openTypeCacheHeader(frame []byte) (typeCacheHeader, error) {
+	typeCacheHeaderDefault.Ensure()
+	view, err := type_data_pwk.OpenTypeCacheHeader(frame, nil)
 	if err != nil {
-		return typeCacheHeader{}, 0, err
+		return typeCacheHeader{}, classifyTypeDataOpenError(err)
 	}
-	size := typeCacheHeaderFixedSize + moduleRootLength
-	if size > len(data) {
-		return typeCacheHeader{}, 0, errTypeCacheHeaderBeyondFile
+	header := typeCacheHeader{
+		modulePackageKeys:          headerModulePackageKeys(&view),
+		moduleRoot:                 view.ModuleRootPinned(),
+		storeKey:                   view.StoreKeyPinned(),
+		externalPackages:           pwkframe.ReadStrings(view.ExternalPackagesLen(), view.ExternalPackagesPinnedAt),
+		replaceDirectories:         pwkframe.ReadStrings(view.ReplaceDirectoriesLen(), view.ReplaceDirectoriesPinnedAt),
+		encoderVersion:             int(view.EncoderVersion()),
+		savedAtUnixNano:            view.SavedAtUnixNano(),
+		replaceDirectoriesRecorded: view.ReplaceDirectoriesRecorded(),
 	}
-	reader := headerFieldReader{err: nil, data: data, offset: size}
-	var header typeCacheHeader
-	header.encoderVersion = encoderVersion
-	header.moduleRoot = string(data[typeCacheHeaderFixedSize:size])
-	header.storeKey = reader.lengthPrefixed(maxTypeCacheStoreKeyLength)
-	header.externalPackages = reader.externalPackages()
-	header.modulePackageKeys = reader.modulePackageKeys()
-	header.replaceDirectoriesRecorded = reader.length(1) == 1
-	header.replaceDirectories = reader.replaceDirectories()
-	header.savedAtUnixNano = reader.savedAt()
-	header.checksum = reader.checksum()
-	if reader.err != nil {
-		return typeCacheHeader{}, 0, reader.err
+	if err := checkTypeCacheHeaderBounds(header); err != nil {
+		return typeCacheHeader{}, fmt.Errorf("%w: %w", errCorruptTypeData, err)
 	}
-	return header, reader.offset, nil
+	return header, nil
 }
 
-// parseFixedTypeCacheHeader decodes the fixed-size start of a header.
+// typeCacheHeaderFrameSize reads the declared length of the cache header frame.
 //
-// Takes data ([]byte) which starts with the header.
+// Takes data ([]byte) which starts with the fixed part of the frame.
 //
-// Returns encoderVersion (int) which is the recorded encoder version.
-// Returns moduleRootLength (int) which is the length of the module root that follows.
-// Returns err (error) when the magic is missing or the length is out of range.
-func parseFixedTypeCacheHeader(data []byte) (encoderVersion int, moduleRootLength int, err error) {
-	if len(data) < typeCacheHeaderFixedSize || !bytes.Equal(data[:len(typeCacheHeaderMagic)], []byte(typeCacheHeaderMagic)) {
-		return 0, 0, errTypeCacheHeaderMissing
+// Returns int which is the declared length in bytes.
+// Returns error which matches errTypeCacheHeaderMissing if the header is missing,
+// unreadable or has the wrong root, or errCorruptTypeData if the declared length is too
+// small.
+func typeCacheHeaderFrameSize(data []byte) (int, error) {
+	if len(data) < typeCacheHeaderMinimumBytes {
+		return 0, errTypeCacheHeaderMissing
 	}
-	offset := len(typeCacheHeaderMagic)
-	encoderVersion = int(binary.LittleEndian.Uint32(data[offset:]))
-	moduleRootLength = int(binary.LittleEndian.Uint32(data[offset+typeCacheHeaderFieldSize:]))
-	if moduleRootLength > maxTypeCacheModuleRootLength {
-		return 0, 0, fmt.Errorf("%w: module root length %d out of range", errCorruptTypeData, moduleRootLength)
+	frameHeader, err := wire.ParseHeader(data)
+	if err != nil {
+		return 0, fmt.Errorf("%w: %w", errTypeCacheHeaderMissing, err)
 	}
-	return encoderVersion, moduleRootLength, nil
+	if frameHeader.RootSectionID != type_data_pwk.RootTypeCacheHeaderSectionID {
+		return 0, fmt.Errorf("%w: the file starts with another frame", errTypeCacheHeaderMissing)
+	}
+	if frameHeader.TotalByteLength < typeCacheHeaderMinimumBytes {
+		return 0, fmt.Errorf("%w: header frame length %d", errCorruptTypeData, frameHeader.TotalByteLength)
+	}
+	return int(frameHeader.TotalByteLength), nil
 }
 
-// readTypeCacheHeaderModuleRoot reads only the header of a binary cache file and returns
-// its module root, without reading the type data.
+// readTypeCacheHeader reads and verifies the header frame of a cache file without reading
+// the type data.
 //
 // Takes sandbox (safedisk.Sandbox) which holds the cache directory.
 // Takes fileName (string) which is the cache file.
-//
-// Returns string which is the module root.
-// Returns error when the file cannot be read or has no valid header.
-func readTypeCacheHeaderModuleRoot(sandbox safedisk.Sandbox, fileName string) (string, error) {
-	file, err := sandbox.Open(fileName)
-	if err != nil {
-		return "", fmt.Errorf("opening %s: %w", fileName, err)
-	}
-	defer func() { _ = file.Close() }()
-
-	fixed := make([]byte, typeCacheHeaderFixedSize)
-	if _, err := io.ReadFull(file, fixed); err != nil {
-		return "", fmt.Errorf("%w: %s: %w", errTypeCacheHeaderMissing, fileName, err)
-	}
-	_, moduleRootLength, err := parseFixedTypeCacheHeader(fixed)
-	if err != nil {
-		return "", err
-	}
-	moduleRoot := make([]byte, moduleRootLength)
-	if _, err := io.ReadFull(file, moduleRoot); err != nil {
-		return "", fmt.Errorf("%w: %s: %w", errCorruptTypeData, fileName, err)
-	}
-	return string(moduleRoot), nil
-}
-
-// readTypeCacheHeader decodes a binary cache header without verifying the payload
-// checksum.
-//
-// Takes sandbox (safedisk.Sandbox) which holds the cache directory.
-// Takes fileName (string) which is the cache file.
-// Takes maxBytes (int64) which limits the requested header size, with a minimum of
-// typeCacheHeaderFixedSize.
+// Takes maxBytes (int64) which bounds how much is read. The registered limits bound the
+// header frame itself.
 //
 // Returns typeCacheHeader which is the decoded header.
-// Returns error when the read fails or the header is missing, malformed or too large.
+// Returns error when the read fails or the header is missing, malformed, too large or
+// fails verification.
 func readTypeCacheHeader(sandbox safedisk.Sandbox, fileName string, maxBytes int64) (typeCacheHeader, error) {
 	file, err := sandbox.Open(fileName)
 	if err != nil {
@@ -479,27 +236,83 @@ func readTypeCacheHeader(sandbox safedisk.Sandbox, fileName string, maxBytes int
 	}
 	defer func() { _ = file.Close() }()
 
-	limit := max(safeconv.Int64ToInt(maxBytes), typeCacheHeaderFixedSize)
-	data := make([]byte, 0, min(initialTypeCacheHeaderRead, limit))
-	for {
-		read, readErr := io.ReadFull(file, data[len(data):cap(data)])
-		data = data[:len(data)+read]
-		header, _, parseErr := parseTypeCacheHeader(data)
-		if parseErr == nil {
-			return header, nil
-		}
-		if !errors.Is(parseErr, errTypeCacheHeaderBeyondFile) {
-			return typeCacheHeader{}, fmt.Errorf("%s: %w", fileName, parseErr)
-		}
-		if readErr != nil {
-			if errors.Is(readErr, io.EOF) || errors.Is(readErr, io.ErrUnexpectedEOF) {
-				return typeCacheHeader{}, fmt.Errorf("%s: %w", fileName, parseErr)
-			}
-			return typeCacheHeader{}, fmt.Errorf("reading the header of %s: %w", fileName, readErr)
-		}
-		if cap(data) >= limit {
-			return typeCacheHeader{}, fmt.Errorf("%w: %s: header longer than %d bytes", errCorruptTypeData, fileName, limit)
-		}
-		data = slices.Grow(data, min(cap(data), limit-cap(data)))
+	fixed := make([]byte, typeCacheHeaderMinimumBytes)
+	if _, err := io.ReadFull(file, fixed); err != nil {
+		return typeCacheHeader{}, fmt.Errorf("%w: %s: %w", errTypeCacheHeaderMissing, fileName, err)
 	}
+	size, err := typeCacheHeaderFrameSize(fixed)
+	if err != nil {
+		return typeCacheHeader{}, fmt.Errorf("%s: %w", fileName, err)
+	}
+	if int64(size) > maxBytes {
+		return typeCacheHeader{}, fmt.Errorf("%w: %s: header frame of %d bytes exceeds %d", errTypeDataLimitExceeded, fileName, size, maxBytes)
+	}
+	frame := make([]byte, size)
+	copy(frame, fixed)
+	if _, err := io.ReadFull(file, frame[len(fixed):]); err != nil {
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return typeCacheHeader{}, fmt.Errorf("%s: %w", fileName, errTypeCacheHeaderBeyondFile)
+		}
+		return typeCacheHeader{}, fmt.Errorf("reading the header of %s: %w", fileName, err)
+	}
+	header, err := openTypeCacheHeader(frame)
+	if err != nil {
+		return typeCacheHeader{}, fmt.Errorf("%s: %w", fileName, err)
+	}
+	return header, nil
+}
+
+// checkTypeCacheHeaderBounds checks string lengths and entry counts in a cache header.
+//
+// Takes header (typeCacheHeader) which supplies the fields to check.
+//
+// Returns error which wraps errTypeCacheHeaderOutOfRange for the first violation, or nil
+// if all fields fit.
+func checkTypeCacheHeaderBounds(header typeCacheHeader) error {
+	switch {
+	case len(header.moduleRoot) > maxTypeCacheModuleRootLength:
+		return fmt.Errorf("%w: module root of %d bytes", errTypeCacheHeaderOutOfRange, len(header.moduleRoot))
+	case len(header.storeKey) > maxTypeCacheStoreKeyLength:
+		return fmt.Errorf("%w: store key of %d bytes", errTypeCacheHeaderOutOfRange, len(header.storeKey))
+	case len(header.externalPackages) > maxTypeCacheExternalPackages:
+		return fmt.Errorf("%w: %d external packages", errTypeCacheHeaderOutOfRange, len(header.externalPackages))
+	case len(header.modulePackageKeys) > maxTypeCacheExternalPackages:
+		return fmt.Errorf("%w: %d module package keys", errTypeCacheHeaderOutOfRange, len(header.modulePackageKeys))
+	case len(header.replaceDirectories) > maxTypeCacheReplaceDirectories:
+		return fmt.Errorf("%w: %d replace directories", errTypeCacheHeaderOutOfRange, len(header.replaceDirectories))
+	}
+	for _, path := range header.externalPackages {
+		if len(path) > maxTypeCachePackagePathLength {
+			return fmt.Errorf("%w: external package path of %d bytes", errTypeCacheHeaderOutOfRange, len(path))
+		}
+	}
+	for path, key := range header.modulePackageKeys {
+		if len(path) > maxTypeCachePackagePathLength || len(key) > maxTypeCacheStoreKeyLength {
+			return fmt.Errorf("%w: module package key for a path of %d bytes", errTypeCacheHeaderOutOfRange, len(path))
+		}
+	}
+	for _, directory := range header.replaceDirectories {
+		if len(directory) > maxTypeCacheDirectoryLength {
+			return fmt.Errorf("%w: replace directory of %d bytes", errTypeCacheHeaderOutOfRange, len(directory))
+		}
+	}
+	return nil
+}
+
+// headerModulePackageKeys maps module package paths to memo keys.
+//
+// Takes view (*type_data_pwk.TypeCacheHeaderView) which supplies the verified header.
+//
+// Returns map[string]string which borrows both paths and keys from the frame, or nil when
+// the header has no keys.
+func headerModulePackageKeys(view *type_data_pwk.TypeCacheHeaderView) map[string]string {
+	count := view.ModulePackageKeysLen()
+	if count == 0 {
+		return nil
+	}
+	keys := make(map[string]string, count)
+	for index := range count {
+		keys[view.ModulePackageKeysKeyPinnedAt(index)] = view.ModulePackageKeysValuePinnedAt(index)
+	}
+	return keys
 }

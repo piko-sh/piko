@@ -64,7 +64,7 @@ func (tr *TypeResolver) rangeTypeInfo(
 	if !isRangeShape(underlying) {
 		return typeInfo
 	}
-	if qualified, ok := tr.inspector.ResolveCanonicalUnderlyingAST(underlying, namedType.CanonicalUnderlyingTypeString); ok {
+	if qualified, ok := tr.inspector.ResolveCanonicalUnderlyingAST(ctx, underlying, namedType.CanonicalUnderlyingTypeString); ok {
 		underlying = qualified
 	}
 
@@ -92,12 +92,12 @@ func (tr *TypeResolver) rangeTypeInfo(
 //
 // Returns *AnalysisContext which is the declaring package's context, or analysisContext
 // when the collection is declared in the current package or its package has no files.
-func (tr *TypeResolver) collectionPartContext(analysisContext *AnalysisContext, collectionTypeInfo *ast_domain.ResolvedTypeInfo) *AnalysisContext {
+func (tr *TypeResolver) collectionPartContext(ctx context.Context, analysisContext *AnalysisContext, collectionTypeInfo *ast_domain.ResolvedTypeInfo) *AnalysisContext {
 	if tr.inspector == nil || collectionTypeInfo == nil || collectionTypeInfo.CanonicalPackagePath == "" ||
 		collectionTypeInfo.CanonicalPackagePath == analysisContext.CurrentGoFullPackagePath {
 		return analysisContext
 	}
-	packageFiles := tr.inspector.GetFilesForPackage(collectionTypeInfo.CanonicalPackagePath)
+	packageFiles := tr.inspector.GetFilesForPackage(ctx, collectionTypeInfo.CanonicalPackagePath)
 	if len(packageFiles) == 0 {
 		return analysisContext
 	}

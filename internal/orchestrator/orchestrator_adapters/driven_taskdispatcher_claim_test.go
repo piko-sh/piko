@@ -26,7 +26,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"piko.sh/json"
 	"piko.sh/piko/internal/orchestrator/orchestrator_dal/otter"
 	"piko.sh/piko/internal/orchestrator/orchestrator_domain"
 	clockpkg "piko.sh/piko/wdk/clock"
@@ -40,7 +39,7 @@ func clockedDispatcherTasks(t *testing.T, clk clockpkg.Clock) orchestrator_domai
 	return store
 }
 
-func Test_taskPayload_JSONWireRoundTrip(t *testing.T) {
+func Test_taskPayload_EventWireRoundTrip(t *testing.T) {
 	t.Parallel()
 
 	d := newWatermillTaskDispatcher(orchestrator_domain.DefaultDispatcherConfig(), newMockEventBus(), nil)
@@ -58,19 +57,20 @@ func Test_taskPayload_JSONWireRoundTrip(t *testing.T) {
 		},
 	}
 
-	raw, err := json.Marshal(orchestrator_domain.Event{
+	event := orchestrator_domain.Event{
 		Type:    orchestrator_domain.EventType("task.dispatch"),
 		Payload: refPayload(orchestrator_domain.RefOf(original)),
-	})
+	}
+	raw, err := event.Marshal()
 	require.NoError(t, err)
 	var decoded orchestrator_domain.Event
-	require.NoError(t, json.Unmarshal(raw, &decoded))
+	require.NoError(t, decoded.Unmarshal(raw))
 
 	restored, err := d.taskFromPayload(t.Context(), decoded.Payload)
 	require.NoError(t, err)
 	assert.Equal(t, original.ID, restored.ID)
-	assert.Equal(t, original.Attempt, restored.Attempt, "the attempt survives the JSON wire format")
-	assert.Equal(t, original.Config.Priority, restored.Config.Priority, "the priority survives the JSON wire format")
+	assert.Equal(t, original.Attempt, restored.Attempt, "the attempt survives the event wire format")
+	assert.Equal(t, original.Config.Priority, restored.Config.Priority, "the priority survives the event wire format")
 	assert.Empty(t, restored.Payload, "the payload stays in the store; the claim reads it")
 }
 

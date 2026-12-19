@@ -31,7 +31,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"go.opentelemetry.io/otel/metric"
 
@@ -41,6 +40,7 @@ import (
 	"piko.sh/piko/internal/sfcparser"
 	"piko.sh/piko/internal/templater/templater_dto"
 	"piko.sh/piko/internal/wasm/wasm_dto"
+	"piko.sh/piko/wdk/clock"
 )
 
 const (
@@ -115,6 +115,9 @@ var (
 // inspector's lite builder for type analysis and provides a simple API for JavaScript
 // code.
 type Orchestrator struct {
+	// clock supplies the time for operation durations; defaults to RealClock.
+	clock clock.Clock
+
 	// stdlibLoader loads standard library package data.
 	stdlibLoader StdlibLoaderPort
 
@@ -131,7 +134,7 @@ type Orchestrator struct {
 	interpreter InterpreterPort
 
 	// stdlibData holds the cached standard library type data loaded at startup.
-	stdlibData *inspector_dto.TypeData
+	stdlibData StdlibTypes
 
 	// config holds the orchestrator settings.
 	config Config
@@ -141,6 +144,21 @@ type Orchestrator struct {
 
 	// initialised indicates whether the orchestrator has completed setup.
 	initialised bool
+}
+
+// operationInstrumentation tracks calls, failures and duration for a WASM operation.
+type operationInstrumentation struct {
+	// counter counts calls, including those made without a configured adapter.
+	counter metric.Int64Counter
+
+	// histogram records the elapsed time in whole milliseconds.
+	histogram metric.Float64Histogram
+
+	// errorCounter tracks the total number of failed operations.
+	errorCounter metric.Int64Counter
+
+	// clock supplies the time used to measure the elapsed time.
+	clock clock.Clock
 }
 
 // NewOrchestrator creates a new WASM orchestrator with the given options.
@@ -155,38 +173,49 @@ func NewOrchestrator(opts ...Option) *Orchestrator {
 	for _, opt := range opts {
 		opt(o)
 	}
+	if o.clock == nil {
+		o.clock = clock.RealClock()
+	}
 
 	return o
 }
 
-// Initialise prepares the orchestrator by loading the stdlib data. Must be called before
-// any other methods.
+// Initialise loads the standard library types before the orchestrator serves requests.
 //
-// Returns error when the stdlib loader is not configured or fails to load.
+// Returns error when the loader is missing or fails to load the bundle.
 //
-// Safe for concurrent use.
+// Concurrency: Concurrent calls may run the loader in parallel. The orchestrator keeps
+// the first successful result.
 func (o *Orchestrator) Initialise(_ context.Context) error {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-
+	o.mu.RLock()
 	if o.initialised {
+		o.mu.RUnlock()
 		return nil
 	}
+	loader := o.stdlibLoader
+	o.mu.RUnlock()
 
-	if o.stdlibLoader == nil {
+	if loader == nil {
 		return errStdlibLoaderNotConfigured
 	}
 
-	stdlibData, err := o.stdlibLoader.Load()
+	stdlibData, err := loader.Load()
 	if err != nil {
 		return fmt.Errorf("failed to load stdlib data: %w", err)
 	}
+
+	o.mu.Lock()
+	if o.initialised {
+		o.mu.Unlock()
+		return nil
+	}
 	o.stdlibData = stdlibData
+	o.initialised = true
+	o.mu.Unlock()
 
 	o.log("info", "WASM orchestrator initialised",
-		"stdlib_packages", len(stdlibData.Packages))
+		"stdlib_packages", stdlibData.Packages().Len())
 
-	o.initialised = true
 	return nil
 }
 
@@ -198,11 +227,11 @@ func (o *Orchestrator) Initialise(_ context.Context) error {
 // Returns *wasm_dto.AnalyseResponse which contains the analysis results.
 // Returns error when stdlib data cannot be loaded.
 func (o *Orchestrator) Analyse(ctx context.Context, request *wasm_dto.AnalyseRequest) (*wasm_dto.AnalyseResponse, error) {
-	startTime := time.Now()
+	startTime := o.clock.Now()
 	analyseCount.Add(ctx, 1)
 
 	defer func() {
-		analyseDuration.Record(ctx, float64(time.Since(startTime).Milliseconds()))
+		analyseDuration.Record(ctx, float64(o.clock.Now().Sub(startTime).Milliseconds()))
 	}()
 
 	stdlibData, err := o.GetStdlibData()
@@ -235,9 +264,9 @@ func (o *Orchestrator) Analyse(ctx context.Context, request *wasm_dto.AnalyseReq
 // Safe for concurrent use.
 func (o *Orchestrator) GetCompletions(ctx context.Context, request *wasm_dto.CompletionRequest) (*wasm_dto.CompletionResponse, error) {
 	completionCount.Add(ctx, 1)
-	startTime := time.Now()
+	startTime := o.clock.Now()
 	defer func() {
-		completionDuration.Record(ctx, float64(time.Since(startTime).Milliseconds()))
+		completionDuration.Record(ctx, float64(o.clock.Now().Sub(startTime).Milliseconds()))
 	}()
 
 	o.mu.RLock()
@@ -251,7 +280,7 @@ func (o *Orchestrator) GetCompletions(ctx context.Context, request *wasm_dto.Com
 	fset := token.NewFileSet()
 	file, _ := parser.ParseFile(fset, "main.go", request.Source, parser.ParseComments)
 
-	items := findCompletionsAtPosition(file, request.Source, request.Line, request.Column, stdlibData)
+	items := findCompletionsAtPosition(ctx, file, request.Source, request.Line, request.Column, stdlibData)
 
 	return &wasm_dto.CompletionResponse{
 		Success: true,
@@ -260,15 +289,16 @@ func (o *Orchestrator) GetCompletions(ctx context.Context, request *wasm_dto.Com
 	}, nil
 }
 
-// GetHover returns hover information at a position.
+// GetHover finds hover text for the identifier at the cursor.
 //
-// Takes request (*wasm_dto.HoverRequest) which specifies the source code and cursor
-// position for hover lookup.
+// Takes request (*wasm_dto.HoverRequest) which supplies the Go source and cursor
+// position.
 //
-// Returns *wasm_dto.HoverResponse which contains the hover content and range.
-// Returns error when the orchestrator is not initialised.
+// Returns *wasm_dto.HoverResponse which contains the hover text, or empty content when
+// nothing matches. A parse failure sets Success to false and fills Error.
+// Returns error when the orchestrator has not been initialised.
 //
-// Safe for concurrent use. Uses a read lock to access shared state.
+// Concurrency: The method is safe for concurrent use.
 func (o *Orchestrator) GetHover(ctx context.Context, request *wasm_dto.HoverRequest) (*wasm_dto.HoverResponse, error) {
 	hoverCount.Add(ctx, 1)
 
@@ -307,10 +337,10 @@ func (o *Orchestrator) GetHover(ctx context.Context, request *wasm_dto.HoverRequ
 	var content string
 	if target.selector != nil {
 		if pkgIdent, ok := target.selector.X.(*ast.Ident); ok {
-			content = getQualifiedHoverContent(pkgIdent.Name, target.identifier.Name, file, stdlibData)
+			content = getQualifiedHoverContent(ctx, pkgIdent.Name, target.identifier.Name, file, stdlibData)
 		}
 	} else {
-		content = getHoverContent(target.identifier.Name, file, stdlibData)
+		content = getHoverContent(ctx, target.identifier.Name, file, stdlibData)
 	}
 
 	return &wasm_dto.HoverResponse{
@@ -468,67 +498,6 @@ func (o *Orchestrator) GetRuntimeInfo(_ context.Context) (*wasm_dto.RuntimeInfo,
 	}, nil
 }
 
-// operationInstrumentation bundles the three OpenTelemetry instruments used by
-// instrumentedOperation so callers pass a single value rather than three separate
-// parameters.
-type operationInstrumentation struct {
-	// counter tracks the total number of completed operations.
-	counter metric.Int64Counter
-
-	// histogram records the duration distribution of operations.
-	histogram metric.Float64Histogram
-
-	// errorCounter tracks the total number of failed operations.
-	errorCounter metric.Int64Counter
-}
-
-// instrumentedOperation handles the common instrumentation, nil-adapter check, call
-// delegation, and error counting shared by Generate and Render.
-//
-// Takes instruments (operationInstrumentation) holding the counter, histogram and error
-// counter.
-// Takes adapter (any) checked for nil; a nil adapter is treated as not configured.
-// Takes notConfiguredResponse (*Response) returned when adapter is nil.
-// Takes delegate (func() (*Response, error)) performing the actual operation.
-// Takes onFailure (func(error) *Response) constructing an error response on delegate
-// failure.
-// Takes isSuccess (func(*Response) bool) indicating whether the response succeeded.
-//
-// Returns (*Response, error); the error is always nil because failures are encoded in the
-// response.
-func instrumentedOperation[Response any](
-	ctx context.Context,
-	instruments operationInstrumentation,
-	adapter any,
-	notConfiguredResponse *Response,
-	delegate func() (*Response, error),
-	onFailure func(error) *Response,
-	isSuccess func(*Response) bool,
-) (*Response, error) {
-	instruments.counter.Add(ctx, 1)
-	startTime := time.Now()
-	defer func() {
-		instruments.histogram.Record(ctx, float64(time.Since(startTime).Milliseconds()))
-	}()
-
-	if adapter == nil {
-		instruments.errorCounter.Add(ctx, 1)
-		return notConfiguredResponse, nil
-	}
-
-	response, err := delegate()
-	if err != nil {
-		instruments.errorCounter.Add(ctx, 1)
-		return onFailure(err), nil
-	}
-
-	if !isSuccess(response) {
-		instruments.errorCounter.Add(ctx, 1)
-	}
-
-	return response, nil
-}
-
 // Generate produces code artefacts from in-memory sources.
 //
 // Takes request (*wasm_dto.GenerateFromSourcesRequest) which contains the source files
@@ -551,7 +520,7 @@ func (o *Orchestrator) Generate(ctx context.Context, request *wasm_dto.GenerateF
 
 	return instrumentedOperation(
 		ctx,
-		operationInstrumentation{generateCount, generateDuration, generateErrorCount},
+		operationInstrumentation{counter: generateCount, histogram: generateDuration, errorCounter: generateErrorCount, clock: o.clock},
 		o.generator,
 		&wasm_dto.GenerateFromSourcesResponse{
 			Success:     false,
@@ -592,7 +561,7 @@ func (o *Orchestrator) Render(ctx context.Context, request *wasm_dto.RenderFromS
 
 	return instrumentedOperation(
 		ctx,
-		operationInstrumentation{renderCount, renderDuration, renderErrorCount},
+		operationInstrumentation{counter: renderCount, histogram: renderDuration, errorCounter: renderErrorCount, clock: o.clock},
 		o.renderer,
 		&wasm_dto.RenderFromSourcesResponse{
 			Success:      false,
@@ -622,9 +591,9 @@ func (o *Orchestrator) Render(ctx context.Context, request *wasm_dto.RenderFromS
 // Returns error when generation, interpretation, or rendering fails.
 func (o *Orchestrator) DynamicRender(ctx context.Context, request *wasm_dto.DynamicRenderRequest) (*wasm_dto.DynamicRenderResponse, error) {
 	dynamicRenderCount.Add(ctx, 1)
-	startTime := time.Now()
+	startTime := o.clock.Now()
 	defer func() {
-		dynamicRenderDuration.Record(ctx, float64(time.Since(startTime).Milliseconds()))
+		dynamicRenderDuration.Record(ctx, float64(o.clock.Now().Sub(startTime).Milliseconds()))
 	}()
 
 	if err := checkSourceSize(ctx, request.Sources, o.config.MaxSourceSize); err != nil {
@@ -649,13 +618,13 @@ func (o *Orchestrator) DynamicRender(ctx context.Context, request *wasm_dto.Dyna
 	return o.dynamicRenderHTML(ctx, interpResp, genResp, request.RequestURL)
 }
 
-// GetStdlibData retrieves the stdlib data under lock.
+// GetStdlibData returns the standard library types loaded by Initialise.
 //
-// Returns *inspector_dto.TypeData which contains the standard library type information.
-// Returns error when the orchestrator has not been initialised.
+// Returns StdlibTypes which provides shared access to the bundled packages.
+// Returns error which is errOrchestratorNotInitialised until initialisation succeeds.
 //
-// Safe for concurrent use; protected by a read lock.
-func (o *Orchestrator) GetStdlibData() (*inspector_dto.TypeData, error) {
+// Concurrency: Calls may run concurrently with Initialise.
+func (o *Orchestrator) GetStdlibData() (StdlibTypes, error) {
 	o.mu.RLock()
 	defer o.mu.RUnlock()
 
@@ -852,6 +821,51 @@ func (o *Orchestrator) log(level, message string, arguments ...any) {
 	}
 }
 
+// instrumentedOperation records calls, failures and duration for Generate and Render.
+//
+// Takes instruments (operationInstrumentation) which records the metrics and times the
+// operation.
+// Takes adapter (any) which is nil when the operation is unavailable.
+// Takes notConfiguredResponse (*Response) which describes a missing adapter.
+// Takes delegate (func() (*Response, error)) which runs the operation.
+// Takes onFailure (func(error) *Response) which converts an error into a response.
+// Takes isSuccess (func(*Response) bool) which checks a response for failure.
+//
+// Returns *Response which contains the result or failure details.
+// Returns error which is always nil.
+func instrumentedOperation[Response any](
+	ctx context.Context,
+	instruments operationInstrumentation,
+	adapter any,
+	notConfiguredResponse *Response,
+	delegate func() (*Response, error),
+	onFailure func(error) *Response,
+	isSuccess func(*Response) bool,
+) (*Response, error) {
+	instruments.counter.Add(ctx, 1)
+	startTime := instruments.clock.Now()
+	defer func() {
+		instruments.histogram.Record(ctx, float64(instruments.clock.Now().Sub(startTime).Milliseconds()))
+	}()
+
+	if adapter == nil {
+		instruments.errorCounter.Add(ctx, 1)
+		return notConfiguredResponse, nil
+	}
+
+	response, err := delegate()
+	if err != nil {
+		instruments.errorCounter.Add(ctx, 1)
+		return onFailure(err), nil
+	}
+
+	if !isSuccess(response) {
+		instruments.errorCounter.Add(ctx, 1)
+	}
+
+	return response, nil
+}
+
 // validateAnalyseRequest checks an analysis request and returns an error response if it
 // is not valid.
 //
@@ -918,22 +932,20 @@ func prepareSourceBytes(sources map[string]string, moduleName string) map[string
 	return sourceBytes
 }
 
-// runAnalysis performs the actual analysis with the lite builder.
+// runAnalysis checks in-memory Go sources against the bundled standard library.
 //
-// Takes stdlibData (*inspector_dto.TypeData) which provides standard library type
-// information for the analysis.
-// Takes sourceBytes (map[string][]byte) which contains the source files to analyse, keyed
-// by file path.
-// Takes moduleName (string) which specifies the Go module name for the code.
+// Takes stdlibData (StdlibTypes) which supplies the standard library packages.
+// Takes sourceBytes (map[string][]byte) which maps source paths to file contents.
+// Takes moduleName (string) which identifies the module to analyse.
 //
-// Returns *wasm_dto.AnalyseResponse which contains the analysis results or error details.
-// Returns error when an unexpected failure occurs.
-func runAnalysis(ctx context.Context, stdlibData *inspector_dto.TypeData, sourceBytes map[string][]byte, moduleName string) (*wasm_dto.AnalyseResponse, error) {
+// Returns *wasm_dto.AnalyseResponse which contains the results or failure details.
+// Returns error which is always nil.
+func runAnalysis(ctx context.Context, stdlibData StdlibTypes, sourceBytes map[string][]byte, moduleName string) (*wasm_dto.AnalyseResponse, error) {
 	config := inspector_dto.Config{}
 	config.BaseDir = pathSeparator + moduleName
 	config.ModuleName = moduleName
 
-	builder, err := inspector_domain.NewLiteBuilder(stdlibData, config)
+	builder, err := inspector_domain.NewLiteBuilderFromPackages(stdlibData.Packages(), config)
 	if err != nil {
 		analyseErrorCount.Add(ctx, 1)
 		return newAnalyseErrorResponse(fmt.Sprintf("failed to create lite builder: %v", err), nil), nil
@@ -945,7 +957,7 @@ func runAnalysis(ctx context.Context, stdlibData *inspector_dto.TypeData, source
 		return newAnalyseErrorResponse(fmt.Sprintf("analysis failed: %v", err), errorToDiagnostics(err)), nil
 	}
 
-	response := typeDataToResponse(build.TypeData(), moduleName)
+	response := typeDataToResponse(ctx, build.Packages(), moduleName)
 	response.Success = true
 	return response, nil
 }
@@ -1126,16 +1138,13 @@ func assemblePreviewTemplate(template, script string) string {
 	return "<script>\n" + script + "\n</script>\n\n" + template
 }
 
-// typeDataToResponse converts type inspection data into an analysis response.
+// typeDataToResponse collects declarations and imports from matching packages.
 //
-// Takes data (*inspector_dto.TypeData) which holds the inspected type and package
-// details.
-// Takes moduleName (string) which is the user's module name, used to filter out standard
-// library packages.
+// Takes data (inspector_domain.PackageSet) which supplies the inspected packages.
+// Takes moduleName (string) which selects package paths with this prefix.
 //
-// Returns *wasm_dto.AnalyseResponse which contains the extracted types, functions, and
-// imports from packages that match the module name.
-func typeDataToResponse(data *inspector_dto.TypeData, moduleName string) *wasm_dto.AnalyseResponse {
+// Returns *wasm_dto.AnalyseResponse which omits packages that failed to decode.
+func typeDataToResponse(ctx context.Context, data inspector_domain.PackageSet, moduleName string) *wasm_dto.AnalyseResponse {
 	response := &wasm_dto.AnalyseResponse{
 		Success:     false,
 		Types:       make([]wasm_dto.TypeInfo, 0),
@@ -1145,8 +1154,12 @@ func typeDataToResponse(data *inspector_dto.TypeData, moduleName string) *wasm_d
 		Error:       "",
 	}
 
-	for packagePath, inspectedPackage := range data.Packages {
+	for packagePath := range data.Paths() {
 		if !strings.HasPrefix(packagePath, moduleName) {
+			continue
+		}
+		inspectedPackage, found := data.Lookup(ctx, packagePath)
+		if !found {
 			continue
 		}
 

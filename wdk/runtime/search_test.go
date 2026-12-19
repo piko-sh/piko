@@ -31,6 +31,7 @@ import (
 
 	"piko.sh/piko/internal/bootstrap/runtimeservices"
 	"piko.sh/piko/internal/collection/collection_domain"
+	"piko.sh/piko/internal/collection/collection_dto"
 	"piko.sh/piko/internal/templater/templater_dto"
 )
 
@@ -77,8 +78,8 @@ func newSearchRequest(t *testing.T, collectionData any) *templater_dto.RequestDa
 
 func sampleSearchResults() []collection_domain.SearchResult {
 	return []collection_domain.SearchResult{
-		{Item: map[string]any{"Title": "first", "Score": 3}, Score: 0.9, FieldScores: map[string]float64{"Title": 0.9}},
-		{Item: map[string]any{"Title": "second", "Score": 1}, Score: 0.4, FieldScores: map[string]float64{"Title": 0.4}},
+		{Item: collection_dto.MetadataMap{"Title": "first", "Score": 3}, Score: 0.9, FieldScores: map[string]float64{"Title": 0.9}},
+		{Item: collection_dto.MetadataMap{"Title": "second", "Score": 1}, Score: 0.4, FieldScores: map[string]float64{"Title": 0.4}},
 	}
 }
 
@@ -116,12 +117,12 @@ func TestSearchCollection_PassesCurrentPageDataToTheService(t *testing.T) {
 
 func TestSearchCollection_ReportsProblems(t *testing.T) {
 	testCases := []struct {
-		name           string
 		collectionData any
-		publish        bool
 		serviceErr     error
 		wantErr        error
+		name           string
 		wantErrText    string
+		publish        bool
 	}{
 		{name: "collection data that is not a map", collectionData: "text", publish: true, wantErr: ErrCollectionDataNotMap},
 		{name: "collection data without a page", collectionData: map[string]any{}, publish: true, wantErr: ErrNoPageData},

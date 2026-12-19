@@ -18,7 +18,7 @@ go mod download
 make test
 ```
 
-If you are touching FlatBuffers, Protocol Buffers, or quicktemplate schemas, also run `make tools-download` and `make generate-all`.
+For changes to Periwinkle schemas, Protocol Buffers or quicktemplate files, run `make tools-download` and `make generate-all`. The generator uses the `piko.sh/periwinkle` version that `go.mod` requires. To try a local Periwinkle checkout instead, set `PERIWINKLE_DIR` to its path.
 
 ---
 
@@ -58,7 +58,93 @@ Tests must pass in both modes.
 
 ### Code generation
 
-Piko uses FlatBuffers, Protocol Buffers, and quicktemplate. Schemas live in `*_schema/` directories. Run `make generate-all` after pulling changes that touch them.
+Run `make generate-all` after pulling schema changes. Periwinkle generates Go packages in `*_pwk/` beside the `.pwk` files in `*_schema/`.
+
+### Adding or changing a Periwinkle schema
+
+Piko stores and sends its own binary data as [Periwinkle](https://github.com/piko-sh/periwinkle/tree/v0.4.1) frames. Follow these steps for every schema, so each one is generated, checked, bounded and inspectable in the same way.
+
+#### Name the schema and its roots
+
+Put the schema in a `<package>_schema` package, such as `internal/storage/storage_schema`. Name the schema after its domain, such as `schema storage_meta`. Name each `@root` record after the record it holds, such as `ObjectMetadata` and `TransformerChain`. The schema name must differ from every root name, because the lineage functions of a schema with several roots take the schema name, such as `DetectTelemetryRevision`. If the names clash, generation fails with `P065`.
+
+#### Choose a cache schema or a persisted lineage
+
+Decide first whether old frames must stay readable.
+
+- **Cache and build output.** Piko can rebuild these frames, so the schema is a single `.pwk` file and its readers require the exact fingerprint (`pwkframe.CacheLimits`, `pwkframe.BuildOutputLimits` or `pwkframe.ASTLimits`). A frame from another build reads as a miss. List the path in `PIKO_PERIWINKLE_CACHE_SCHEMAS` in `hack/lib/periwinkle_schemas.sh`. Examples are `template_ast`, `type_data` and `manifest`.
+- **Persisted or network data.** These frames outlive the build that wrote them, such as database rows, write-ahead log records, storage sidecars and telemetry batches. The schema is a lineage: a directory of numbered revisions, starting with `v1_init.pwk`, such as `internal/storage/storage_schema/storage_meta/v1_init.pwk`. Do not list it in `PIKO_PERIWINKLE_CACHE_SCHEMAS`.
+
+Add every schema to `PIKO_PERIWINKLE_SCHEMAS` in the same file, with its output directory and package name.
+
+Put all generator settings in the schema's `emit` block. Use the keys in Periwinkle's [generation settings](https://github.com/piko-sh/periwinkle/blob/v0.4.1/docs/reference/generation.md#schema-emit-block), such as `partial false`, `decode none` and `accessors pinned, bytes`.
+
+- A lineage keeps its `emit` block in its latest revision.
+- A lineage needs the generated decoder, so use `decode root` instead of `decode none`.
+- The `emit` block has no digest setting. List a schema that needs digest helpers in `PIKO_PERIWINKLE_DIGEST_SCHEMAS` instead.
+
+`hack/verify/schema-compat.sh` checks the layout: a cache schema must be a single file, and every other schema must be a lineage directory. It also fails on a breaking change to any schema that is not a cache schema.
+
+#### Share declarations between cache schemas
+
+When several cache schemas need the same record, such as `AssetReference` or `Location`, put it in one file under `internal/pwkschema/_shared/` and import it with its path from the repository root, such as `import "internal/pwkschema/_shared/asset_ref.pwk"`. A shared file has its own `package` and `schema` lines but no `@root` and no `emit` block (`P074`). Each importing package still generates its own Go types.
+
+Persisted lineages never import. A published revision must never change through an edit to a shared file, so copy the declarations into the revision instead. `hack/verify/schema-compat.sh` and `internal/archtest` fail when a lineage revision imports.
+
+`hack/generate/periwinkle.sh` passes the repository root as `--root`, so import paths resolve. `schema-compat.sh` compares a schema file through `internal/pwkschema/schemacompat`, which reads the old schema and its shared files from the base revision and the new ones from the working tree.
+
+#### Make additive changes
+
+To add a field to a lineage, append it to the latest revision with a new `@since(N)` epoch. The compatibility ID stays the same. A new reader sees the zero value or the default in older frames, and an older reader opens newer frames and ignores the fields it does not know.
+
+This only works when readers verify in compatible mode. Readers of persisted and network schemas use `pwkframe.PersistedLimits` or `pwkframe.NetworkLimits`, which require a checksum but not an exact fingerprint. Never add `wire.WithRequireFingerprint()` to these readers, and use the full `Open<Root>Latest` opener, not partial views.
+
+#### Make breaking changes
+
+Never change a published revision in a breaking way. Add the next revision instead, such as `v2_<change>.pwk`, and implement the generated `<Root>Upcaster` so older frames still read. Then switch readers from `Open<Root>Latest` to `Open<Root>WithUpcaster`, or to `Decode<Root>WithUpcaster` when they need the decoded record. Do not reset stored data.
+
+A cache schema can change freely, because its readers rebuild stale frames. `schema-compat.sh` only warns about it.
+
+#### Set the limits
+
+Every root needs verification limits that readers and writers share.
+
+1. In the package that reads and writes the frames, create a `pwkframe.RootDefault` for each root with `pwkframe.NewRootDefault`. Pass the generated `Set<Root>DefaultLimits` function and a preset, such as `pwkframe.PersistedLimits(wire.WithMaxBytes(...))`.
+2. Add a `ConfigureFrameLimits` function that calls `Set` on each `RootDefault`. If users can change the limits, take them as a `FrameLimits` struct of config values.
+3. Call `ConfigureFrameLimits` from `internal/bootstrap/container_frame_limits.go`.
+4. Before code opens, verifies or encodes a frame with nil limits, call `Ensure` on the `RootDefault`. Nil limits then mean the registered default.
+5. Set `verify_on_encode_default true` in the schema's `emit` block, so encoders check each frame against the same limits that readers apply.
+
+`internal/archtest` fails when a generated `Set<Root>DefaultLimits` function is not wired through a `RootDefault`.
+
+#### Use short headers only where the store protects the data
+
+A short header holds the compatibility ID but no fingerprint or checksum. Use `wire.WithShortHeader(true)` only when the store already protects integrity, such as the orchestrator's database columns. Frames in files, logs, caches and network messages keep the full header and a checksum (`wire.WithChecksum(true)`). A reader that requires a fingerprint rejects short-header frames.
+
+#### Register the schema with `piko inspect`
+
+Every schema must be inspectable.
+
+1. Add a `source.go` to the schema package that embeds the schema with `//go:embed`. A single file exposes `Source() string`. A lineage embeds `<lineage>/*.pwk` and exposes `Revisions() (map[string]string, error)`, keyed by revision file name. A schema that imports also exposes `Imports() (map[string]string, error)`, which returns its shared files from `pwkschema.Sources`. See `internal/collection/collection_schema/source.go`, `internal/pagecontract/pagecontract_schema/source.go` and `internal/registry/registry_schema/source.go`.
+2. Add a `source_test.go` that parses the embedded text and compares its compatibility ID and fingerprint with the generated `Expected...` constants. Parse an importing schema with `periwinkle.NewMapLoader` over its `Imports`. For a lineage, list every revision, so a new revision fails the test until you add it.
+3. Register the schema in `cmd/piko/internal/cli/cmd_inspect.go` with `newBuiltinSchema`, `newBuiltinSchemaWithImports` or `newBuiltinLineage`, add an `inspectType...` constant and a row in `inspectHandlers`, and update the usage text.
+
+`internal/archtest` fails when a listed schema has no embedded source, or when `piko inspect` does not register it.
+
+#### Add tests
+
+- **Pinned identity.** Pin the compatibility ID of each published revision in `schema_identity_test.go`, with a message that tells the reader to add a revision instead of changing it.
+- **Fuzz tests.** Every persisted or network schema needs a Go fuzz test beside its codec, such as `internal/persistence/codec_fuzz_test.go`. Seed it with real frames from Piko's own encoders through `pwkframetest.AddFuzzSeeds`, which adds cut and bit-flipped copies. Fuzz both Piko's decoder and the generated `Open<Root>Latest` opener, and check that bad input only returns errors. `go test -short` runs the seed corpus, and `./hack/fuzz/native.sh` finds the new target on its own.
+
+#### Regenerate
+
+Use `--only` to regenerate schemas whose paths start with the given prefix.
+
+```bash
+./hack/generate/periwinkle.sh --only internal/storage/storage_schema/storage_meta
+```
+
+Run `./hack/verify/schema-compat.sh` and the `internal/archtest` tests.
 
 ### Other bits
 

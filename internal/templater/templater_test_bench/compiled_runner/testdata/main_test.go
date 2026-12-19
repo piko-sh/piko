@@ -60,7 +60,7 @@ func newRenderFixture(tb testing.TB) renderFixture {
 	ctx := tb.Context()
 	page := os.Getenv("PIKO_BENCH_TARGET_PAGE")
 	require.NotEmpty(tb, page)
-	store, err := templater_adapters.LoadManifestStore(ctx, pagecontract_adapters.NewFlatBufferManifestProvider(filepath.Join("dist", "manifest.bin")))
+	store, err := templater_adapters.LoadManifestStore(ctx, pagecontract_adapters.NewPeriwinkleManifestProvider(filepath.Join("dist", "manifest.bin")))
 	require.NoError(tb, err)
 	sandbox, err := safedisk.NewNoOpSandbox(".", safedisk.ModeReadOnly)
 	require.NoError(tb, err)

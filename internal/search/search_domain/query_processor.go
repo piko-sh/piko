@@ -20,67 +20,147 @@ package search_domain
 
 import (
 	"cmp"
+	"container/heap"
 	"context"
+	"errors"
 	"fmt"
+	"iter"
 	"slices"
+	"unicode/utf8"
 
 	"piko.sh/piko/internal/linguistics/linguistics_domain"
-	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/search/search_dto"
-	search_fb "piko.sh/piko/internal/search/search_schema/search_schema_gen"
 )
 
-// QueryProcessor implements QueryProcessorPort to run search queries. It supports Fast
-// and Smart modes with different query expansion methods.
+const (
+	// DefaultMaxQueryBytes is the longest query, in bytes, a processor accepts by default.
+	DefaultMaxQueryBytes = 4096
+
+	// DefaultMaxQueryTerms is the largest number of analysed terms a processor accepts in
+	// one query by default.
+	DefaultMaxQueryTerms = 64
+
+	// defaultFuzzySimilarity is the Jaro-Winkler similarity used when a search sets no
+	// threshold.
+	defaultFuzzySimilarity = 0.85
+
+	// defaultFuzzyMaxResults is the number of fuzzy expansions used when a search sets no
+	// limit.
+	defaultFuzzyMaxResults = 3
+
+	// vocabularyCancelCheckInterval is how many vocabulary terms a fuzzy scan reads between
+	// context cancellation checks.
+	vocabularyCancelCheckInterval = 1024
+)
+
+var (
+	// ErrQueryTooLong is returned when a query exceeds the processor's byte limit.
+	ErrQueryTooLong = errors.New("search query exceeds maximum length")
+
+	// ErrTooManyQueryTerms is returned when a query has more terms than the processor
+	// allows.
+	ErrTooManyQueryTerms = errors.New("search query has too many terms")
+)
+
+// QueryProcessorOption configures a QueryProcessor at construction.
+type QueryProcessorOption func(*QueryProcessor)
+
+// QueryProcessor runs Fast or Smart queries and supports concurrent searches against the
+// same index.
 type QueryProcessor struct {
 	// analyser processes query text into tokens for search matching.
 	analyser linguistics_domain.AnalyserPort
+
+	// phoneticEncoder computes the phonetic code of a query term in Smart mode.
+	phoneticEncoder *linguistics_domain.PhoneticEncoder
+
+	// maxQueryBytes bounds the byte length of a query.
+	maxQueryBytes int
+
+	// maxQueryTerms bounds the number of analysed terms in a query.
+	maxQueryTerms int
 }
 
-// NewQueryProcessorForIndex creates a query processor configured for a specific index.
-// The analyser is created once and reused for all queries.
+// resultHeap is a min-heap of query results that keeps the best results seen so far.
+type resultHeap []QueryResult
+
+// Len returns the number of results in the heap.
 //
-// Takes reader (IndexReaderPort) which provides the index mode and language settings.
+// Returns int which is the heap size.
+func (h resultHeap) Len() int { return len(h) }
+
+// Less reports whether result i ranks below result j, so the worst result is on top.
+//
+// Takes i (int) which is the first position.
+// Takes j (int) which is the second position.
+//
+// Returns bool which is true when result i ranks after result j.
+func (h resultHeap) Less(i, j int) bool { return compareQueryResults(h[i], h[j]) > 0 }
+
+// Swap exchanges two results.
+//
+// Takes i (int) which is the first position.
+// Takes j (int) which is the second position.
+func (h resultHeap) Swap(i, j int) { h[i], h[j] = h[j], h[i] }
+
+// Push appends a QueryResult to the heap and ignores other types.
+//
+// Takes value (any) which is the QueryResult to add.
+func (h *resultHeap) Push(value any) {
+	if result, ok := value.(QueryResult); ok {
+		*h = append(*h, result)
+	}
+}
+
+// Pop removes the last result from the heap and panics if the heap is empty.
+//
+// Returns any which is the removed QueryResult.
+func (h *resultHeap) Pop() any {
+	old := *h
+	last := old[len(old)-1]
+	*h = old[:len(old)-1]
+	return last
+}
+
+// NewQueryProcessorForIndex creates a processor that uses the index's analysis settings.
+//
+// Takes reader (IndexReaderPort) which provides the index mode, language and settings.
+// Takes options (...QueryProcessorOption) which configure the query limits.
 //
 // Returns *QueryProcessor which is ready for concurrent use.
-func NewQueryProcessorForIndex(reader IndexReaderPort) *QueryProcessor {
-	mode := reader.GetMode()
-	language := reader.GetLanguage()
-
-	config := createAnalyserConfigFromIndex(mode, language)
-
-	stemmer := linguistics_domain.CreateStemmer(language)
-
-	return &QueryProcessor{
-		analyser: linguistics_domain.NewAnalyser(config, linguistics_domain.WithStemmer(stemmer)),
+func NewQueryProcessorForIndex(reader IndexReaderPort, options ...QueryProcessorOption) *QueryProcessor {
+	processor := &QueryProcessor{
+		analyser:        newQueryAnalyser(reader),
+		phoneticEncoder: linguistics_domain.NewPhoneticEncoder(linguistics_domain.DefaultPhoneticCodeLength),
+		maxQueryBytes:   DefaultMaxQueryBytes,
+		maxQueryTerms:   DefaultMaxQueryTerms,
 	}
+	for _, option := range options {
+		if option != nil {
+			option(processor)
+		}
+	}
+	return processor
 }
 
 // Search runs a query against an index and returns ranked results.
 //
+// Fast mode combines exact and prefix matches. For each term, Smart mode tries exact,
+// prefix, phonetic and optional fuzzy matching in order. The first strategy to find
+// matches supplies all candidates for that term.
+//
+// Both modes score documents against the original analysed terms.
+// Equal scores sort by ascending document ID.
+//
 // Takes query (string) which is the search text to match.
 // Takes reader (IndexReaderPort) which provides access to the index data.
 // Takes scorer (ScorerPort) which calculates relevance scores for matches.
-// Takes config (search_dto.SearchConfig) which sets pagination and filters.
+// Takes config (search_dto.SearchConfig) which sets pagination, filters and fuzzy
+// matching.
 //
 // Returns []QueryResult which contains the ranked matching documents.
-// Returns error when query analysis or document scoring fails.
-//
-// The search strategy depends on the index mode:
-//
-// Fast Mode:
-//  1. Tokenise query with basic normalisation.
-//  2. Look up exact terms in the index.
-//  3. Score results with BM25.
-//  4. Return the top N results.
-//
-// Smart Mode:
-//  1. Tokenise and stem the query.
-//  2. For each term, try these strategies in order: a) Exact match (highest boost). b)
-//     Stemmed match (medium boost). c) Phonetic match (lower boost). d) Prefix match (for
-//     partial words).
-//  3. Score with BM25 plus boost factors.
-//  4. Return the top N results.
+// Returns error which wraps ErrQueryTooLong or ErrTooManyQueryTerms for an oversized
+// query, or reports cancellation, a lookup failure or a scoring failure.
 func (qp *QueryProcessor) Search(
 	ctx context.Context,
 	query string,
@@ -88,26 +168,93 @@ func (qp *QueryProcessor) Search(
 	scorer ScorerPort,
 	config search_dto.SearchConfig,
 ) ([]QueryResult, error) {
-	mode := reader.GetMode()
-
-	if qp.analyser == nil {
-		language := reader.GetLanguage()
-		analyserConfig := createAnalyserConfigFromIndex(mode, language)
-
-		stemmer := linguistics_domain.CreateStemmer(language)
-		qp.analyser = linguistics_domain.NewAnalyser(analyserConfig, linguistics_domain.WithStemmer(stemmer))
-	}
-
-	queryTerms, err := qp.analyseQuery(query, mode)
+	queryTerms, err := qp.analyseQuery(query, reader.GetMode())
 	if err != nil {
-		return nil, fmt.Errorf("analysing query: %w", err)
+		return nil, err
+	}
+	return qp.searchTerms(ctx, queryTerms, reader, scorer, config)
+}
+
+// SearchWithExplanation runs a query and explains each result's BM25 score.
+//
+// Takes query (string) which specifies the search terms.
+// Takes reader (IndexReaderPort) which provides access to the search index.
+// Takes scorer (*BM25Scorer) which calculates document relevance scores.
+// Takes config (search_dto.SearchConfig) which controls search behaviour.
+//
+// Returns []QueryResult which contains the matched documents.
+// Returns []*ScoreExplanation which lists the explanations in result order.
+// Returns error when the search, query analysis or an explanation fails.
+func (qp *QueryProcessor) SearchWithExplanation(
+	ctx context.Context,
+	query string,
+	reader IndexReaderPort,
+	scorer *BM25Scorer,
+	config search_dto.SearchConfig,
+) ([]QueryResult, []*ScoreExplanation, error) {
+	queryTerms, err := qp.analyseQuery(query, reader.GetMode())
+	if err != nil {
+		return nil, nil, err
 	}
 
+	results, err := qp.searchTerms(ctx, queryTerms, reader, scorer, config)
+	if err != nil {
+		return nil, nil, fmt.Errorf("searching: %w", err)
+	}
+
+	explanations := make([]*ScoreExplanation, len(results))
+	for i, result := range results {
+		_, explanation, err := scorer.ScoreWithExplanation(ctx, queryTerms, result.DocumentID, reader, config)
+		if err != nil {
+			return nil, nil, fmt.Errorf("explaining score of document %d: %w", result.DocumentID, err)
+		}
+		explanations[i] = explanation
+	}
+
+	return results, explanations, nil
+}
+
+// analyseQuery checks the query against the processor limits and extracts its terms.
+//
+// Takes query (string) which is the raw search query.
+// Takes mode (search_dto.SearchMode) which selects normalised or stemmed terms.
+//
+// Returns []string which holds the analysed terms.
+// Returns error which wraps ErrQueryTooLong or ErrTooManyQueryTerms when a limit is
+// exceeded.
+func (qp *QueryProcessor) analyseQuery(query string, mode search_dto.SearchMode) ([]string, error) {
+	if qp.maxQueryBytes > 0 && len(query) > qp.maxQueryBytes {
+		return nil, fmt.Errorf("%w: %d bytes, limit %d", ErrQueryTooLong, len(query), qp.maxQueryBytes)
+	}
+	queryTerms := analyseQuery(qp.analyser, query, mode)
+	if qp.maxQueryTerms > 0 && len(queryTerms) > qp.maxQueryTerms {
+		return nil, fmt.Errorf("%w: %d terms, limit %d", ErrTooManyQueryTerms, len(queryTerms), qp.maxQueryTerms)
+	}
+	return queryTerms, nil
+}
+
+// searchTerms finds, scores, filters and pages the documents matching analysed terms.
+//
+// Takes queryTerms ([]string) which holds the analysed query terms.
+// Takes reader (IndexReaderPort) which provides access to the index data.
+// Takes scorer (ScorerPort) which calculates relevance scores.
+// Takes config (search_dto.SearchConfig) which sets pagination, filters and fuzzy
+// matching.
+//
+// Returns []QueryResult which contains the ranked page of results.
+// Returns error when the context is cancelled or a lookup or score fails.
+func (qp *QueryProcessor) searchTerms(
+	ctx context.Context,
+	queryTerms []string,
+	reader IndexReaderPort,
+	scorer ScorerPort,
+	config search_dto.SearchConfig,
+) ([]QueryResult, error) {
 	if len(queryTerms) == 0 {
 		return []QueryResult{}, nil
 	}
 
-	candidateDocuments, err := qp.findCandidateDocuments(ctx, queryTerms, reader, mode)
+	candidateDocuments, err := qp.findCandidateDocuments(ctx, queryTerms, reader, reader.GetMode(), config)
 	if err != nil {
 		return nil, fmt.Errorf("finding candidates: %w", err)
 	}
@@ -125,206 +272,101 @@ func (qp *QueryProcessor) Search(
 		scoredResults = qp.filterByMinScore(scoredResults, config.MinScore)
 	}
 
-	slices.SortFunc(scoredResults, compareQueryResults)
-
-	scoredResults = qp.applyPagination(scoredResults, config.Limit, config.Offset)
-
-	return scoredResults, nil
+	return rankAndPage(scoredResults, config.Limit, config.Offset), nil
 }
 
-// SearchWithExplanation executes a search and returns detailed scoring explanations for
-// debugging and understanding search results.
-//
-// Takes query (string) which specifies the search terms.
-// Takes reader (IndexReaderPort) which provides access to the search index.
-// Takes scorer (*BM25Scorer) which calculates document relevance scores.
-// Takes config (search_dto.SearchConfig) which controls search behaviour.
-//
-// Returns []QueryResult which contains the matched documents.
-// Returns []*ScoreExplanation which provides scoring details for each result.
-// Returns error when the search or query analysis fails.
-func (qp *QueryProcessor) SearchWithExplanation(
-	ctx context.Context,
-	query string,
-	reader IndexReaderPort,
-	scorer *BM25Scorer,
-	config search_dto.SearchConfig,
-) ([]QueryResult, []*ScoreExplanation, error) {
-	results, err := qp.Search(ctx, query, reader, scorer, config)
-	if err != nil {
-		return nil, nil, fmt.Errorf("searching: %w", err)
-	}
-
-	if qp.analyser == nil {
-		mode := reader.GetMode()
-		language := reader.GetLanguage()
-		analyserConfig := createAnalyserConfigFromIndex(mode, language)
-		qp.analyser = linguistics_domain.NewAnalyser(analyserConfig)
-	}
-
-	mode := reader.GetMode()
-	queryTerms, err := qp.analyseQuery(query, mode)
-	if err != nil {
-		return nil, nil, fmt.Errorf("analysing query: %w", err)
-	}
-
-	explanations := make([]*ScoreExplanation, len(results))
-	for i, result := range results {
-		_, explanation, err := scorer.ScoreWithExplanation(
-			ctx,
-			queryTerms,
-			result.DocumentID,
-			reader,
-			config,
-		)
-		if err == nil {
-			explanations[i] = explanation
-		}
-	}
-
-	return results, explanations, nil
-}
-
-// analyseQuery processes the query string and returns search terms.
-//
-// Takes query (string) which is the raw search query to process.
-// Takes mode (SearchMode) which controls how terms are processed.
-//
-// Returns []string which contains the processed search terms.
-// Returns error when query processing fails.
-func (qp *QueryProcessor) analyseQuery(query string, mode search_fb.SearchMode) ([]string, error) {
-	tokens := qp.analyser.Analyse(query)
-
-	if len(tokens) == 0 {
-		return nil, nil
-	}
-
-	if mode == search_fb.SearchModeFast {
-		terms := make([]string, len(tokens))
-		for i, token := range tokens {
-			terms[i] = token.Normalised
-		}
-		return terms, nil
-	}
-
-	terms := make([]string, len(tokens))
-	for i, token := range tokens {
-		terms[i] = token.Stemmed
-	}
-	return terms, nil
-}
-
-// findCandidateDocuments retrieves all documents that contain any query term. This uses
-// the inverted index for O(log n) term lookup.
+// findCandidateDocuments finds documents matching any query term or its expansions.
 //
 // Takes queryTerms ([]string) which specifies the terms to search for.
 // Takes reader (IndexReaderPort) which provides access to the inverted index.
-// Takes mode (search_fb.SearchMode) which controls the search behaviour.
+// Takes mode (search_dto.SearchMode) which controls the search behaviour.
+// Takes config (search_dto.SearchConfig) which controls fuzzy matching.
 //
 // Returns map[uint32]bool which contains document IDs matching any query term.
-// Returns error when the context is cancelled.
+// Returns error when the context is cancelled or an index lookup fails.
 func (qp *QueryProcessor) findCandidateDocuments(
 	ctx context.Context,
 	queryTerms []string,
 	reader IndexReaderPort,
-	mode search_fb.SearchMode,
+	mode search_dto.SearchMode,
+	config search_dto.SearchConfig,
 ) (map[uint32]bool, error) {
 	candidates := make(map[uint32]bool)
 
 	for _, term := range queryTerms {
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		default:
+		if ctx.Err() != nil {
+			return nil, context.Cause(ctx)
 		}
 
-		qp.findCandidatesForTerm(ctx, term, reader, mode, candidates)
+		var err error
+		if mode == search_dto.SearchModeSmart {
+			err = qp.findCandidatesSmartMode(ctx, term, reader, config, candidates)
+		} else {
+			err = qp.findCandidatesFastMode(term, reader, candidates)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("matching term %q: %w", term, err)
+		}
 	}
 
 	return candidates, nil
 }
 
-// findCandidatesForTerm finds candidate documents for a single search term.
-//
-// Takes term (string) which is the search term to find candidates for.
-// Takes reader (IndexReaderPort) which provides access to the search index.
-// Takes mode (search_fb.SearchMode) which sets how to search (smart or fast).
-// Takes candidates (map[uint32]bool) which collects matching document IDs.
-func (qp *QueryProcessor) findCandidatesForTerm(
-	ctx context.Context,
-	term string,
-	reader IndexReaderPort,
-	mode search_fb.SearchMode,
-	candidates map[uint32]bool,
-) {
-	if mode == search_fb.SearchModeSmart {
-		if smartError := qp.findCandidatesSmartMode(term, reader, candidates); smartError != nil {
-			_, warningLogger := logger_domain.From(ctx, nil)
-			warningLogger.Warn(ctx, "failed to find candidates in smart mode",
-				logger_domain.String("term", term),
-				logger_domain.Error(smartError))
-		}
-		return
-	}
-
-	qp.findCandidatesFastMode(term, reader, candidates)
-}
-
-// findCandidatesFastMode searches for matching documents using fast mode strategies:
-// exact match and prefix expansion.
+// findCandidatesFastMode collects both exact and prefix matches for a term.
 //
 // Takes term (string) which is the search term to find matches for.
 // Takes reader (IndexReaderPort) which provides access to the search index.
 // Takes candidates (map[uint32]bool) which collects matching document IDs.
+//
+// Returns error when an index lookup fails.
 func (qp *QueryProcessor) findCandidatesFastMode(
 	term string,
 	reader IndexReaderPort,
 	candidates map[uint32]bool,
-) {
-	postings, _, err := reader.GetTermPostings(term)
-	if err == nil {
-		addPostingsToCandidates(postings, candidates)
+) error {
+	if _, err := qp.tryExactMatch(term, reader, candidates); err != nil {
+		return err
 	}
-
-	qp.tryPrefixMatch(term, reader, candidates)
+	_, err := qp.tryPrefixMatch(term, reader, candidates)
+	return err
 }
 
-// findCandidatesSmartMode uses multiple strategies to find matching documents.
-//
-// Smart Mode Search Strategies (in order):
-//  1. Exact stemmed match - O(log n) index lookup
-//  2. Prefix match - O(log n) + expansion, handles partial words
-//  3. Phonetic match - O(log n) via phonetic map
-//  4. Jaro-Winkler fuzzy match - O(V) vocabulary scan, handles typos
-//
-// Each strategy is only tried if the previous one fails. This degrades gracefully from
-// fast exact matches to slower fuzzy matches.
+// findCandidatesSmartMode tries exact, prefix and phonetic matches until one succeeds.
+// If all three miss, the search falls back to fuzzy matching when enabled.
 //
 // Takes term (string) which is the search term to find candidates for.
 // Takes reader (IndexReaderPort) which provides access to the search index.
+// Takes config (search_dto.SearchConfig) which controls fuzzy matching.
 // Takes candidates (map[uint32]bool) which accumulates matching document IDs.
 //
-// Returns error when the search operation fails.
+// Returns error when the context is cancelled or an index lookup fails.
 func (qp *QueryProcessor) findCandidatesSmartMode(
+	ctx context.Context,
 	term string,
 	reader IndexReaderPort,
+	config search_dto.SearchConfig,
 	candidates map[uint32]bool,
 ) error {
-	if qp.tryExactMatch(term, reader, candidates) {
-		return nil
+	found, err := qp.tryExactMatch(term, reader, candidates)
+	if err != nil || found {
+		return err
 	}
 
-	if qp.tryPrefixMatch(term, reader, candidates) {
-		return nil
+	found, err = qp.tryPrefixMatch(term, reader, candidates)
+	if err != nil || found {
+		return err
 	}
 
-	if qp.tryPhoneticMatch(term, reader, candidates) {
-		return nil
+	found, err = qp.tryPhoneticMatch(term, reader, candidates)
+	if err != nil || found {
+		return err
 	}
 
-	qp.tryFuzzyMatch(term, reader, candidates)
-
-	return nil
+	if !config.EnableFuzzyFallback {
+		return nil
+	}
+	_, err = qp.tryFuzzyMatch(ctx, term, reader, config, candidates)
+	return err
 }
 
 // tryExactMatch looks for documents that contain the given term exactly.
@@ -333,157 +375,119 @@ func (qp *QueryProcessor) findCandidatesSmartMode(
 // Takes reader (IndexReaderPort) which provides access to the term index.
 // Takes candidates (map[uint32]bool) which collects matching document IDs.
 //
-// Returns bool which is true if matches were found, false otherwise.
+// Returns bool which is true if matches were found.
+// Returns error when the lookup fails.
 func (*QueryProcessor) tryExactMatch(
 	term string,
 	reader IndexReaderPort,
 	candidates map[uint32]bool,
-) bool {
-	postings, _, err := reader.GetTermPostings(term)
-	if err != nil || len(postings) == 0 {
-		return false
-	}
-
-	addPostingsToCandidates(postings, candidates)
-	return true
+) (bool, error) {
+	return addTermCandidates(term, reader, candidates)
 }
 
-// tryPhoneticMatch finds documents by matching the phonetic sound of a term.
+// tryPhoneticMatch finds documents with terms that share the query term's phonetic code.
 //
 // Takes term (string) which is the search term to encode phonetically.
 // Takes reader (IndexReaderPort) which provides access to the search index.
 // Takes candidates (map[uint32]bool) which collects matching document IDs.
 //
-// Returns bool which is true if matches were found, false otherwise.
-func (*QueryProcessor) tryPhoneticMatch(
+// Returns bool which reports whether the index contained any terms with that code.
+// Returns error when a lookup fails.
+func (qp *QueryProcessor) tryPhoneticMatch(
 	term string,
 	reader IndexReaderPort,
 	candidates map[uint32]bool,
-) bool {
-	phoneticEncoder := linguistics_domain.NewPhoneticEncoder(linguistics_domain.DefaultPhoneticCodeLength)
-	phoneticCode := phoneticEncoder.Encode(term)
-
+) (bool, error) {
+	phoneticCode := qp.phoneticEncoder.Encode(term)
 	if phoneticCode == "" {
-		return false
+		return false, nil
 	}
 
 	matchingTerms, err := reader.FindPhoneticTerms(phoneticCode)
-	if err != nil || len(matchingTerms) == 0 {
-		return false
+	if err != nil {
+		return false, fmt.Errorf("finding phonetic matches: %w", err)
 	}
 
-	for _, matchingTerm := range matchingTerms {
-		postings, _, err := reader.GetTermPostings(matchingTerm)
-		if err == nil {
-			addPostingsToCandidates(postings, candidates)
-		}
-	}
-
-	return true
+	return addTermsCandidates(matchingTerms, reader, candidates)
 }
 
-// tryFuzzyMatch finds documents using fuzzy string matching with the Jaro-Winkler
-// algorithm.
+// tryFuzzyMatch finds documents by comparing terms with Jaro-Winkler similarity.
 //
 // Takes term (string) which is the search term to match.
 // Takes reader (IndexReaderPort) which provides access to the search index.
+// Takes config (search_dto.SearchConfig) which sets the similarity threshold and the
+// number of expansions.
 // Takes candidates (map[uint32]bool) which collects matching document IDs.
 //
-// Returns bool which is true if matches were found, false otherwise.
-func (qp *QueryProcessor) tryFuzzyMatch(
+// Returns bool which reports whether any terms met the similarity threshold.
+// Returns error when the context is cancelled or a lookup fails.
+func (*QueryProcessor) tryFuzzyMatch(
+	ctx context.Context,
 	term string,
 	reader IndexReaderPort,
+	config search_dto.SearchConfig,
 	candidates map[uint32]bool,
-) bool {
-	similarTerms, err := qp.findSimilarTermsJaroWinkler(term, reader)
-	if err != nil || len(similarTerms) == 0 {
-		return false
-	}
-
-	for _, similarTerm := range similarTerms {
-		postings, _, err := reader.GetTermPostings(similarTerm)
-		if err == nil {
-			addPostingsToCandidates(postings, candidates)
-		}
-	}
-
-	return true
-}
-
-// tryPrefixMatch attempts to find documents using prefix matching. This expands terms
-// like "doc" to "docs", "documentation", and similar variations.
-//
-// Takes term (string) which specifies the search term to expand.
-// Takes reader (IndexReaderPort) which provides access to the term index.
-// Takes candidates (map[uint32]bool) which collects matching document IDs.
-//
-// Returns bool which indicates whether any matches were found.
-func (*QueryProcessor) tryPrefixMatch(
-	term string,
-	reader IndexReaderPort,
-	candidates map[uint32]bool,
-) bool {
-	if len(term) < DefaultMinTokenLength+1 {
-		return false
-	}
-
-	expandedTerms, err := reader.FindTermsWithPrefix(term)
-	if err != nil || len(expandedTerms) == 0 {
-		return false
-	}
-
-	foundAny := false
-	for _, expTerm := range expandedTerms {
-		if expTerm == term {
-			continue
-		}
-
-		postings, _, err := reader.GetTermPostings(expTerm)
-		if err == nil && len(postings) > 0 {
-			addPostingsToCandidates(postings, candidates)
-			foundAny = true
-		}
-	}
-
-	return foundAny
-}
-
-// findSimilarTermsJaroWinkler finds terms in the index vocabulary that are similar to the
-// query term using the Jaro-Winkler algorithm.
-//
-// This is used as a fallback when exact and phonetic matching fail. It works well for
-// typos like:
-//   - "configurtion" (missing 'a') -> "configuration"
-//   - "ocnfiguration" (transposed 'on') -> "configuration"
-//
-// Takes term (string) which is the query term to find matches for.
-// Takes reader (IndexReaderPort) which provides access to the index vocabulary.
-//
-// Returns []string which contains similar terms from the vocabulary.
-// Returns error when the vocabulary cannot be accessed.
-func (*QueryProcessor) findSimilarTermsJaroWinkler(
-	term string,
-	reader IndexReaderPort,
-) ([]string, error) {
-	vocabulary, err := reader.GetAllTerms()
+) (bool, error) {
+	vocabulary, err := reader.Vocabulary()
 	if err != nil {
-		return nil, fmt.Errorf("retrieving vocabulary for fuzzy matching: %w", err)
+		return false, fmt.Errorf("reading vocabulary for fuzzy matching: %w", err)
 	}
 
-	const minSimilarity = 0.85
-	const maxResults = 3
+	minSimilarity := cmp.Or(config.FuzzySimilarityThreshold, defaultFuzzySimilarity)
+	maxResults := cmp.Or(config.FuzzyMaxResults, defaultFuzzyMaxResults)
 
-	fuzzyMatches := findSimilarTermsJaroWinkler(term, vocabulary, minSimilarity, maxResults)
+	fuzzyMatches := findSimilarTermsJaroWinkler(term, cancellableTerms(ctx, vocabulary), minSimilarity, maxResults)
+	if ctx.Err() != nil {
+		return false, context.Cause(ctx)
+	}
 
 	similarTerms := make([]string, len(fuzzyMatches))
 	for i, match := range fuzzyMatches {
 		similarTerms[i] = match.Term
 	}
 
-	return similarTerms, nil
+	return addTermsCandidates(similarTerms, reader, candidates)
 }
 
-// scoreDocuments scores all candidate documents using BM25.
+// tryPrefixMatch finds documents with longer terms that start with the query term.
+// The prefix must exceed DefaultMinTokenLength runes.
+//
+// Takes term (string) which specifies the search term to expand.
+// Takes reader (IndexReaderPort) which provides access to the term index.
+// Takes candidates (map[uint32]bool) which collects matching document IDs.
+//
+// Returns bool which indicates whether any matches were found.
+// Returns error when a lookup fails.
+func (*QueryProcessor) tryPrefixMatch(
+	term string,
+	reader IndexReaderPort,
+	candidates map[uint32]bool,
+) (bool, error) {
+	if utf8.RuneCountInString(term) < DefaultMinTokenLength+1 {
+		return false, nil
+	}
+
+	expandedTerms, err := reader.FindTermsWithPrefix(term)
+	if err != nil {
+		return false, fmt.Errorf("finding prefix matches: %w", err)
+	}
+
+	foundAny := false
+	for _, expandedTerm := range expandedTerms {
+		if expandedTerm == term {
+			continue
+		}
+		found, err := addTermCandidates(expandedTerm, reader, candidates)
+		if err != nil {
+			return false, err
+		}
+		foundAny = foundAny || found
+	}
+
+	return foundAny, nil
+}
+
+// scoreDocuments scores each candidate against the original analysed query terms.
 //
 // Takes candidates (map[uint32]bool) which contains the document IDs to score.
 // Takes queryTerms ([]string) which holds the search terms to match against.
@@ -491,8 +495,8 @@ func (*QueryProcessor) findSimilarTermsJaroWinkler(
 // Takes scorer (ScorerPort) which calculates document relevance scores.
 // Takes config (search_dto.SearchConfig) which specifies scoring parameters.
 //
-// Returns []QueryResult which contains scored documents sorted by relevance.
-// Returns error when the context is cancelled.
+// Returns []QueryResult which contains the scored documents.
+// Returns error when the context is cancelled or a document cannot be scored.
 func (*QueryProcessor) scoreDocuments(
 	ctx context.Context,
 	candidates map[uint32]bool,
@@ -504,15 +508,13 @@ func (*QueryProcessor) scoreDocuments(
 	results := make([]QueryResult, 0, len(candidates))
 
 	for documentID := range candidates {
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		default:
+		if ctx.Err() != nil {
+			return nil, context.Cause(ctx)
 		}
 
 		scoreResult, err := scorer.Score(ctx, queryTerms, documentID, reader, config)
 		if err != nil {
-			continue
+			return nil, fmt.Errorf("scoring document %d: %w", documentID, err)
 		}
 
 		results = append(results, QueryResult{
@@ -542,36 +544,185 @@ func (*QueryProcessor) filterByMinScore(results []QueryResult, minScore float64)
 	return filtered
 }
 
-// applyPagination applies limit and offset to the results.
+// WithMaxQueryBytes limits the size of a query before analysis.
 //
-// Takes results ([]QueryResult) which contains the query results to paginate.
-// Takes limit (int) which specifies the maximum number of results to return.
-// Takes offset (int) which specifies the number of results to skip.
+// Takes limit (int) which sets the byte limit when positive.
 //
-// Returns []QueryResult which contains the paginated subset of results.
-func (*QueryProcessor) applyPagination(results []QueryResult, limit, offset int) []QueryResult {
-	if offset > 0 {
-		if offset >= len(results) {
-			return []QueryResult{}
+// Returns QueryProcessorOption which configures the limit.
+func WithMaxQueryBytes(limit int) QueryProcessorOption {
+	return func(processor *QueryProcessor) {
+		if limit > 0 {
+			processor.maxQueryBytes = limit
 		}
-		results = results[offset:]
+	}
+}
+
+// WithMaxQueryTerms limits the number of terms in an analysed query.
+//
+// Takes limit (int) which sets the term limit when positive.
+//
+// Returns QueryProcessorOption which configures the limit.
+func WithMaxQueryTerms(limit int) QueryProcessorOption {
+	return func(processor *QueryProcessor) {
+		if limit > 0 {
+			processor.maxQueryTerms = limit
+		}
+	}
+}
+
+// newQueryAnalyser builds the analyser for queries against an index.
+//
+// Takes reader (IndexReaderPort) which provides the index mode, language and stored
+// analysis settings.
+//
+// Returns linguistics_domain.AnalyserPort which tokenises queries like the index text.
+func newQueryAnalyser(reader IndexReaderPort) linguistics_domain.AnalyserPort {
+	mode := reader.GetMode()
+	language := reader.GetLanguage()
+
+	config := createAnalyserConfigFromIndex(mode, language)
+	if params, found := reader.GetIndexParameters(); found && params.MaxTokenLength > 0 {
+		config = createAnalyserConfigFromIndexParams(mode, language, params.MinTokenLength, params.MaxTokenLength, params.StopWordsEnabled)
 	}
 
+	stemmer := linguistics_domain.CreateStemmer(language)
+	return linguistics_domain.NewAnalyser(config, linguistics_domain.WithStemmer(stemmer))
+}
+
+// analyseQuery extracts search terms from the query.
+//
+// Takes analyser (linguistics_domain.AnalyserPort) which tokenises the query.
+// Takes query (string) which is the raw search query to process.
+// Takes mode (search_dto.SearchMode) which controls how terms are processed.
+//
+// Returns []string which contains the processed search terms, or nil when the query has
+// none.
+func analyseQuery(analyser linguistics_domain.AnalyserPort, query string, mode search_dto.SearchMode) []string {
+	tokens := analyser.Analyse(query)
+	if len(tokens) == 0 {
+		return nil
+	}
+
+	terms := make([]string, len(tokens))
+	for i, token := range tokens {
+		if mode == search_dto.SearchModeFast {
+			terms[i] = token.Normalised
+		} else {
+			terms[i] = token.Stemmed
+		}
+	}
+	return terms
+}
+
+// addTermCandidates adds the documents containing one term to the candidates.
+//
+// Takes term (string) which is the term to look up.
+// Takes reader (IndexReaderPort) which provides the posting lists.
+// Takes candidates (map[uint32]bool) which collects matching document IDs.
+//
+// Returns bool which is true when the term occurs in at least one document.
+// Returns error when the lookup fails.
+func addTermCandidates(term string, reader IndexReaderPort, candidates map[uint32]bool) (bool, error) {
+	postings, _, err := reader.Postings(term)
+	if err != nil {
+		return false, fmt.Errorf("reading postings of %q: %w", term, err)
+	}
+	if postings == nil || postings.Len() == 0 {
+		return false, nil
+	}
+	for index := range postings.Len() {
+		candidates[postings.At(index).DocumentID] = true
+	}
+	return true, nil
+}
+
+// addTermsCandidates adds the documents containing any of the terms to the candidates.
+//
+// Takes terms ([]string) which lists the terms to look up.
+// Takes reader (IndexReaderPort) which provides the posting lists.
+// Takes candidates (map[uint32]bool) which collects matching document IDs.
+//
+// Returns bool which is true when any term was given.
+// Returns error when a lookup fails.
+func addTermsCandidates(terms []string, reader IndexReaderPort, candidates map[uint32]bool) (bool, error) {
+	for _, term := range terms {
+		if _, err := addTermCandidates(term, reader, candidates); err != nil {
+			return false, err
+		}
+	}
+	return len(terms) > 0, nil
+}
+
+// cancellableTerms checks for cancellation every vocabularyCancelCheckInterval terms.
+//
+// Takes vocabulary (iter.Seq[string]) which yields the terms.
+//
+// Returns iter.Seq[string] which yields terms until the scan detects cancellation.
+func cancellableTerms(ctx context.Context, vocabulary iter.Seq[string]) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		count := 0
+		for term := range vocabulary {
+			count++
+			if count%vocabularyCancelCheckInterval == 0 && ctx.Err() != nil {
+				return
+			}
+			if !yield(term) {
+				return
+			}
+		}
+	}
+}
+
+// rankAndPage orders results by relevance and returns the requested page.
+//
+// A page that ends before the last result uses a separate slice. Otherwise the
+// function sorts results in place and the page may share the input's backing array.
+//
+// Takes results ([]QueryResult) which contains every scored result.
+// Takes limit (int) which caps the page size when positive.
+// Takes offset (int) which skips that many results when positive.
+//
+// Returns []QueryResult which contains the ranked page.
+func rankAndPage(results []QueryResult, limit, offset int) []QueryResult {
+	offset = max(offset, 0)
+	if limit > 0 && offset+limit < len(results) {
+		results = topResults(results, offset+limit)
+	} else {
+		slices.SortFunc(results, compareQueryResults)
+	}
+
+	if offset >= len(results) {
+		return []QueryResult{}
+	}
+	results = results[offset:]
 	if limit > 0 && len(results) > limit {
 		results = results[:limit]
 	}
-
 	return results
 }
 
-// addPostingsToCandidates adds all document IDs from the postings to the candidates map.
+// topResults returns the best count results in rank order.
 //
-// Takes postings ([]PostingInfo) which contains the posting entries to add.
-// Takes candidates (map[uint32]bool) which is the map to fill with document IDs.
-func addPostingsToCandidates(postings []PostingInfo, candidates map[uint32]bool) {
-	for _, posting := range postings {
-		candidates[posting.DocumentID] = true
+// A negative count causes a panic, as does a zero count when results is non-empty.
+//
+// Takes results ([]QueryResult) which contains every scored result.
+// Takes count (int) which limits the number of results to keep.
+//
+// Returns []QueryResult which holds a shallow copy of the selected results.
+func topResults(results []QueryResult, count int) []QueryResult {
+	best := make(resultHeap, 0, count)
+	for _, result := range results {
+		if len(best) < count {
+			heap.Push(&best, result)
+			continue
+		}
+		if compareQueryResults(result, best[0]) < 0 {
+			best[0] = result
+			heap.Fix(&best, 0)
+		}
 	}
+	slices.SortFunc(best, compareQueryResults)
+	return best
 }
 
 // compareQueryResults orders results by descending score, breaking ties by ascending

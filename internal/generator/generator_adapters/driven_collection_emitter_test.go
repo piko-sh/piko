@@ -39,8 +39,8 @@ func (m *mockCollectionEncoder) EncodeCollection(_ []collection_dto.ContentItem)
 	return m.encodeResult, m.encodeErr
 }
 
-func (m *mockCollectionEncoder) DecodeCollectionItem(_ []byte, _ string) ([]byte, []byte, []byte, error) {
-	return nil, nil, nil, nil
+func (m *mockCollectionEncoder) OpenCollection(_ []byte) (collection_dto.EncodedCollection, error) {
+	return collection_dto.EncodedItems(nil), nil
 }
 
 func TestNewDrivenCollectionEmitter(t *testing.T) {

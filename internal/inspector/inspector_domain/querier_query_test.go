@@ -43,6 +43,7 @@ func newLocalFiles(t *testing.T, packageName string, content string) map[string]
 }
 
 func TestTypeQuerier_Queries(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	t.Run("FindFieldInfo and FindFieldType", func(t *testing.T) {
@@ -610,7 +611,7 @@ func TestTypeQuerier_Queries(t *testing.T) {
 				},
 			}
 			inspector := inspector_domain.NewTypeQuerier(nil, typeData, inspector_dto.Config{})
-			sig := inspector.FindFuncSignature("utils", "Now", importerPackagePath, importerFilePath)
+			sig := inspector.FindFuncSignature(ctx, "utils", "Now", importerPackagePath, importerFilePath)
 			require.NotNil(t, sig)
 			assert.Equal(t, []string{"time.Time"}, sig.Results)
 		})
@@ -636,7 +637,7 @@ func TestTypeQuerier_Queries(t *testing.T) {
 				},
 			}
 			inspector := inspector_domain.NewTypeQuerier(nil, typeData, inspector_dto.Config{})
-			sig := inspector.FindFuncSignature("u", "Helper", importerPackagePath, importerFilePath)
+			sig := inspector.FindFuncSignature(ctx, "u", "Helper", importerPackagePath, importerFilePath)
 			require.NotNil(t, sig)
 		})
 
@@ -650,7 +651,7 @@ func TestTypeQuerier_Queries(t *testing.T) {
 				},
 			}
 			inspector := inspector_domain.NewTypeQuerier(nil, typeData, inspector_dto.Config{})
-			sig := inspector.FindFuncSignature("utils", "DoesNotExist", importerPackagePath, importerFilePath)
+			sig := inspector.FindFuncSignature(ctx, "utils", "DoesNotExist", importerPackagePath, importerFilePath)
 			assert.Nil(t, sig)
 		})
 	})
@@ -726,7 +727,7 @@ func TestTypeQuerier_Queries(t *testing.T) {
 				},
 			}
 			inspector := inspector_domain.NewTypeQuerier(nil, typeData, inspector_dto.Config{})
-			retType := inspector.FindRenderReturnType(importerPackagePath, importerFilePath)
+			retType := inspector.FindRenderReturnType(ctx, importerPackagePath, importerFilePath)
 			require.NotNil(t, retType)
 			assert.Equal(t, "*proj.Component", goastutil.ASTToTypeString(retType))
 		})
@@ -795,7 +796,7 @@ func TestTypeQuerier_Queries(t *testing.T) {
 			expressionA, err := parser.ParseExpr("u.UUID")
 			require.NoError(t, err)
 			typeFromA, _ := inspector.ResolveExprToNamedType(
-				expressionA,
+				ctx, expressionA,
 				mainPackagePath,
 				mainFileA,
 			)
@@ -805,7 +806,7 @@ func TestTypeQuerier_Queries(t *testing.T) {
 			expressionB, err := parser.ParseExpr("u.Helper")
 			require.NoError(t, err)
 			typeFromB, _ := inspector.ResolveExprToNamedType(
-				expressionB,
+				ctx, expressionB,
 				mainPackagePath,
 				mainFileB,
 			)
@@ -819,7 +820,7 @@ func TestTypeQuerier_Queries(t *testing.T) {
 			expressionWrong, err := parser.ParseExpr("u.UUID")
 			require.NoError(t, err)
 			typeFromB, _ := inspector.ResolveExprToNamedType(
-				expressionWrong,
+				ctx, expressionWrong,
 				mainPackagePath,
 				mainFileB,
 			)
@@ -832,7 +833,7 @@ func TestTypeQuerier_Queries(t *testing.T) {
 			expressionDotB, err := parser.ParseExpr("Helper")
 			require.NoError(t, err)
 			typeFromDot, _ := inspector.ResolveExprToNamedType(
-				expressionDotB,
+				ctx, expressionDotB,
 				mainPackagePath,
 				mainFileB,
 			)
@@ -842,7 +843,7 @@ func TestTypeQuerier_Queries(t *testing.T) {
 			expressionDotA, err := parser.ParseExpr("Helper")
 			require.NoError(t, err)
 			typeFromA, _ := inspector.ResolveExprToNamedType(
-				expressionDotA,
+				ctx, expressionDotA,
 				mainPackagePath,
 				mainFileA,
 			)
@@ -853,7 +854,7 @@ func TestTypeQuerier_Queries(t *testing.T) {
 			t.Parallel()
 
 			pkgNameForDotImport := "."
-			sig := inspector.FindFuncSignature(pkgNameForDotImport, "GetStatus", mainPackagePath, mainFileB)
+			sig := inspector.FindFuncSignature(ctx, pkgNameForDotImport, "GetStatus", mainPackagePath, mainFileB)
 			require.NotNil(t, sig)
 			assert.Equal(t, []string{"string"}, sig.Results)
 		})

@@ -59,7 +59,7 @@ func (d *document) PrepareTypeHierarchy(ctx context.Context, position protocol.P
 		logger_domain.String("typeName", typeName),
 		logger_domain.String("packagePath", packagePath))
 
-	item := d.buildTypeHierarchyItem(typeName, packagePath, position)
+	item := d.buildTypeHierarchyItem(ctx, typeName, packagePath, position)
 	return []TypeHierarchyItem{item}, nil
 }
 
@@ -81,8 +81,8 @@ func (d *document) extractTypeAtPosition(ctx context.Context, position protocol.
 // Takes position (protocol.Position) which is the position used as fallback.
 //
 // Returns TypeHierarchyItem which contains the type's location details.
-func (d *document) buildTypeHierarchyItem(typeName, packagePath string, position protocol.Position) TypeHierarchyItem {
-	defFile, defLine, defCol := d.lookupTypeDefinition(packagePath, typeName)
+func (d *document) buildTypeHierarchyItem(ctx context.Context, typeName, packagePath string, position protocol.Position) TypeHierarchyItem {
+	defFile, defLine, defCol := d.lookupTypeDefinition(ctx, packagePath, typeName)
 	if defFile == "" {
 		defFile = d.URI.Filename()
 		defLine = int(position.Line) + 1
@@ -92,7 +92,10 @@ func (d *document) buildTypeHierarchyItem(typeName, packagePath string, position
 	return newTypeHierarchyItem(typeName, packagePath, defFile, defLine, defCol)
 }
 
-// lookupTypeDefinition finds the definition location for a type from TypeData.
+// lookupTypeDefinition finds a named type's definition in the requested package.
+//
+// Missing inspector, package or type information yields an empty path and zero
+// coordinates.
 //
 // Takes packagePath (string) which specifies the package path to search.
 // Takes typeName (string) which specifies the type name to look up.
@@ -100,18 +103,13 @@ func (d *document) buildTypeHierarchyItem(typeName, packagePath string, position
 // Returns file (string) which is the file path where the type is defined.
 // Returns line (int) which is the line number of the definition.
 // Returns column (int) which is the column number of the definition.
-func (d *document) lookupTypeDefinition(packagePath, typeName string) (file string, line, column int) {
+func (d *document) lookupTypeDefinition(ctx context.Context, packagePath, typeName string) (file string, line, column int) {
 	if d.TypeInspector == nil {
 		return "", 0, 0
 	}
 
-	packages := d.TypeInspector.GetAllPackages()
-	if packages == nil {
-		return "", 0, 0
-	}
-
-	pkg := packages[packagePath]
-	if pkg == nil || pkg.NamedTypes == nil {
+	pkg, found := d.TypeInspector.LookupPackage(ctx, packagePath)
+	if !found || pkg == nil || pkg.NamedTypes == nil {
 		return "", 0, 0
 	}
 
@@ -147,7 +145,11 @@ func (d *document) getTypeHierarchyIndexAndData(
 		return nil, nil, false
 	}
 
-	index := d.TypeInspector.GetTypeHierarchyIndex()
+	index, err := d.TypeInspector.GetTypeHierarchyIndex(ctx)
+	if err != nil {
+		l.Debug(ctx, opName+": Could not build type hierarchy index", logger_domain.Error(err))
+		return nil, nil, false
+	}
 	if index == nil {
 		l.Debug(ctx, opName+": Type hierarchy index not available")
 		return nil, nil, false

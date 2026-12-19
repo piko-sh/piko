@@ -51,8 +51,8 @@ func sessionModuleFiles() map[string]string {
 	}
 }
 
-func sessionRequest(root string, overlay map[string][]byte) inspector_dto.TypeBuildRequest {
-	return inspector_dto.TypeBuildRequest{
+func sessionRequest(root string, overlay map[string][]byte) *inspector_dto.TypeBuildRequest {
+	return &inspector_dto.TypeBuildRequest{
 		Overlay:  overlay,
 		Universe: inspector_dto.UniverseKey{},
 		Config:   inspector_dto.Config{BaseDir: root, ModuleName: sessionModuleName, TolerateTypeErrors: true},
@@ -115,13 +115,13 @@ func TestSessionReloadEncodingsEqualAFreshLoad(t *testing.T) {
 			assert.Zero(t, reloaded.Stats().GoListInvocations, step.name)
 			assert.Zero(t, reloaded.Stats().ExportDecodes, step.name)
 		}
-		assert.Equal(t, prepareFresh(t, root, step.overlay).TypeData(), reloaded.TypeData(), step.name)
+		assert.Equal(t, prepareFresh(t, root, step.overlay).mustTypeData(t), reloaded.mustTypeData(t), step.name)
 	}
 
 	require.NoError(t, os.WriteFile(filepath.Join(root, "go.mod"), []byte("module "+sessionModuleName+"\n\ngo 1.23\n"), 0o600))
 	afterGoMod := prepareDev(t, builder, root, newComponent)
 	assert.False(t, afterGoMod.Stats().FromSession)
-	assert.Equal(t, prepareFresh(t, root, newComponent).TypeData(), afterGoMod.TypeData())
+	assert.Equal(t, prepareFresh(t, root, newComponent).mustTypeData(t), afterGoMod.mustTypeData(t))
 
 	stats := builder.SessionStats()
 	assert.Equal(t, 3, stats.Seeds)
@@ -168,7 +168,7 @@ func TestEditorOriginReloadsItsSession(t *testing.T) {
 	prepared, err := builder.PrepareForEditor(t.Context(), sessionRequest(root, edited))
 	require.NoError(t, err)
 	assert.True(t, prepared.Stats().FromSession)
-	assert.Equal(t, prepareFresh(t, root, edited).TypeData(), prepared.TypeData())
+	assert.Equal(t, prepareFresh(t, root, edited).mustTypeData(t), prepared.mustTypeData(t))
 }
 
 func TestOneShotBuildsKeepThePlainLoad(t *testing.T) {
@@ -263,7 +263,7 @@ func TestSessionDiamondEditsEncodeLikeAFreshLoadWithoutTypeErrors(t *testing.T) 
 	files := sessionModuleFiles()
 	root := writeLayeredModule(t, files)
 	builder := NewTypeBuilder(inspector_dto.Config{BaseDir: root, ModuleName: sessionModuleName})
-	strict := func(overlay map[string][]byte) inspector_dto.TypeBuildRequest {
+	strict := func(overlay map[string][]byte) *inspector_dto.TypeBuildRequest {
 		request := sessionRequest(root, overlay)
 		request.Config.TolerateTypeErrors = false
 		return request
@@ -284,7 +284,7 @@ func TestSessionDiamondEditsEncodeLikeAFreshLoadWithoutTypeErrors(t *testing.T) 
 
 	fresh, err := NewTypeBuilder(inspector_dto.Config{}).PrepareForBuild(t.Context(), strict(rEdit))
 	require.NoError(t, err)
-	assert.Equal(t, fresh.TypeData(), prepared.TypeData())
+	assert.Equal(t, fresh.mustTypeData(t), prepared.mustTypeData(t))
 }
 
 func TestTypeSessionCacheForgetsAModuleLockOnceNoLoadUsesIt(t *testing.T) {
@@ -509,18 +509,18 @@ func TestSessionReloadReadsOnlyTheFilesTheWatcherNames(t *testing.T) {
 	named := prepare("named")
 	assert.True(t, named.Stats().FromSession)
 	assert.Equal(t, 1, named.Stats().PackagesTypeChecked)
-	assert.Equal(t, prepareFresh(t, root, nil).TypeData(), named.TypeData())
+	assert.Equal(t, prepareFresh(t, root, nil).mustTypeData(t), named.mustTypeData(t))
 
 	edit("q/q.go", "Count int", "Count int\n\tTotal int")
 	journal.forget()
 	unknown := prepare("unknown")
 	assert.True(t, unknown.Stats().FromSession)
-	assert.Equal(t, prepareFresh(t, root, nil).TypeData(), unknown.TypeData(), "a watcher that cannot name every change gets a full comparison")
+	assert.Equal(t, prepareFresh(t, root, nil).mustTypeData(t), unknown.mustTypeData(t), "a watcher that cannot name every change gets a full comparison")
 
 	journal.covered = false
 	journal.changed(edit("r/r.go", "var Value", "// Value is the value.\nvar Value"))
 	uncovered := prepare("uncovered")
-	assert.Equal(t, prepareFresh(t, root, nil).TypeData(), uncovered.TypeData())
+	assert.Equal(t, prepareFresh(t, root, nil).mustTypeData(t), uncovered.mustTypeData(t))
 
 	stats := builder.SessionStats()
 	assert.Equal(t, 1, stats.Seeds)

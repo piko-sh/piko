@@ -71,7 +71,7 @@ const (
 
 type staticKeyGenerator struct{}
 
-func (*staticKeyGenerator) Generate(_ context.Context, _ inspector_dto.TypeBuildRequest) (string, error) {
+func (*staticKeyGenerator) Generate(_ context.Context, _ *inspector_dto.TypeBuildRequest) (string, error) {
 	return benchmarkCacheKey, nil
 }
 
@@ -286,7 +286,7 @@ func createServiceStackWithFileCache(
 
 		cacheSandbox, sandboxErr := safedisk.NewNoOpSandbox(absCacheDir, safedisk.ModeReadWrite)
 		require.NoError(tb, sandboxErr, "creating cache sandbox")
-		inspectorProvider = inspector_adapters.NewFlatBufferCache(cacheSandbox)
+		inspectorProvider = inspector_adapters.NewBinaryTypeCache(cacheSandbox)
 	}
 
 	if caches != nil && caches.annotatorCache != nil {
@@ -797,7 +797,7 @@ func generateCacheForTestCase(t *testing.T, tc testCase) {
 
 	cacheSandbox, err := safedisk.NewNoOpSandbox(absCacheDir, safedisk.ModeReadWrite)
 	require.NoError(t, err, "creating cache sandbox")
-	inspectorProvider := inspector_adapters.NewFlatBufferCache(cacheSandbox)
+	inspectorProvider := inspector_adapters.NewBinaryTypeCache(cacheSandbox)
 
 	inspectorManager := inspector_domain.NewTypeBuilder(
 		inspector_dto.Config{BaseDir: absSrcDir, ModuleName: resolver.GetModuleName()},

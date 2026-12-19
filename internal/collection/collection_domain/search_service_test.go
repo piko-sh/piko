@@ -21,75 +21,110 @@ package collection_domain
 import (
 	"context"
 	"errors"
+	"fmt"
+	"iter"
+	"math"
+	"slices"
+	"strconv"
+	"sync"
+	"sync/atomic"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"piko.sh/piko/internal/collection/collection_dto"
 	"piko.sh/piko/internal/search/search_domain"
 	"piko.sh/piko/internal/search/search_dto"
-	"piko.sh/piko/internal/search/search_schema/search_schema_gen"
 )
+
+type mockIndexReader struct{}
+
+type testDoc struct {
+	Title string `json:"title"`
+	URL   string `json:"url"`
+	Score int    `json:"score"`
+}
+
+type nonComparableIndexReader struct {
+	*mockIndexReader
+	terms []string
+}
 
 func mustCastToSearchService(t *testing.T, service SearchServicePort) *searchService {
 	t.Helper()
 	ss, ok := service.(*searchService)
-	if !ok {
-		t.Fatal("expected *searchService")
-	}
+	require.True(t, ok)
 	return ss
 }
 
-type mockIndexReader struct{}
-
-func (m *mockIndexReader) LoadIndex(_ []byte) error { return nil }
 func (m *mockIndexReader) GetTermPostings(_ string) ([]search_domain.PostingInfo, float64, error) {
 	return nil, 0, nil
 }
-func (m *mockIndexReader) GetDocMetadata(_ uint32) (search_domain.DocMetadataInfo, error) {
-	return search_domain.DocMetadataInfo{}, nil
+func (m *mockIndexReader) LookupPosting(_ string, _ uint32) (search_domain.PostingInfo, float64, bool, error) {
+	return search_domain.PostingInfo{}, 0, false, nil
+}
+func (m *mockIndexReader) Postings(_ string) (search_domain.PostingList, float64, error) {
+	return nil, 0, nil
+}
+func (m *mockIndexReader) GetDocMetadata(documentID uint32) (search_domain.DocMetadataInfo, error) {
+	return search_domain.DocMetadataInfo{DocumentID: documentID, Slug: strconv.FormatUint(uint64(documentID), 10)}, nil
 }
 func (m *mockIndexReader) GetCorpusStats() search_domain.CorpusStats {
 	return search_domain.CorpusStats{}
 }
-func (m *mockIndexReader) GetMode() search_schema_gen.SearchMode {
-	return search_schema_gen.SearchModeFast
+func (m *mockIndexReader) GetMode() search_dto.SearchMode {
+	return search_dto.SearchModeFast
 }
-func (m *mockIndexReader) GetLanguage() string                            { return "english" }
-func (m *mockIndexReader) FindPhoneticTerms(_ string) ([]string, error)   { return nil, nil }
-func (m *mockIndexReader) GetAllTerms() ([]string, error)                 { return nil, nil }
+func (m *mockIndexReader) GetLanguage() string                          { return "english" }
+func (m *mockIndexReader) FindPhoneticTerms(_ string) ([]string, error) { return nil, nil }
+func (m *mockIndexReader) Vocabulary() (iter.Seq[string], error) {
+	return slices.Values([]string(nil)), nil
+}
+func (m *mockIndexReader) GetIndexParameters() (search_domain.IndexParametersInformation, bool) {
+	return search_domain.IndexParametersInformation{}, false
+}
 func (m *mockIndexReader) FindTermsWithPrefix(_ string) ([]string, error) { return nil, nil }
+
+func positionalItemsLoader(items []map[string]any) *MockCollectionItemsLoader {
+	return &MockCollectionItemsLoader{
+		GetItemMetadataFunc: func(_ context.Context, _ string, slug string) (collection_dto.ItemMetadata, error) {
+			position, err := strconv.Atoi(slug)
+			if err != nil || position < 0 || position >= len(items) {
+				return nil, errSlugNotFound
+			}
+			return collection_dto.MetadataMap(items[position]), nil
+		},
+	}
+}
+
+func newHydrationService(t *testing.T, items []map[string]any) *searchService {
+	t.Helper()
+	return mustCastToSearchService(t, NewSearchService(withItemsLoader(positionalItemsLoader(items))))
+}
 
 func TestNewSearchService_DefaultDependencies(t *testing.T) {
 	service := NewSearchService()
-	if service == nil {
-		t.Fatal("NewSearchService() returned nil")
-	}
+	require.NotNil(t, service)
 }
 
 func TestNewSearchService_withIndexLoader(t *testing.T) {
 	mockLoader := &MockSearchIndexLoader{}
 	service := NewSearchService(withIndexLoader(mockLoader))
 
-	if service == nil {
-		t.Fatal("NewSearchService() returned nil")
-	}
+	require.NotNil(t, service)
 
 	s := mustCastToSearchService(t, service)
-	if s.indexLoader != mockLoader {
-		t.Error("withIndexLoader did not inject the mock loader")
-	}
+	assert.Same(t, mockLoader, s.indexLoader, "withIndexLoader did not inject the mock loader")
 }
 
 func TestNewSearchService_withItemsLoader(t *testing.T) {
 	mockLoader := &MockCollectionItemsLoader{}
 	service := NewSearchService(withItemsLoader(mockLoader))
 
-	if service == nil {
-		t.Fatal("NewSearchService() returned nil")
-	}
+	require.NotNil(t, service)
 
 	s := mustCastToSearchService(t, service)
-	if s.itemsLoader != mockLoader {
-		t.Error("withItemsLoader did not inject the mock loader")
-	}
+	assert.Same(t, mockLoader, s.itemsLoader, "withItemsLoader did not inject the mock loader")
 }
 
 func TestNewSearchService_withQueryProcessorFactory(t *testing.T) {
@@ -100,9 +135,7 @@ func TestNewSearchService_withQueryProcessorFactory(t *testing.T) {
 	}
 
 	service := NewSearchService(withQueryProcessorFactory(mockFactory))
-	if service == nil {
-		t.Fatal("NewSearchService() returned nil")
-	}
+	require.NotNil(t, service)
 
 	_ = factoryCalled
 }
@@ -115,9 +148,7 @@ func TestNewSearchService_withScorerFactory(t *testing.T) {
 	}
 
 	service := NewSearchService(withScorerFactory(mockFactory))
-	if service == nil {
-		t.Fatal("NewSearchService() returned nil")
-	}
+	require.NotNil(t, service)
 
 	_ = factoryCalled
 }
@@ -131,17 +162,11 @@ func TestNewSearchService_MultipleOptions(t *testing.T) {
 		withItemsLoader(mockItemsLoader),
 	)
 
-	if service == nil {
-		t.Fatal("NewSearchService() returned nil")
-	}
+	require.NotNil(t, service)
 
 	s := mustCastToSearchService(t, service)
-	if s.indexLoader != mockIndexLoader {
-		t.Error("indexLoader not injected")
-	}
-	if s.itemsLoader != mockItemsLoader {
-		t.Error("itemsLoader not injected")
-	}
+	assert.Same(t, mockIndexLoader, s.indexLoader, "indexLoader not injected")
+	assert.Same(t, mockItemsLoader, s.itemsLoader, "itemsLoader not injected")
 }
 
 func TestSearch_EmptyQuery(t *testing.T) {
@@ -155,13 +180,9 @@ func TestSearch_EmptyQuery(t *testing.T) {
 		"fast",
 	)
 
-	if err != nil {
-		t.Fatalf("Search() returned error: %v", err)
-	}
+	require.NoError(t, err)
 
-	if results != nil {
-		t.Errorf("Expected nil results for empty query, got %v", results)
-	}
+	assert.Nil(t, results)
 }
 
 func TestSearch_IndexLoadError(t *testing.T) {
@@ -182,9 +203,7 @@ func TestSearch_IndexLoadError(t *testing.T) {
 		"fast",
 	)
 
-	if err == nil {
-		t.Error("Expected error from index loader")
-	}
+	assert.Error(t, err)
 }
 
 func TestSearch_InvalidIndexReaderType(t *testing.T) {
@@ -205,9 +224,7 @@ func TestSearch_InvalidIndexReaderType(t *testing.T) {
 		"fast",
 	)
 
-	if err == nil {
-		t.Error("Expected error for invalid index reader type")
-	}
+	assert.Error(t, err)
 }
 
 func TestSearch_Success(t *testing.T) {
@@ -218,14 +235,10 @@ func TestSearch_Success(t *testing.T) {
 		},
 	}
 
-	mockItemsLoader := &MockCollectionItemsLoader{
-		GetAllItemsFunc: func(_ string) ([]map[string]any, error) {
-			return []map[string]any{
-				{"title": "Doc 1", "url": "/doc/1"},
-				{"title": "Doc 2", "url": "/doc/2"},
-			}, nil
-		},
-	}
+	mockItemsLoader := positionalItemsLoader([]map[string]any{
+		{"title": "Doc 1", "url": "/doc/1"},
+		{"title": "Doc 2", "url": "/doc/2"},
+	})
 
 	mockProcessor := &MockQueryProcessor{
 		SearchFunc: func(_ context.Context, _ string, _ search_domain.IndexReaderPort, _ search_domain.ScorerPort, _ search_dto.SearchConfig) ([]search_domain.QueryResult, error) {
@@ -254,21 +267,13 @@ func TestSearch_Success(t *testing.T) {
 		"fast",
 	)
 
-	if err != nil {
-		t.Fatalf("Search() failed: %v", err)
-	}
+	require.NoError(t, err)
 
-	if len(results) != 1 {
-		t.Fatalf("Expected 1 result, got %d", len(results))
-	}
+	require.Len(t, results, 1)
 
-	if results[0].Score != 0.9 {
-		t.Errorf("Expected score 0.9, got %f", results[0].Score)
-	}
+	assert.InDelta(t, 0.9, results[0].Score, 1e-9)
 
-	if results[0].Item["title"] != "Doc 1" {
-		t.Errorf("Expected title 'Doc 1', got %v", results[0].Item["title"])
-	}
+	assert.Equal(t, "Doc 1", results[0].Item.(collection_dto.MetadataMap)["title"])
 }
 
 func TestSearch_QueryProcessorError(t *testing.T) {
@@ -301,9 +306,7 @@ func TestSearch_QueryProcessorError(t *testing.T) {
 		"fast",
 	)
 
-	if err == nil {
-		t.Error("Expected error from query processor")
-	}
+	assert.Error(t, err)
 }
 
 func TestSearch_ItemsLoadError(t *testing.T) {
@@ -316,14 +319,14 @@ func TestSearch_ItemsLoadError(t *testing.T) {
 
 	expectedErr := errors.New("items load failed")
 	mockItemsLoader := &MockCollectionItemsLoader{
-		GetAllItemsFunc: func(_ string) ([]map[string]any, error) {
+		GetItemMetadataFunc: func(context.Context, string, string) (collection_dto.ItemMetadata, error) {
 			return nil, expectedErr
 		},
 	}
 
 	mockProcessor := &MockQueryProcessor{
 		SearchFunc: func(_ context.Context, _ string, _ search_domain.IndexReaderPort, _ search_domain.ScorerPort, _ search_dto.SearchConfig) ([]search_domain.QueryResult, error) {
-			return []search_domain.QueryResult{}, nil
+			return []search_domain.QueryResult{{DocumentID: 0}}, nil
 		},
 	}
 
@@ -343,9 +346,7 @@ func TestSearch_ItemsLoadError(t *testing.T) {
 		"fast",
 	)
 
-	if err == nil {
-		t.Error("Expected error from items loader")
-	}
+	assert.Error(t, err)
 }
 
 func TestSearch_WithCurrentPageData(t *testing.T) {
@@ -356,15 +357,11 @@ func TestSearch_WithCurrentPageData(t *testing.T) {
 		},
 	}
 
-	mockItemsLoader := &MockCollectionItemsLoader{
-		GetAllItemsFunc: func(_ string) ([]map[string]any, error) {
-			return []map[string]any{
-				{"title": "Doc 1", "url": "/doc/1"},
-				{"title": "Doc 2", "url": "/doc/2"},
-				{"title": "Doc 3", "url": "/doc/3"},
-			}, nil
-		},
-	}
+	mockItemsLoader := positionalItemsLoader([]map[string]any{
+		{"title": "Doc 1", "url": "/doc/1"},
+		{"title": "Doc 2", "url": "/doc/2"},
+		{"title": "Doc 3", "url": "/doc/3"},
+	})
 
 	mockProcessor := &MockQueryProcessor{
 		SearchFunc: func(_ context.Context, _ string, _ search_domain.IndexReaderPort, _ search_domain.ScorerPort, _ search_dto.SearchConfig) ([]search_domain.QueryResult, error) {
@@ -397,17 +394,11 @@ func TestSearch_WithCurrentPageData(t *testing.T) {
 		"fast",
 	)
 
-	if err != nil {
-		t.Fatalf("Search() failed: %v", err)
-	}
+	require.NoError(t, err)
 
-	if len(results) != 1 {
-		t.Fatalf("Expected 1 result (filtered to current page), got %d", len(results))
-	}
+	require.Len(t, results, 1)
 
-	if results[0].Item["url"] != "/doc/2" {
-		t.Errorf("Expected url '/doc/2', got %v", results[0].Item["url"])
-	}
+	assert.Equal(t, "/doc/2", results[0].Item.(collection_dto.MetadataMap)["url"])
 }
 
 func TestSearch_DocumentIDOutOfBounds(t *testing.T) {
@@ -418,13 +409,9 @@ func TestSearch_DocumentIDOutOfBounds(t *testing.T) {
 		},
 	}
 
-	mockItemsLoader := &MockCollectionItemsLoader{
-		GetAllItemsFunc: func(_ string) ([]map[string]any, error) {
-			return []map[string]any{
-				{"title": "Doc 1"},
-			}, nil
-		},
-	}
+	mockItemsLoader := positionalItemsLoader([]map[string]any{
+		{"title": "Doc 1"},
+	})
 
 	mockProcessor := &MockQueryProcessor{
 		SearchFunc: func(_ context.Context, _ string, _ search_domain.IndexReaderPort, _ search_domain.ScorerPort, _ search_dto.SearchConfig) ([]search_domain.QueryResult, error) {
@@ -455,13 +442,9 @@ func TestSearch_DocumentIDOutOfBounds(t *testing.T) {
 		"fast",
 	)
 
-	if err != nil {
-		t.Fatalf("Search() failed: %v", err)
-	}
+	require.NoError(t, err)
 
-	if len(results) != 1 {
-		t.Errorf("Expected 1 result (out-of-bounds skipped), got %d", len(results))
-	}
+	assert.Len(t, results, 1)
 }
 
 func TestBuildSearchDTO(t *testing.T) {
@@ -479,51 +462,30 @@ func TestBuildSearchDTO(t *testing.T) {
 
 	dto := buildSearchDTO(config)
 
-	if dto.Query != "test query" {
-		t.Errorf("Expected query 'test query', got %q", dto.Query)
-	}
+	assert.Equal(t, "test query", dto.Query)
 
-	if dto.FuzzyThreshold != 0.5 {
-		t.Errorf("Expected FuzzyThreshold 0.5, got %f", dto.FuzzyThreshold)
-	}
+	assert.InDelta(t, 0.5, dto.FuzzyThreshold, 1e-9)
 
-	if dto.MinScore != 0.3 {
-		t.Errorf("Expected MinScore 0.3, got %f", dto.MinScore)
-	}
+	assert.InDelta(t, 0.3, dto.MinScore, 1e-9)
 
-	if dto.Limit != 10 {
-		t.Errorf("Expected Limit 10, got %d", dto.Limit)
-	}
+	assert.Equal(t, 10, dto.Limit)
 
-	if dto.Offset != 5 {
-		t.Errorf("Expected Offset 5, got %d", dto.Offset)
-	}
+	assert.Equal(t, 5, dto.Offset)
 
-	if !dto.CaseSensitive {
-		t.Error("Expected CaseSensitive true")
-	}
+	assert.True(t, dto.CaseSensitive)
 
-	if !dto.EnableFuzzyFallback {
-		t.Error("Expected EnableFuzzyFallback to be true")
-	}
+	assert.True(t, dto.EnableFuzzyFallback)
 
-	if dto.FuzzySimilarityThreshold != defaultFuzzySimilarityThreshold {
-		t.Errorf("Expected FuzzySimilarityThreshold %f, got %f", defaultFuzzySimilarityThreshold, dto.FuzzySimilarityThreshold)
-	}
+	assert.InDelta(t, defaultFuzzySimilarityThreshold, dto.FuzzySimilarityThreshold, 1e-9)
 
-	if dto.FuzzyMaxResults != defaultFuzzyMaxResults {
-		t.Errorf("Expected FuzzyMaxResults %d, got %d", defaultFuzzyMaxResults, dto.FuzzyMaxResults)
-	}
+	assert.Equal(t, defaultFuzzyMaxResults, dto.FuzzyMaxResults)
 }
 
 func TestHydrateSearchResults_Empty(t *testing.T) {
-	results := hydrateSearchResults(nil, nil, nil)
-	if results == nil {
-		t.Error("Expected non-nil slice for empty input")
-	}
-	if len(results) != 0 {
-		t.Errorf("Expected 0 results, got %d", len(results))
-	}
+	results, err := newHydrationService(t, nil).hydrateSearchResults(t.Context(), "docs", nil, &mockIndexReader{}, nil)
+	require.NoError(t, err)
+	assert.NotNil(t, results)
+	assert.Len(t, results, 0)
 }
 
 func TestHydrateSearchResults_Basic(t *testing.T) {
@@ -537,19 +499,14 @@ func TestHydrateSearchResults_Basic(t *testing.T) {
 		{"title": "Second Doc"},
 	}
 
-	results := hydrateSearchResults(queryResults, allItems, nil)
+	results, err := newHydrationService(t, allItems).hydrateSearchResults(t.Context(), "docs", queryResults, &mockIndexReader{}, nil)
+	require.NoError(t, err)
 
-	if len(results) != 2 {
-		t.Fatalf("Expected 2 results, got %d", len(results))
-	}
+	require.Len(t, results, 2)
 
-	if results[0].Item["title"] != "First Doc" {
-		t.Errorf("Expected 'First Doc', got %v", results[0].Item["title"])
-	}
+	assert.Equal(t, "First Doc", results[0].Item.(collection_dto.MetadataMap)["title"])
 
-	if results[0].Score != 0.9 {
-		t.Errorf("Expected score 0.9, got %f", results[0].Score)
-	}
+	assert.InDelta(t, 0.9, results[0].Score, 1e-9)
 }
 
 func TestHydrateSearchResults_WithTargetPage(t *testing.T) {
@@ -565,177 +522,212 @@ func TestHydrateSearchResults_WithTargetPage(t *testing.T) {
 
 	targetPage := map[string]any{"url": "/doc/2"}
 
-	results := hydrateSearchResults(queryResults, allItems, targetPage)
+	results, err := newHydrationService(t, allItems).hydrateSearchResults(t.Context(), "docs", queryResults, &mockIndexReader{}, targetPage)
+	require.NoError(t, err)
 
-	if len(results) != 1 {
-		t.Fatalf("Expected 1 result (filtered), got %d", len(results))
-	}
+	require.Len(t, results, 1)
 
-	if results[0].Item["url"] != "/doc/2" {
-		t.Errorf("Expected url '/doc/2', got %v", results[0].Item["url"])
-	}
+	assert.Equal(t, "/doc/2", results[0].Item.(collection_dto.MetadataMap)["url"])
 }
 
 func TestMatchesTargetPage_Match(t *testing.T) {
-	item := map[string]any{"url": "/test/page"}
+	item := collection_dto.MetadataMap{"url": "/test/page"}
 	target := map[string]any{"url": "/test/page"}
 
-	if !matchesTargetPage(item, target) {
-		t.Error("Expected match for identical URLs")
-	}
+	assert.True(t, matchesTargetPage(item, target))
 }
 
 func TestMatchesTargetPage_NoMatch(t *testing.T) {
-	item := map[string]any{"url": "/test/page1"}
+	item := collection_dto.MetadataMap{"url": "/test/page1"}
 	target := map[string]any{"url": "/test/page2"}
 
-	if matchesTargetPage(item, target) {
-		t.Error("Expected no match for different URLs")
-	}
+	assert.False(t, matchesTargetPage(item, target), "expected no match for different URLs")
 }
 
 func TestMatchesTargetPage_MissingTargetURL(t *testing.T) {
-	item := map[string]any{"url": "/test/page"}
+	item := collection_dto.MetadataMap{"url": "/test/page"}
 	target := map[string]any{"title": "No URL"}
 
-	if matchesTargetPage(item, target) {
-		t.Error("Expected no match when target has no URL")
-	}
+	assert.False(t, matchesTargetPage(item, target), "expected no match when target has no URL")
 }
 
 func TestMatchesTargetPage_MissingItemURL(t *testing.T) {
-	item := map[string]any{"title": "No URL"}
+	item := collection_dto.MetadataMap{"title": "No URL"}
 	target := map[string]any{"url": "/test/page"}
 
-	if matchesTargetPage(item, target) {
-		t.Error("Expected no match when item has no URL")
-	}
+	assert.False(t, matchesTargetPage(item, target), "expected no match when item has no URL")
 }
 
 func TestMatchesTargetPage_InvalidURLTypes(t *testing.T) {
-	item := map[string]any{"url": 123}
+	item := collection_dto.MetadataMap{"url": 123}
 	target := map[string]any{"url": "/test"}
 
-	if matchesTargetPage(item, target) {
-		t.Error("Expected no match for invalid URL type")
-	}
+	assert.False(t, matchesTargetPage(item, target), "expected no match for invalid URL type")
 }
 
-type testDoc struct {
-	Title string `json:"title"`
-	URL   string `json:"url"`
-	Score int    `json:"score"`
-}
-
-func TestConvertSearchResultToType_Success(t *testing.T) {
-	item := map[string]any{
-		"title": "Test Document",
-		"url":   "/test/doc",
-		"score": 42,
-	}
-
-	var target testDoc
-	err := ConvertSearchResultToType(item, &target)
-	if err != nil {
-		t.Fatalf("ConvertSearchResultToType() failed: %v", err)
-	}
-
-	if target.Title != "Test Document" {
-		t.Errorf("Expected Title 'Test Document', got %q", target.Title)
-	}
-
-	if target.URL != "/test/doc" {
-		t.Errorf("Expected URL '/test/doc', got %q", target.URL)
-	}
-
-	if target.Score != 42 {
-		t.Errorf("Expected Score 42, got %d", target.Score)
-	}
-}
-
-func TestConvertSearchResultToType_PartialFields(t *testing.T) {
-	item := map[string]any{
-		"title": "Only Title",
-	}
-
-	var target testDoc
-	err := ConvertSearchResultToType(item, &target)
-	if err != nil {
-		t.Fatalf("ConvertSearchResultToType() failed: %v", err)
-	}
-
-	if target.Title != "Only Title" {
-		t.Errorf("Expected Title 'Only Title', got %q", target.Title)
-	}
-
-	if target.URL != "" {
-		t.Errorf("Expected empty URL, got %q", target.URL)
-	}
-}
-
-func TestConvertSearchResultToType_EmptyMap(t *testing.T) {
-	item := map[string]any{}
-
-	var target testDoc
-	err := ConvertSearchResultToType(item, &target)
-	if err != nil {
-		t.Fatalf("ConvertSearchResultToType() failed: %v", err)
-	}
-
-	if target.Title != "" {
-		t.Errorf("Expected empty Title, got %q", target.Title)
-	}
-}
-
-func Test_newDefaultSearchIndexLoader(t *testing.T) {
-	loader := newDefaultSearchIndexLoader()
-	if loader == nil {
-		t.Fatal("newDefaultSearchIndexLoader() returned nil")
-	}
-}
-
-func Test_newDefaultCollectionItemsLoader(t *testing.T) {
-	loader := newDefaultCollectionItemsLoader()
-	if loader == nil {
-		t.Fatal("newDefaultCollectionItemsLoader() returned nil")
-	}
-}
-
-func TestConvertSearchResultToType_NilMap(t *testing.T) {
+func TestSearchService_ReplacingReaderEvictsOldReader(t *testing.T) {
 	t.Parallel()
 
-	var target testDoc
-	err := ConvertSearchResultToType(nil, &target)
-	if err != nil {
-		t.Fatalf("ConvertSearchResultToType(nil) returned error: %v", err)
+	type distinctIndexReader struct {
+		*mockIndexReader
+		id int
 	}
 
-	if target.Title != "" {
-		t.Errorf("expected empty Title, got %q", target.Title)
-	}
-	if target.URL != "" {
-		t.Errorf("expected empty URL, got %q", target.URL)
-	}
-	if target.Score != 0 {
-		t.Errorf("expected zero Score, got %d", target.Score)
-	}
+	firstReader := &distinctIndexReader{mockIndexReader: &mockIndexReader{}, id: 1}
+	secondReader := &distinctIndexReader{mockIndexReader: &mockIndexReader{}, id: 2}
+	var activeReader search_domain.IndexReaderPort = firstReader
+
+	var factoryCalls int
+	firstProcessor := &MockQueryProcessor{}
+	secondProcessor := &MockQueryProcessor{}
+
+	service := mustCastToSearchService(t, NewSearchService(
+		withIndexLoader(&MockSearchIndexLoader{
+			GetIndexFunc: func(_, _ string) (any, error) {
+				return activeReader, nil
+			},
+		}),
+		withItemsLoader(&MockCollectionItemsLoader{}),
+		withQueryProcessorFactory(func(reader search_domain.IndexReaderPort) search_domain.QueryProcessorPort {
+			factoryCalls++
+			if reader == firstReader {
+				return firstProcessor
+			}
+			return secondProcessor
+		}),
+	))
+
+	_, err := service.Search(t.Context(), "docs", nil, SearchConfig{Query: "hello"}, "fast")
+	require.NoError(t, err)
+	_, err = service.Search(t.Context(), "docs", nil, SearchConfig{Query: "hello"}, "fast")
+	require.NoError(t, err)
+	assert.Equal(t, 1, factoryCalls, "same reader must reuse cached processor")
+
+	activeReader = secondReader
+	_, err = service.Search(t.Context(), "docs", nil, SearchConfig{Query: "hello"}, "fast")
+	require.NoError(t, err)
+	assert.Equal(t, 2, factoryCalls, "replaced reader must build a new processor")
+
+	entryCount := 0
+	var retainedReader search_domain.IndexReaderPort
+	service.processors.Range(func(_, value any) bool {
+		entryCount++
+		entry, ok := value.(cachedProcessor)
+		require.True(t, ok)
+		retainedReader = entry.reader
+		return true
+	})
+
+	assert.Equal(t, 1, entryCount, "replacing a reader must overwrite the (collection, mode) slot rather than growing the cache")
+	assert.Same(t, secondReader, retainedReader, "old reader must be evicted so it can be garbage-collected")
 }
 
-func TestConvertSearchResultToType_IncompatibleTypes(t *testing.T) {
+func TestHydrateSearchResults_SkipsMissingItemsAndReportsErrors(t *testing.T) {
+	queryResults := []search_domain.QueryResult{{DocumentID: 0}, {DocumentID: 9}}
+
+	results, err := newHydrationService(t, []map[string]any{{"title": "Only"}}).hydrateSearchResults(t.Context(), "docs", queryResults, &mockIndexReader{}, nil)
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	assert.Equal(t, "Only", results[0].Item.(collection_dto.MetadataMap)["title"])
+
+	loadErr := errors.New("load failed")
+	failing := mustCastToSearchService(t, NewSearchService(withItemsLoader(&MockCollectionItemsLoader{
+		GetItemMetadataFunc: func(context.Context, string, string) (collection_dto.ItemMetadata, error) { return nil, loadErr },
+	})))
+	_, err = failing.hydrateSearchResults(t.Context(), "docs", queryResults, &mockIndexReader{}, nil)
+	require.ErrorIs(t, err, loadErr)
+}
+
+func TestMatchesTargetPage_AcceptsMetadataURLKey(t *testing.T) {
+	assert.True(t, matchesTargetPage(collection_dto.MetadataMap{"URL": "/a"}, map[string]any{"url": "/a"}))
+	assert.False(t, matchesTargetPage(collection_dto.MetadataMap{"title": "x"}, map[string]any{"URL": "/a"}))
+}
+
+func TestWithSearchQueryLimits_SetsTheQueryProcessorFactory(t *testing.T) {
 	t.Parallel()
 
-	item := map[string]any{
-		"score": "not-a-number",
+	service := mustCastToSearchService(t, NewSearchService(WithSearchQueryLimits(16, 2)))
+
+	require.NotNil(t, service.queryFactory)
+	assert.NotNil(t, service.queryFactory(&mockIndexReader{}))
+}
+
+func searchResultFingerprint(results []SearchResult) []string {
+	fingerprint := make([]string, len(results))
+	for index, result := range results {
+		url, _ := result.Item.LookupString("URL")
+		fingerprint[index] = fmt.Sprintf("%s %016x", url, math.Float64bits(result.Score))
+	}
+	return fingerprint
+}
+
+func TestSearchService_ConcurrentSearchesShareCachedProcessor(t *testing.T) {
+	registerSearchBenchmarkFixture(t)
+
+	var processorsBuilt atomic.Int32
+	service := NewSearchService(withQueryProcessorFactory(func(reader search_domain.IndexReaderPort) search_domain.QueryProcessorPort {
+		processorsBuilt.Add(1)
+		return search_domain.NewQueryProcessorForIndex(reader)
+	}))
+
+	queries := append(slices.Clone(searchBenchmarkQueries), searchBenchmarkTypoQuery)
+	search := func(mode, query string) ([]string, error) {
+		results, err := service.Search(t.Context(), searchBenchmarkCollection, nil, SearchConfig{Query: query}, mode)
+		return searchResultFingerprint(results), err
 	}
 
-	type strictDoc struct {
-		Score int `json:"score"`
+	expected := make(map[string][]string)
+	for _, mode := range searchBenchmarkModes {
+		for _, query := range queries {
+			results, err := search(mode.name, query)
+			require.NoError(t, err)
+			expected[mode.name+"/"+query] = results
+		}
 	}
+	require.NotEmpty(t, expected["fast/search index"])
 
-	var target strictDoc
-	err := ConvertSearchResultToType(item, &target)
-
-	if err != nil && target.Score != 0 {
-		t.Errorf("expected zero Score or error, got Score=%d err=%v", target.Score, err)
+	const goroutines = 32
+	const iterations = 10
+	var waitGroup sync.WaitGroup
+	failures := make(chan string, goroutines)
+	for worker := range goroutines {
+		waitGroup.Go(func() {
+			for iteration := range iterations {
+				mode := searchBenchmarkModes[(worker+iteration)%len(searchBenchmarkModes)].name
+				query := queries[(worker*3+iteration)%len(queries)]
+				results, err := search(mode, query)
+				if err != nil {
+					failures <- fmt.Sprintf("%s %q: %v", mode, query, err)
+					return
+				}
+				if !slices.Equal(results, expected[mode+"/"+query]) {
+					failures <- fmt.Sprintf("%s %q returned different results", mode, query)
+					return
+				}
+			}
+		})
 	}
+	waitGroup.Wait()
+	close(failures)
+	var failed []string
+	for failure := range failures {
+		failed = append(failed, failure)
+	}
+	require.Empty(t, failed, "concurrent searches must match the serial results")
+
+	require.Equal(t, int32(len(searchBenchmarkModes)), processorsBuilt.Load(), "one processor per cached reader")
+}
+
+func TestSearchService_NonComparableReaderIsNotCached(t *testing.T) {
+	var processorsBuilt atomic.Int32
+	service := NewSearchService(withQueryProcessorFactory(func(search_domain.IndexReaderPort) search_domain.QueryProcessorPort {
+		processorsBuilt.Add(1)
+		return &MockQueryProcessor{}
+	}))
+	searchServiceImplementation := mustCastToSearchService(t, service)
+
+	reader := nonComparableIndexReader{mockIndexReader: &mockIndexReader{}, terms: []string{"a"}}
+	searchServiceImplementation.processorFor("docs", reader.GetMode(), reader)
+	searchServiceImplementation.processorFor("docs", reader.GetMode(), reader)
+	require.Equal(t, int32(2), processorsBuilt.Load())
 }

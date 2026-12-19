@@ -40,7 +40,6 @@ import (
 	"piko.sh/piko/internal/orchestrator/orchestrator_domain"
 	"piko.sh/piko/tests/testutil"
 	"piko.sh/piko/wdk/events/events_provider_gochannel"
-	"piko.sh/piko/wdk/json"
 	"piko.sh/safeconv"
 
 	_ "modernc.org/sqlite"
@@ -285,6 +284,8 @@ func BenchmarkScheduler_PromoteTasks(b *testing.B) {
 		tasks[i] = task
 	}
 
+	var taskDataCodec orchestrator_domain.TaskDataCodec
+
 	for b.Loop() {
 		b.StopTimer()
 
@@ -295,15 +296,21 @@ func BenchmarkScheduler_PromoteTasks(b *testing.B) {
 		qtx := querier.WithTx(tx)
 
 		for _, task := range tasks {
-			payloadBytes, _ := json.Marshal(task.Payload)
-			configBytes, _ := json.Marshal(task.Config)
+			payloadBytes, err := taskDataCodec.EncodeData(task.Payload)
+			if err != nil {
+				b.Fatalf("Failed to encode payload: %v", err)
+			}
+			configBytes, err := taskDataCodec.EncodeConfig(task.Config)
+			if err != nil {
+				b.Fatalf("Failed to encode config: %v", err)
+			}
 			params := orchestrator_db.CreateTaskParams{
 				ID:         task.ID,
 				WorkflowID: task.WorkflowID,
 				Executor:   task.Executor,
 				Priority:   safeconv.IntToInt32(int(task.Config.Priority)),
-				Payload:    string(payloadBytes),
-				Config:     string(configBytes),
+				Payload:    payloadBytes,
+				Config:     configBytes,
 				Status:     string(task.Status),
 				ExecuteAt:  task.ExecuteAt.Unix(),
 				Attempt:    safeconv.IntToInt32(task.Attempt),

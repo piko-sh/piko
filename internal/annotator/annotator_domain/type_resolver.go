@@ -215,7 +215,7 @@ func (tr *TypeResolver) DetermineIterationItemType(
 	if item := tr.indexedElementType(ctx, analysisContext, collectionExpr, collectionTypeInfo); item != nil {
 		return item
 	}
-	return tr.newResolvedTypeInfo(analysisContext, goast.NewIdent(typeAny))
+	return tr.newResolvedTypeInfo(ctx, analysisContext, goast.NewIdent(typeAny))
 }
 
 // DetermineIterationIndexType determines the type of the index when iterating over a
@@ -235,12 +235,12 @@ func (tr *TypeResolver) DetermineIterationIndexType(ctx context.Context, analysi
 			underlyingType = star.X
 		}
 		if mapType, isMap := underlyingType.(*goast.MapType); isMap {
-			keyInfo := tr.newResolvedTypeInfo(tr.collectionPartContext(analysisContext, collectionTypeInfo), mapType.Key)
-			keyInfo.CanonicalTypeString, _ = tr.collectionPartCanonicals(collectionTypeInfo)
+			keyInfo := tr.newResolvedTypeInfo(ctx, tr.collectionPartContext(ctx, analysisContext, collectionTypeInfo), mapType.Key)
+			keyInfo.CanonicalTypeString, _ = tr.collectionPartCanonicals(ctx, collectionTypeInfo)
 			return keyInfo
 		}
 	}
-	return tr.newResolvedTypeInfo(analysisContext, goast.NewIdent(typeInt))
+	return tr.newResolvedTypeInfo(ctx, analysisContext, goast.NewIdent(typeInt))
 }
 
 // indexedElementType resolves the item type of an indexed collection.
@@ -314,7 +314,7 @@ func (tr *TypeResolver) resolveRecursive(
 	}
 
 	ann := tr.dispatchExpressionType(ctx, analysisContext, expression, location, depth)
-	tr.stampUnderlyingType(ann)
+	tr.stampUnderlyingType(ctx, ann)
 	tr.propagateAnnotation(expression, ann)
 
 	if l.Enabled(ctx, logger_domain.LevelTrace) {
@@ -328,7 +328,7 @@ func (tr *TypeResolver) resolveRecursive(
 //
 // Takes ann (*ast_domain.GoGeneratorAnnotation) which contains the underlying type to be
 // stamped.
-func (tr *TypeResolver) stampUnderlyingType(ann *ast_domain.GoGeneratorAnnotation) {
+func (tr *TypeResolver) stampUnderlyingType(ctx context.Context, ann *ast_domain.GoGeneratorAnnotation) {
 	if tr.inspector == nil || ann == nil || ann.ResolvedType == nil {
 		return
 	}
@@ -340,7 +340,7 @@ func (tr *TypeResolver) stampUnderlyingType(ann *ast_domain.GoGeneratorAnnotatio
 	if !ok || typeName == "" {
 		return
 	}
-	pkg, ok := tr.inspector.GetAllPackages()[typeInfo.CanonicalPackagePath]
+	pkg, ok := tr.inspector.LookupPackage(ctx, typeInfo.CanonicalPackagePath)
 	if !ok || pkg == nil {
 		return
 	}
@@ -435,7 +435,7 @@ func (tr *TypeResolver) collectionUnderlyingTypeAST(
 		effectiveFilePath = analysisContext.CurrentGoSourcePath
 	}
 	if typeInfo.CanonicalPackagePath != "" && (analysisContext == nil || typeInfo.CanonicalPackagePath != analysisContext.CurrentGoFullPackagePath) {
-		if pkgFiles := tr.inspector.GetFilesForPackage(typeInfo.CanonicalPackagePath); len(pkgFiles) > 0 {
+		if pkgFiles := tr.inspector.GetFilesForPackage(ctx, typeInfo.CanonicalPackagePath); len(pkgFiles) > 0 {
 			effectiveFilePath = pkgFiles[0]
 		}
 	}
@@ -603,9 +603,9 @@ func (tr *TypeResolver) resolvePackageMember(
 		return newFallbackAnnotation()
 	}
 
-	canonicalPath := tr.inspector.GetImportsForFile(analysisContext.CurrentGoFullPackagePath, analysisContext.CurrentGoSourcePath)[packageAlias]
+	canonicalPath := tr.inspector.GetImportsForFile(ctx, analysisContext.CurrentGoFullPackagePath, analysisContext.CurrentGoSourcePath)[packageAlias]
 
-	if tr.inspector.FindFuncSignature(packageAlias, prop.Name, analysisContext.CurrentGoFullPackagePath, analysisContext.CurrentGoSourcePath) != nil {
+	if tr.inspector.FindFuncSignature(ctx, packageAlias, prop.Name, analysisContext.CurrentGoFullPackagePath, analysisContext.CurrentGoSourcePath) != nil {
 		l.Trace(ctx, "Found function in package",
 			logger_domain.String("func", prop.Name),
 			logger_domain.String("pkg", packageAlias))
@@ -622,7 +622,7 @@ func (tr *TypeResolver) resolvePackageMember(
 		})
 	}
 
-	if variable := tr.inspector.FindPackageVariable(packageAlias, prop.Name, analysisContext.CurrentGoFullPackagePath, analysisContext.CurrentGoSourcePath); variable != nil {
+	if variable := tr.inspector.FindPackageVariable(ctx, packageAlias, prop.Name, analysisContext.CurrentGoFullPackagePath, analysisContext.CurrentGoSourcePath); variable != nil {
 		return tr.packageVariableAnnotation(ctx, analysisContext, variable, packageAlias, canonicalPath, prop.Name, location)
 	}
 
@@ -653,7 +653,7 @@ func (tr *TypeResolver) tryInferFromArrayLiteral(ctx context.Context, analysisCo
 		}
 	}
 
-	return tr.newResolvedTypeInfo(analysisContext, goast.NewIdent(typeAny))
+	return tr.newResolvedTypeInfo(ctx, analysisContext, goast.NewIdent(typeAny))
 }
 
 // determineItemTypeFromCollectionType finds the item type of a collection.
@@ -666,7 +666,7 @@ func (tr *TypeResolver) tryInferFromArrayLiteral(ctx context.Context, analysisCo
 // or nil if the type cannot be indexed.
 func (tr *TypeResolver) determineItemTypeFromCollectionType(ctx context.Context, analysisContext *AnalysisContext, collectionTypeInfo *ast_domain.ResolvedTypeInfo) *ast_domain.ResolvedTypeInfo {
 	collectionTypeInfo = tr.rangeTypeInfo(ctx, analysisContext, collectionTypeInfo)
-	effectiveCtx := tr.collectionPartContext(analysisContext, collectionTypeInfo)
+	effectiveCtx := tr.collectionPartContext(ctx, analysisContext, collectionTypeInfo)
 
 	underlyingType := tr.resolveUnderlyingTypeAST(ctx, collectionTypeInfo.TypeExpression, collectionTypeInfo.CanonicalTypeString, effectiveCtx.CurrentGoSourcePath)
 
@@ -676,9 +676,9 @@ func (tr *TypeResolver) determineItemTypeFromCollectionType(ctx context.Context,
 
 	switch t := underlyingType.(type) {
 	case *goast.ArrayType:
-		return tr.resolveCollectionElementType(effectiveCtx, t.Elt, collectionTypeInfo)
+		return tr.resolveCollectionElementType(ctx, effectiveCtx, t.Elt, collectionTypeInfo)
 	case *goast.MapType:
-		return tr.resolveCollectionElementType(effectiveCtx, t.Value, collectionTypeInfo)
+		return tr.resolveCollectionElementType(ctx, effectiveCtx, t.Value, collectionTypeInfo)
 	case *goast.Ident:
 		if t.Name == typeString {
 			return newSimpleTypeInfo(goast.NewIdent(typeRune))
@@ -691,17 +691,22 @@ func (tr *TypeResolver) determineItemTypeFromCollectionType(ctx context.Context,
 // resolveCollectionElementType resolves the element type and copies the package path from
 // the collection if needed.
 //
-// Takes ctx (*AnalysisContext) which provides the current analysis state.
+// Takes analysisContext (*AnalysisContext) which provides the current analysis state.
 // Takes elementType (goast.Expr) which is the element type to resolve.
 // Takes collectionTypeInfo (*ast_domain.ResolvedTypeInfo) which is the resolved type info
 // for the parent collection.
 //
 // Returns *ast_domain.ResolvedTypeInfo which is the resolved element type.
-func (tr *TypeResolver) resolveCollectionElementType(ctx *AnalysisContext, elementType goast.Expr, collectionTypeInfo *ast_domain.ResolvedTypeInfo) *ast_domain.ResolvedTypeInfo {
-	result := tr.newResolvedTypeInfo(ctx, elementType)
+func (tr *TypeResolver) resolveCollectionElementType(
+	ctx context.Context,
+	analysisContext *AnalysisContext,
+	elementType goast.Expr,
+	collectionTypeInfo *ast_domain.ResolvedTypeInfo,
+) *ast_domain.ResolvedTypeInfo {
+	result := tr.newResolvedTypeInfo(ctx, analysisContext, elementType)
 	tr.inheritPackagePathFromCollection(result, elementType, collectionTypeInfo)
 	if result != nil {
-		_, result.CanonicalTypeString = tr.collectionPartCanonicals(collectionTypeInfo)
+		_, result.CanonicalTypeString = tr.collectionPartCanonicals(ctx, collectionTypeInfo)
 	}
 	return result
 }
@@ -725,16 +730,14 @@ func (*TypeResolver) inheritPackagePathFromCollection(result *ast_domain.Resolve
 	}
 }
 
-// newResolvedTypeInfo is the single, authoritative function for creating a
-// fully-populated ResolvedTypeInfo.
+// newResolvedTypeInfo looks up the package alias and import path of a Go type.
 //
-// Takes ctx (*AnalysisContext) which provides the current file and package context for
-// resolving imports.
+// Takes analysisContext (*AnalysisContext) which identifies the file and package.
 // Takes typeExpr (goast.Expr) which is the type expression to resolve.
 //
-// Returns *ast_domain.ResolvedTypeInfo which contains the resolved type with its
-// canonical package path, or nil if typeExpr is nil.
-func (tr *TypeResolver) newResolvedTypeInfo(ctx *AnalysisContext, typeExpr goast.Expr) *ast_domain.ResolvedTypeInfo {
+// Returns *ast_domain.ResolvedTypeInfo which holds the expression and any known
+// package details, or nil if typeExpr is nil.
+func (tr *TypeResolver) newResolvedTypeInfo(ctx context.Context, analysisContext *AnalysisContext, typeExpr goast.Expr) *ast_domain.ResolvedTypeInfo {
 	if typeExpr == nil {
 		return nil
 	}
@@ -749,15 +752,17 @@ func (tr *TypeResolver) newResolvedTypeInfo(ctx *AnalysisContext, typeExpr goast
 
 	finalAlias := localAlias
 	if finalAlias == "" {
-		finalAlias = ctx.CurrentGoPackageName
+		finalAlias = analysisContext.CurrentGoPackageName
 	}
 
-	imports := tr.inspector.GetImportsForFile(ctx.CurrentGoFullPackagePath, ctx.CurrentGoSourcePath)
+	imports := tr.inspector.GetImportsForFile(ctx, analysisContext.CurrentGoFullPackagePath, analysisContext.CurrentGoSourcePath)
 	canonicalPath := imports[finalAlias]
 
 	if canonicalPath == "" && localAlias != "" {
 		typeName, _, _ := inspector_domain.DeconstructTypeExpr(typeExpr)
-		canonicalPath = findPackagePathDefiningType(tr.inspector.GetAllPackages(), localAlias, typeName)
+		if packagePath, found := tr.inspector.FindPackageDefiningType(ctx, localAlias, typeName); found {
+			canonicalPath = packagePath
+		}
 	}
 
 	return &ast_domain.ResolvedTypeInfo{
@@ -771,28 +776,6 @@ func (tr *TypeResolver) newResolvedTypeInfo(ctx *AnalysisContext, typeExpr goast
 		InitialFilePath:         "",
 		UnderlyingTypeString:    "",
 	}
-}
-
-// findPackagePathDefiningType returns the smallest import path whose package name and
-// declared type match.
-//
-// Takes packages (map[string]*inspector_dto.Package) which maps import paths to the
-// loaded packages.
-// Takes packageName (string) which is the package name to match.
-// Takes typeName (string) which is the type the package must declare.
-//
-// Returns string which is the matching import path, or empty when none matches.
-func findPackagePathDefiningType(packages map[string]*inspector_dto.Package, packageName, typeName string) string {
-	var found string
-	for packagePath, pkg := range packages {
-		if pkg.Name != packageName || (found != "" && packagePath >= found) {
-			continue
-		}
-		if _, hasType := pkg.NamedTypes[typeName]; hasType {
-			found = packagePath
-		}
-	}
-	return found
 }
 
 // validateCallArguments validates function call arguments against a function signature by
@@ -991,7 +974,7 @@ func (tr *TypeResolver) resolveReturnTypeCanonicalPath(
 		)
 	}
 
-	canonicalPath := tr.inspector.ResolvePackageAlias(packageAlias, importerPackagePath, importerFilePath)
+	canonicalPath := tr.inspector.ResolvePackageAlias(ctx, packageAlias, importerPackagePath, importerFilePath)
 	l.Trace(ctx, "[resolveReturnTypeCanonicalPath] Resolved canonical path",
 		logger_domain.String("packageAlias", packageAlias),
 		logger_domain.String("canonicalPath", canonicalPath),

@@ -12,6 +12,7 @@
             <li><b>JSON intelligence</b> in &lt;i18n&gt; blocks for internationalisation</li>
             <li><b>Template LSP support</b> for &lt;template&gt; blocks via Piko LSP</li>
             <li>Syntax highlighting for .pk files</li>
+            <li><b>Periwinkle schema diagnostics</b> for .pwk files via Piko LSP</li>
         </ul>
     ]]></description>
 
@@ -31,6 +32,17 @@
             implementationClass="io.politepixels.piko.pk.PKFileType"
             fieldName="INSTANCE"
             extensions="pk;pkc"/>
+
+        <fileType
+            name="Periwinkle Schema"
+            language="Periwinkle"
+            implementationClass="io.politepixels.piko.pwk.PeriwinkleFileType"
+            fieldName="INSTANCE"
+            extensions="pwk"/>
+
+        <lang.commenter
+            language="Periwinkle"
+            implementationClass="io.politepixels.piko.pwk.PeriwinkleCommenter"/>
 
         <lang.parserDefinition
             language="PK"

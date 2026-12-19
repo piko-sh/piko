@@ -28,8 +28,7 @@ if [[ -n "${_PIKO_GO_LOADED:-}" ]]; then
 fi
 readonly _PIKO_GO_LOADED=1
 
-# Newline-separated "module_path<TAB>absolute_dir" for every intra-repository
-# module. Built on first use by piko::go::ensure_module_index.
+# Local module paths and directories, one tab-separated pair per line.
 PIKO_LOCAL_MODULE_INDEX=""
 
 # piko::go::ensure_module_index populates PIKO_LOCAL_MODULE_INDEX once per run.

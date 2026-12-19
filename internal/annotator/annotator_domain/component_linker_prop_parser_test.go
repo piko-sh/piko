@@ -19,6 +19,7 @@
 package annotator_domain
 
 import (
+	"context"
 	goast "go/ast"
 	"testing"
 
@@ -37,7 +38,7 @@ func TestGetValidPropsForComponent(t *testing.T) {
 		inspector := &inspector_domain.MockTypeQuerier{}
 		ctx := createPropTestContext()
 
-		props, err := getValidPropsForComponent(nil, inspector, ctx)
+		props, err := getValidPropsForComponent(t.Context(), nil, inspector, ctx)
 
 		if err != nil {
 			t.Errorf("Expected no error, got: %v", err)
@@ -54,7 +55,7 @@ func TestGetValidPropsForComponent(t *testing.T) {
 		inspector := &inspector_domain.MockTypeQuerier{}
 		ctx := createPropTestContext()
 
-		props, err := getValidPropsForComponent(vc, inspector, ctx)
+		props, err := getValidPropsForComponent(t.Context(), vc, inspector, ctx)
 
 		if err != nil {
 			t.Errorf("Expected no error, got: %v", err)
@@ -73,7 +74,7 @@ func TestGetValidPropsForComponent(t *testing.T) {
 		inspector := &inspector_domain.MockTypeQuerier{}
 		ctx := createPropTestContext()
 
-		props, err := getValidPropsForComponent(vc, inspector, ctx)
+		props, err := getValidPropsForComponent(t.Context(), vc, inspector, ctx)
 
 		if err != nil {
 			t.Errorf("Expected no error, got: %v", err)
@@ -403,6 +404,7 @@ func TestIsSliceOrMapType(t *testing.T) {
 }
 
 func TestPropParser_CollectProps_WithFields(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	t.Run("collects fields from resolved type", func(t *testing.T) {
@@ -410,7 +412,7 @@ func TestPropParser_CollectProps_WithFields(t *testing.T) {
 
 		parser := createTestPropParser()
 		parser.inspector = &inspector_domain.MockTypeQuerier{
-			ResolveExprToNamedTypeFunc: func(_ goast.Expr, _, _ string) (*inspector_dto.Type, string) {
+			ResolveExprToNamedTypeFunc: func(_ context.Context, _ goast.Expr, _, _ string) (*inspector_dto.Type, string) {
 				return &inspector_dto.Type{
 					Name: "Props",
 					Fields: []*inspector_dto.Field{
@@ -432,7 +434,7 @@ func TestPropParser_CollectProps_WithFields(t *testing.T) {
 		}
 
 		typeExpr := goast.NewIdent("Props")
-		err := parser.collectProps(typeExpr, "test/pkg", "/test/file.go")
+		err := parser.collectProps(ctx, typeExpr, "test/pkg", "/test/file.go")
 
 		require.NoError(t, err)
 		assert.Len(t, parser.validProps, 2)
@@ -447,13 +449,13 @@ func TestPropParser_CollectProps_WithFields(t *testing.T) {
 
 		parser := createTestPropParser()
 		parser.inspector = &inspector_domain.MockTypeQuerier{
-			ResolveExprToNamedTypeFunc: func(_ goast.Expr, _, _ string) (*inspector_dto.Type, string) {
+			ResolveExprToNamedTypeFunc: func(_ context.Context, _ goast.Expr, _, _ string) (*inspector_dto.Type, string) {
 				return nil, ""
 			},
 		}
 
 		typeExpr := goast.NewIdent("Unknown")
-		err := parser.collectProps(typeExpr, "test/pkg", "/test/file.go")
+		err := parser.collectProps(ctx, typeExpr, "test/pkg", "/test/file.go")
 
 		require.NoError(t, err)
 		assert.Empty(t, parser.validProps)
@@ -464,7 +466,7 @@ func TestPropParser_CollectProps_WithFields(t *testing.T) {
 
 		parser := createTestPropParser()
 		parser.inspector = &inspector_domain.MockTypeQuerier{
-			ResolveExprToNamedTypeFunc: func(_ goast.Expr, _, _ string) (*inspector_dto.Type, string) {
+			ResolveExprToNamedTypeFunc: func(_ context.Context, _ goast.Expr, _, _ string) (*inspector_dto.Type, string) {
 				return &inspector_dto.Type{
 					Name: "Props",
 					Fields: []*inspector_dto.Field{
@@ -486,7 +488,7 @@ func TestPropParser_CollectProps_WithFields(t *testing.T) {
 		}
 
 		typeExpr := goast.NewIdent("Props")
-		err := parser.collectProps(typeExpr, "test/pkg", "/test/file.go")
+		err := parser.collectProps(ctx, typeExpr, "test/pkg", "/test/file.go")
 
 		require.NoError(t, err)
 		assert.Len(t, parser.validProps, 1, "duplicate prop should not be added twice")
@@ -500,7 +502,7 @@ func TestPropParser_CollectProps_WithFields(t *testing.T) {
 		callCount := 0
 		parser := createTestPropParser()
 		parser.inspector = &inspector_domain.MockTypeQuerier{
-			ResolveExprToNamedTypeFunc: func(_ goast.Expr, _, _ string) (*inspector_dto.Type, string) {
+			ResolveExprToNamedTypeFunc: func(_ context.Context, _ goast.Expr, _, _ string) (*inspector_dto.Type, string) {
 				callCount++
 				if callCount == 1 {
 					return &inspector_dto.Type{
@@ -530,7 +532,7 @@ func TestPropParser_CollectProps_WithFields(t *testing.T) {
 		}
 
 		typeExpr := goast.NewIdent("Props")
-		err := parser.collectProps(typeExpr, "test/pkg", "/test/file.go")
+		err := parser.collectProps(ctx, typeExpr, "test/pkg", "/test/file.go")
 
 		require.NoError(t, err)
 		assert.Contains(t, parser.validProps, "id", "embedded field should be collected")
@@ -541,7 +543,7 @@ func TestPropParser_CollectProps_WithFields(t *testing.T) {
 
 		parser := createTestPropParser()
 		parser.inspector = &inspector_domain.MockTypeQuerier{
-			ResolveExprToNamedTypeFunc: func(_ goast.Expr, _, _ string) (*inspector_dto.Type, string) {
+			ResolveExprToNamedTypeFunc: func(_ context.Context, _ goast.Expr, _, _ string) (*inspector_dto.Type, string) {
 				return &inspector_dto.Type{
 					Name: "Props",
 					Fields: []*inspector_dto.Field{
@@ -557,7 +559,7 @@ func TestPropParser_CollectProps_WithFields(t *testing.T) {
 		}
 
 		typeExpr := goast.NewIdent("Props")
-		err := parser.collectProps(typeExpr, "test/pkg", "/test/file.go")
+		err := parser.collectProps(ctx, typeExpr, "test/pkg", "/test/file.go")
 
 		require.NoError(t, err)
 		assert.Empty(t, parser.validProps, "field with invalid tags should not be added")
@@ -752,7 +754,7 @@ func TestGetValidPropsForComponent_FullPath(t *testing.T) {
 		}
 
 		mockInspector := &inspector_domain.MockTypeQuerier{
-			ResolveExprToNamedTypeFunc: func(_ goast.Expr, _, _ string) (*inspector_dto.Type, string) {
+			ResolveExprToNamedTypeFunc: func(_ context.Context, _ goast.Expr, _, _ string) (*inspector_dto.Type, string) {
 				return &inspector_dto.Type{
 					Name: "Props",
 					Fields: []*inspector_dto.Field{
@@ -775,7 +777,7 @@ func TestGetValidPropsForComponent_FullPath(t *testing.T) {
 
 		ctx := createPropTestContext()
 
-		props, err := getValidPropsForComponent(vc, mockInspector, ctx)
+		props, err := getValidPropsForComponent(t.Context(), vc, mockInspector, ctx)
 
 		require.NoError(t, err)
 		assert.Len(t, props, 2)

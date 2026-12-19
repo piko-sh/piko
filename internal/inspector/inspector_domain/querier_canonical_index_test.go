@@ -19,6 +19,7 @@
 package inspector_domain
 
 import (
+	"context"
 	goast "go/ast"
 	"testing"
 
@@ -51,64 +52,67 @@ func canonicalIndexTypeData() *inspector_dto.TypeData {
 }
 
 func TestTypeQuerier_LookupNamed(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	querier := NewTypeQuerier(nil, canonicalIndexTypeData(), inspector_dto.Config{})
 
-	first := querier.LookupNamed("example.org/a/models", "User")
-	second := querier.LookupNamed("example.org/b/models", "User")
+	first := querier.LookupNamed(ctx, "example.org/a/models", "User")
+	second := querier.LookupNamed(ctx, "example.org/b/models", "User")
 	require.NotNil(t, first)
 	require.NotNil(t, second)
 	assert.Equal(t, "example.org/a/models", first.PackagePath)
 	assert.Equal(t, "example.org/b/models", second.PackagePath)
 
-	assert.Nil(t, querier.LookupNamed("example.org/c/models", "User"))
-	assert.Nil(t, querier.LookupNamed("example.org/a/models", "Missing"))
-	assert.Nil(t, querier.LookupNamed("", "User"))
+	assert.Nil(t, querier.LookupNamed(ctx, "example.org/c/models", "User"))
+	assert.Nil(t, querier.LookupNamed(ctx, "example.org/a/models", "Missing"))
+	assert.Nil(t, querier.LookupNamed(ctx, "", "User"))
 }
 
 func TestTypeQuerier_LookupCanonical(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	querier := NewTypeQuerier(nil, canonicalIndexTypeData(), inspector_dto.Config{})
 
-	user := querier.LookupCanonical("example.org/b/models.User")
+	user := querier.LookupCanonical(ctx, "example.org/b/models.User")
 	require.NotNil(t, user)
 	assert.Equal(t, "example.org/b/models", user.PackagePath)
 
-	box := querier.LookupCanonical("example.org/b/models.Box[example.org/a/models.User]")
+	box := querier.LookupCanonical(ctx, "example.org/b/models.Box[example.org/a/models.User]")
 	require.NotNil(t, box)
 	assert.Equal(t, "Box", box.Name)
 
-	assert.Nil(t, querier.LookupCanonical("*example.org/b/models.User"))
-	assert.Nil(t, querier.LookupCanonical("int"))
-	assert.Nil(t, querier.LookupCanonical("T"))
+	assert.Nil(t, querier.LookupCanonical(ctx, "*example.org/b/models.User"))
+	assert.Nil(t, querier.LookupCanonical(ctx, "int"))
+	assert.Nil(t, querier.LookupCanonical(ctx, "T"))
 }
 
 func TestMockTypeQuerier_CanonicalLookups(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	empty := &MockTypeQuerier{}
-	assert.Nil(t, empty.LookupNamed("example.org/a", "X"))
-	assert.Nil(t, empty.LookupCanonical("example.org/a.X"))
+	assert.Nil(t, empty.LookupNamed(ctx, "example.org/a", "X"))
+	assert.Nil(t, empty.LookupCanonical(ctx, "example.org/a.X"))
 
 	expected := &inspector_dto.Type{Name: "X"}
 	mock := &MockTypeQuerier{
-		LookupNamedFunc: func(packagePath, typeName string) *inspector_dto.Type {
+		LookupNamedFunc: func(_ context.Context, packagePath, typeName string) *inspector_dto.Type {
 			if packagePath == "example.org/a" && typeName == "X" {
 				return expected
 			}
 			return nil
 		},
-		LookupCanonicalFunc: func(canonical string) *inspector_dto.Type {
+		LookupCanonicalFunc: func(_ context.Context, canonical string) *inspector_dto.Type {
 			if canonical == "example.org/a.X" {
 				return expected
 			}
 			return nil
 		},
 	}
-	assert.Same(t, expected, mock.LookupNamed("example.org/a", "X"))
-	assert.Same(t, expected, mock.LookupCanonical("example.org/a.X"))
+	assert.Same(t, expected, mock.LookupNamed(ctx, "example.org/a", "X"))
+	assert.Same(t, expected, mock.LookupCanonical(ctx, "example.org/a.X"))
 }
 
 func exportDataFieldTypeData() *inspector_dto.TypeData {

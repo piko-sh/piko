@@ -34,6 +34,29 @@ const (
 	mapPrefixLen = len("map[")
 )
 
+const (
+	// vctxPackage is the context kind for package-level validation.
+	vctxPackage uint8 = iota + 1
+
+	// vctxType is the context kind for type-level validation.
+	vctxType
+
+	// vctxField is the context kind for field-level validation.
+	vctxField
+
+	// vctxFieldShort is the context kind for short field messages.
+	vctxFieldShort
+
+	// vctxMethod is the context kind for method-level validation.
+	vctxMethod
+
+	// vctxCompositePart is the context kind for composite parts.
+	vctxCompositePart
+
+	// vctxFunc is the context kind for function-level validation.
+	vctxFunc
+)
+
 // packagePathInput holds the subset of field/part data needed by
 // validatePackagePathConsistency. Using this avoids allocating a full inspector_dto.Field
 // struct just for validation.
@@ -46,6 +69,32 @@ type packagePathInput struct {
 
 	// CompositeParts holds the sub-parts of a composite type.
 	CompositeParts []*inspector_dto.CompositePart
+
+	// IsUnderlyingPrimitive indicates the underlying type is primitive.
+	IsUnderlyingPrimitive bool
+
+	// IsInternalType indicates the type is internal to the module.
+	IsInternalType bool
+
+	// IsGenericPlaceholder indicates the type is a generic parameter.
+	IsGenericPlaceholder bool
+
+	// IsAlias indicates the type is a type alias.
+	IsAlias bool
+}
+
+// PackagePathFacts supplies the field or composite part details needed to validate a
+// package path without decoding the package.
+type PackagePathFacts struct {
+	// PackagePath is the import path of the type's package.
+	PackagePath string
+
+	// TypeString is the Go type expression as a string.
+	TypeString string
+
+	// HasGenericPlaceholderPart reports a generic placeholder at any depth in the composite
+	// parts.
+	HasGenericPlaceholderPart bool
 
 	// IsUnderlyingPrimitive indicates the underlying type is primitive.
 	IsUnderlyingPrimitive bool
@@ -82,29 +131,6 @@ type validationContext struct {
 	// kind is the validation context kind constant.
 	kind uint8
 }
-
-const (
-	// vctxPackage is the context kind for package-level validation.
-	vctxPackage uint8 = iota + 1
-
-	// vctxType is the context kind for type-level validation.
-	vctxType
-
-	// vctxField is the context kind for field-level validation.
-	vctxField
-
-	// vctxFieldShort is the context kind for short field messages.
-	vctxFieldShort
-
-	// vctxMethod is the context kind for method-level validation.
-	vctxMethod
-
-	// vctxCompositePart is the context kind for composite parts.
-	vctxCompositePart
-
-	// vctxFunc is the context kind for function-level validation.
-	vctxFunc
-)
 
 // String formats the validation context into a human-readable string.
 //
@@ -145,6 +171,40 @@ type errorCollector struct {
 func (ec *errorCollector) add(ctx validationContext, format string, arguments ...any) {
 	message := fmt.Sprintf(format, arguments...)
 	ec.errors = append(ec.errors, ctx.String()+": "+message)
+}
+
+// ValidateTypeData checks the rules for accepting persisted type data.
+//
+// Takes typeData (*inspector_dto.TypeData) which is the data to check.
+//
+// Returns error which lists every rule broken, or nil when the data is valid.
+func ValidateTypeData(typeData *inspector_dto.TypeData) error {
+	return validate(typeData)
+}
+
+// PackagePathConsistent checks whether a field or composite part has a valid package path
+// for its type.
+//
+// Takes facts (PackagePathFacts) which describes the type, its components and its package
+// path.
+//
+// Returns bool which is false if a required path is missing or a path is present where
+// none is allowed.
+func PackagePathConsistent(facts PackagePathFacts) bool {
+	if facts.IsGenericPlaceholder {
+		return facts.PackagePath == ""
+	}
+	if !strings.Contains(facts.TypeString, ".") && facts.HasGenericPlaceholderPart {
+		return facts.PackagePath == ""
+	}
+	baseTypeName := extractBaseTypeNameFromString(facts.TypeString)
+	if !typefacts.IsPredeclared(baseTypeName) && !typefacts.IsTypeExpressionKeyword(baseTypeName) {
+		return facts.PackagePath != "" || facts.IsInternalType
+	}
+	if facts.PackagePath == "" || isCompositeTypeWithNamedComponents(facts.TypeString) {
+		return true
+	}
+	return facts.IsAlias && !facts.IsUnderlyingPrimitive
 }
 
 // validate checks a TypeData artefact for correct structure.

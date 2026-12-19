@@ -265,7 +265,7 @@ func (d *document) tryPackageFunctionDefinition(
 	}
 
 	funcInfo := d.TypeInspector.FindFuncInfo(
-		ann.ResolvedType.PackageAlias,
+		ctx, ann.ResolvedType.PackageAlias,
 		functionName,
 		analysisCtx.CurrentGoFullPackagePath,
 		analysisCtx.CurrentGoSourcePath,
@@ -520,17 +520,17 @@ func (d *document) resolveTypeInfoAtPosition(ctx context.Context, position proto
 		return nil, nil
 	}
 
-	typeInfo := lookupTypeByCanonicalIdentity(d.TypeInspector, ann.ResolvedType)
+	typeInfo := lookupTypeByCanonicalIdentity(ctx, d.TypeInspector, ann.ResolvedType)
 	if typeInfo == nil {
 		typeInfo, _ = d.TypeInspector.ResolveExprToNamedType(
-			ann.ResolvedType.TypeExpression,
+			ctx, ann.ResolvedType.TypeExpression,
 			analysisCtx.CurrentGoFullPackagePath,
 			analysisCtx.CurrentGoSourcePath,
 		)
 	}
 
 	if typeInfo == nil {
-		typeInfo = lookupTypeByCanonicalPath(d.TypeInspector, ann.ResolvedType)
+		typeInfo = lookupTypeByCanonicalPath(ctx, d.TypeInspector, ann.ResolvedType)
 	}
 
 	if typeInfo == nil || typeInfo.DefinedInFilePath == "" || typeInfo.DefinitionLine == 0 {

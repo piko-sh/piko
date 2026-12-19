@@ -20,6 +20,7 @@ package search_domain
 
 import (
 	"cmp"
+	"iter"
 	"slices"
 
 	"piko.sh/piko/internal/linguistics/linguistics_domain"
@@ -37,37 +38,26 @@ type fuzzyMatchResult struct {
 	Distance int
 }
 
-// findSimilarTermsJaroWinkler finds vocabulary terms similar to the query term using the
-// Jaro-Winkler algorithm.
+// findSimilarTermsJaroWinkler ranks non-exact matches by Jaro-Winkler similarity.
 //
-// Jaro-Winkler is designed for detecting typos in short strings (like names, search
-// terms). It handles:
-//   - Missing characters: "configurtion" -> "configuration"
-//   - Transposed characters: "ocnfiguration" -> "configuration"
-//   - Character substitutions: "konfig" -> "config"
+// A Jaro score above 0.7 earns a bonus for up to four matching prefix bytes.
+// Once the result limit is met, a match above 0.98 ends the scan. Later terms
+// may therefore score higher than the returned matches.
 //
-// The algorithm gives bonus scores to strings that match at the beginning (prefix boost),
-// well suited for search-as-you-type and autocomplete scenarios.
+// Takes queryTerm (string) which is the term to compare.
+// Takes vocabulary (iter.Seq[string]) which yields candidate terms.
+// Takes minSimilarity (float64) which is the lowest accepted score.
+// Takes maxResults (int) which caps the number of matches when positive.
 //
-// Takes queryTerm (string) which is the search term (possibly with typos).
-// Takes vocabulary ([]string) which is the list of valid terms from the index.
-// Takes minSimilarity (float64) which is the minimum similarity threshold (0.0-1.0,
-// typically 0.85).
-// Takes maxResults (int) which is the maximum number of results to return (0 = no limit).
-//
-// Returns []fuzzyMatchResult which contains matches sorted by similarity (descending).
-//
-// Performance:
-//   - O(V) where V = vocabulary size
-//   - ~500ns per term comparison
-//   - For 10,000 term vocabulary: ~5ms
+// Returns []fuzzyMatchResult which lists matches by descending score, breaking ties
+// by ascending term. An empty query or nil vocabulary returns nil.
 func findSimilarTermsJaroWinkler(
 	queryTerm string,
-	vocabulary []string,
+	vocabulary iter.Seq[string],
 	minSimilarity float64,
 	maxResults int,
 ) []fuzzyMatchResult {
-	if queryTerm == "" || len(vocabulary) == 0 {
+	if queryTerm == "" || vocabulary == nil {
 		return nil
 	}
 
@@ -76,7 +66,7 @@ func findSimilarTermsJaroWinkler(
 	const boostThreshold = 0.7
 	const prefixSize = 4
 
-	for _, vocabTerm := range vocabulary {
+	for vocabTerm := range vocabulary {
 		if vocabTerm == queryTerm {
 			continue
 		}
@@ -107,21 +97,18 @@ func findSimilarTermsJaroWinkler(
 	return results
 }
 
-// findTermsWithinEditDistance finds vocabulary terms within a specified edit distance
-// using the Wagner-Fischer algorithm.
+// findTermsWithinEditDistance finds non-exact matches within a weighted edit distance.
 //
-// Wagner-Fischer calculates Levenshtein edit distance using an optimised two-row approach
-// instead of a full matrix, reducing memory usage to O(n).
+// Each byte insertion or deletion costs one and each substitution costs two.
+// Similarity is one minus the distance divided by the longer byte length, so a
+// match can have negative similarity.
 //
-// Use cases include strict typo correction (maxDistance=1 or 2), "did you mean?"
-// suggestions, and query expansion for fuzzy search.
+// Takes queryTerm (string) which is the term to compare.
+// Takes vocabulary ([]string) which holds candidate terms.
+// Takes maxDistance (int) which is the largest accepted distance.
 //
-// Takes queryTerm (string) which is the search term, possibly with typos.
-// Takes vocabulary ([]string) which is the list of valid terms from the index.
-// Takes maxDistance (int) which is the maximum edit distance (typically 1 or 2).
-//
-// Returns []fuzzyMatchResult which contains matches sorted by distance in ascending order
-// (closest first).
+// Returns []fuzzyMatchResult which lists matches by ascending distance and then term.
+// Empty inputs or a negative distance limit return nil.
 func findTermsWithinEditDistance(
 	queryTerm string,
 	vocabulary []string,
@@ -163,21 +150,17 @@ func findTermsWithinEditDistance(
 	return results
 }
 
-// findBestFuzzyMatch finds the best fuzzy match for a search term.
+// findBestFuzzyMatch prefers a single edit and falls back to Jaro-Winkler similarity.
 //
-// Uses two methods to find matches:
-//   - Edit distance for close matches (good for small spelling errors)
-//   - Jaro-Winkler for similarity scoring (good for typos and swapped letters)
-//
-// Picks the result from whichever method gives the better match. When queryTerm is empty
-// or vocabulary is empty, an empty string with a score of zero is produced.
+// Both searches skip exact matches. The fallback requires a score of at least 0.8
+// regardless of maxDistance.
 //
 // Takes queryTerm (string) which is the term to search for.
 // Takes vocabulary ([]string) which is the list of valid terms to match against.
-// Takes maxDistance (int) which is the largest edit distance allowed.
+// Takes maxDistance (int) which limits the initial edit-distance search.
 //
 // Returns string which is the best matching term, or empty if none found.
-// Returns float64 which is the similarity score of the match.
+// Returns float64 which is the match's similarity score, or zero without a match.
 func findBestFuzzyMatch(
 	queryTerm string,
 	vocabulary []string,
@@ -193,7 +176,7 @@ func findBestFuzzyMatch(
 		return distanceMatches[0].Term, distanceMatches[0].Similarity
 	}
 
-	similarityMatches := findSimilarTermsJaroWinkler(queryTerm, vocabulary, fuzzyMatchLowSimilarity, 1)
+	similarityMatches := findSimilarTermsJaroWinkler(queryTerm, slices.Values(vocabulary), fuzzyMatchLowSimilarity, 1)
 
 	if len(similarityMatches) > 0 {
 		return similarityMatches[0].Term, similarityMatches[0].Similarity
@@ -202,26 +185,17 @@ func findBestFuzzyMatch(
 	return "", 0.0
 }
 
-// rankTermsBySimilarity ranks vocabulary terms by similarity to a query term.
-//
-// Uses Jaro-Winkler for ranking, which is better for short strings and handles prefix
-// matching, transpositions, and common typos.
-//
-// Useful for:
-//   - Autocomplete suggestions
-//   - "Did you mean?" features
-//   - Query expansion
+// rankTermsBySimilarity ranks non-exact matches by Jaro-Winkler similarity.
 //
 // Takes queryTerm (string) which is the partial or complete search term.
 // Takes vocabulary ([]string) which is the list of candidate terms.
-// Takes limit (int) which is the maximum number of results to return.
+// Takes limit (int) which caps the results and allows early termination when positive.
 //
-// Returns []fuzzyMatchResult which contains the top N terms sorted by similarity, best
-// first.
+// Returns []fuzzyMatchResult which lists matches in descending score order.
 func rankTermsBySimilarity(
 	queryTerm string,
 	vocabulary []string,
 	limit int,
 ) []fuzzyMatchResult {
-	return findSimilarTermsJaroWinkler(queryTerm, vocabulary, 0.0, limit)
+	return findSimilarTermsJaroWinkler(queryTerm, slices.Values(vocabulary), 0.0, limit)
 }

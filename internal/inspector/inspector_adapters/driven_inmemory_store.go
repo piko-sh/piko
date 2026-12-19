@@ -57,7 +57,7 @@ func (p *InMemoryProvider) LoadStoreSegments(_ context.Context, storeKey string)
 			continue
 		}
 		entry := p.segments[name]
-		segments = append(segments, inspector_domain.TypeStoreSegment{Entry: &entry, SavedAt: time.Unix(0, p.segmentSaves[name]), Name: name})
+		segments = append(segments, inspector_domain.TypeStoreSegment{Entry: &entry, Packages: nil, SavedAt: time.Unix(0, p.segmentSaves[name]), Name: name})
 	}
 	return segments, nil
 }
@@ -121,7 +121,7 @@ func (p *InMemoryProvider) LoadStoreSegment(_ context.Context, name string) (ins
 	if !ok {
 		return inspector_domain.TypeStoreSegment{}, fmt.Errorf("type store segment %s: %w", name, fs.ErrNotExist)
 	}
-	return inspector_domain.TypeStoreSegment{Entry: &entry, SavedAt: time.Unix(0, p.segmentSaves[name]), Name: name}, nil
+	return inspector_domain.TypeStoreSegment{Entry: &entry, Packages: nil, SavedAt: time.Unix(0, p.segmentSaves[name]), Name: name}, nil
 }
 
 // RemoveSupersededStoreSegment removes a segment unless it was saved again since it was

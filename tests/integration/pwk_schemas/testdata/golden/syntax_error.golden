@@ -1,0 +1,15 @@
+packages:
+  broken package=broken kind=single import=piko.sh/piko/tests/integration/pwk_schemas/schemas/broken generated=false breaking=false snapshot_advanced=false options_recorded=false removed=false
+diagnostics:
+  schemas/broken.pwk:8:1: error [P015] expected '}', got end of file
+files:
+  schemas/broken.pwk
+
+--- schemas/broken.pwk
+package broken
+
+schema broken
+
+@root
+type Broken record {
+    ID uint64

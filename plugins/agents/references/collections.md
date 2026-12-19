@@ -110,13 +110,15 @@ post := piko.GetData[Post](r)
 
 The type `T` must match the frontmatter fields.
 
+Raw metadata maps (`GetAllCollectionItems`, `r.CollectionData()`) hold `string`, `int64` for whole numbers, `float64` for decimals, `bool`, `time.Time` for dates such as `date: 2026-01-15`, `[]any` and `map[string]any`. A provider value of any other type, such as a map with non-string keys, fails the build and names the item and key.
+
 ## Listing collection items
 
 Create an index page that lists all items:
 
 ```go
 func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, error) {
-    items, err := piko.GetAllCollectionItems("blog")
+    items, err := piko.GetAllCollectionItems(r.Context(), "blog")
     if err != nil {
         return Response{}, piko.Metadata{}, err
     }
@@ -129,6 +131,8 @@ func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, e
 ```go
 results, err := piko.SearchCollection[Post](r, "blog", query)
 ```
+
+Search results fill `T` from the stored metadata. Keys match the `json` tag or field name exactly first, then ignoring case. Strings fill `time.Time` (RFC 3339 or `YYYY-MM-DD`) and any `encoding.TextUnmarshaler` field. Items that do not fit `T` are skipped.
 
 ## Automatic routing
 

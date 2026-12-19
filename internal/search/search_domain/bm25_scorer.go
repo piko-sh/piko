@@ -24,7 +24,6 @@ import (
 	"strings"
 
 	"piko.sh/piko/internal/search/search_dto"
-	"piko.sh/safeconv"
 )
 
 // BM25Scorer implements the ScorerPort interface using the BM25 (Best Matching 25)
@@ -108,8 +107,10 @@ func (s *BM25Scorer) Score(
 	return s.scoreTerms(ctx, uniqueTerms, documentID, lengthNorm, reader, config)
 }
 
-// ScoreWithExplanation calculates the BM25 score and returns a detailed explanation of
-// why a document was ranked the way it was.
+// ScoreWithExplanation calculates a document's BM25 score and each term's contribution.
+//
+// The explanation retains queryTerms. Repeated terms contribute only once, in the
+// order they first appear.
 //
 // Takes queryTerms ([]string) which specifies the search terms to score.
 // Takes documentID (uint32) which identifies the document to score.
@@ -117,8 +118,8 @@ func (s *BM25Scorer) Score(
 // Takes config (search_dto.SearchConfig) which controls scoring behaviour.
 //
 // Returns float64 which is the calculated BM25 score.
-// Returns *ScoreExplanation which provides detailed breakdown of the score.
-// Returns error when document metadata cannot be retrieved.
+// Returns *ScoreExplanation which breaks down the score by term and field.
+// Returns error when the context is cancelled or a metadata or posting lookup fails.
 func (s *BM25Scorer) ScoreWithExplanation(
 	ctx context.Context,
 	queryTerms []string,
@@ -126,15 +127,10 @@ func (s *BM25Scorer) ScoreWithExplanation(
 	reader IndexReaderPort,
 	config search_dto.SearchConfig,
 ) (float64, *ScoreExplanation, error) {
-	docMeta, err := reader.GetDocMetadata(documentID)
+	docMeta, corpusStats, lengthNorm, err := s.documentLengthNorm(documentID, reader)
 	if err != nil {
-		return 0, nil, fmt.Errorf("getting doc metadata: %w", err)
+		return 0, nil, err
 	}
-
-	corpusStats := reader.GetCorpusStats()
-	docLength := float64(docMeta.FieldLength)
-	avgDocumentLength := float64(corpusStats.AverageFieldLength)
-	lengthNorm := s.k1 * (1 - s.b + s.b*(docLength/avgDocumentLength))
 
 	explanation := &ScoreExplanation{
 		DocumentID:            documentID,
@@ -248,26 +244,46 @@ type TermScoreDetail struct {
 	Found bool
 }
 
-// calculateLengthNorm computes the BM25 length normalisation factor using the formula: k1
-// * (1 - b + b * (|D| / avgdl)).
+// calculateLengthNorm computes a document's BM25 length normalisation factor.
 //
-// Takes documentID (uint32) which identifies the document to calculate the norm for.
+// Takes documentID (uint32) which identifies the document.
 // Takes reader (IndexReaderPort) which provides access to document metadata and corpus
 // statistics.
 //
 // Returns float64 which is the computed length normalisation factor.
 // Returns error when the document metadata cannot be retrieved.
 func (s *BM25Scorer) calculateLengthNorm(documentID uint32, reader IndexReaderPort) (float64, error) {
+	_, _, lengthNorm, err := s.documentLengthNorm(documentID, reader)
+	return lengthNorm, err
+}
+
+// documentLengthNorm reads a document's metadata and computes its BM25 length
+// normalisation factor.
+//
+// The factor is k1 * (1 - b + b * length / averageLength). A non-positive
+// average length gives a factor of k1.
+//
+// Takes documentID (uint32) which identifies the document.
+// Takes reader (IndexReaderPort) which provides document metadata and corpus statistics.
+//
+// Returns DocMetadataInfo which is the document's metadata.
+// Returns CorpusStats which holds the corpus statistics.
+// Returns float64 which is the length normalisation factor.
+// Returns error when the document metadata cannot be retrieved.
+func (s *BM25Scorer) documentLengthNorm(documentID uint32, reader IndexReaderPort) (DocMetadataInfo, CorpusStats, float64, error) {
 	docMeta, err := reader.GetDocMetadata(documentID)
 	if err != nil {
-		return 0, fmt.Errorf("getting doc metadata: %w", err)
+		return DocMetadataInfo{}, CorpusStats{}, 0, fmt.Errorf("getting doc metadata: %w", err)
 	}
 
 	corpusStats := reader.GetCorpusStats()
-	docLength := float64(docMeta.FieldLength)
 	avgDocumentLength := float64(corpusStats.AverageFieldLength)
+	if avgDocumentLength <= 0 {
+		return docMeta, corpusStats, s.k1, nil
+	}
+	docLength := float64(docMeta.FieldLength)
 
-	return s.k1 * (1 - s.b + s.b*(docLength/avgDocumentLength)), nil
+	return docMeta, corpusStats, s.k1 * (1 - s.b + s.b*(docLength/avgDocumentLength)), nil
 }
 
 // scoreTerms calculates the total BM25 score across all query terms.
@@ -280,7 +296,7 @@ func (s *BM25Scorer) calculateLengthNorm(documentID uint32, reader IndexReaderPo
 // Takes config (search_dto.SearchConfig) which specifies the search settings.
 //
 // Returns ScoreResult which contains both aggregate score and per-field breakdown.
-// Returns error when the context is cancelled.
+// Returns error when the context is cancelled or a posting lookup fails.
 func (s *BM25Scorer) scoreTerms(
 	ctx context.Context,
 	uniqueTerms []string,
@@ -297,18 +313,19 @@ func (s *BM25Scorer) scoreTerms(
 	fieldWeights := buildFieldWeightMap(config)
 
 	for _, term := range uniqueTerms {
-		select {
-		case <-ctx.Done():
-			return ScoreResult{}, ctx.Err()
-		default:
+		if ctx.Err() != nil {
+			return ScoreResult{}, context.Cause(ctx)
 		}
 
-		termResult := s.scoreTermInDocument(term, documentID, lengthNorm, reader, fieldWeights)
-		result.Score += termResult.score
-
-		if termResult.fieldName != "" {
-			result.FieldScores[termResult.fieldName] += termResult.score
+		detail, err := s.scoreTermInDocument(term, documentID, lengthNorm, reader, fieldWeights)
+		if err != nil {
+			return ScoreResult{}, err
 		}
+		if !detail.Found {
+			continue
+		}
+		result.Score += detail.FinalScore
+		result.FieldScores[detail.FieldName] += detail.FinalScore
 	}
 
 	return result, nil
@@ -324,7 +341,7 @@ func (s *BM25Scorer) scoreTerms(
 // Takes explanation (*ScoreExplanation) which is populated with term details.
 //
 // Returns float64 which is the total score for all terms.
-// Returns error when the context is cancelled.
+// Returns error when the context is cancelled or a posting lookup fails.
 func (s *BM25Scorer) scoreTermsWithExplanation(
 	ctx context.Context,
 	queryTerms []string,
@@ -340,126 +357,67 @@ func (s *BM25Scorer) scoreTermsWithExplanation(
 	var totalScore float64
 
 	for _, term := range uniqueTerms {
-		select {
-		case <-ctx.Done():
-			return 0, ctx.Err()
-		default:
+		if ctx.Err() != nil {
+			return 0, context.Cause(ctx)
 		}
 
-		termDetail, termScore := s.scoreTermWithDetail(term, documentID, lengthNorm, reader, fieldWeights)
+		termDetail, err := s.scoreTermInDocument(term, documentID, lengthNorm, reader, fieldWeights)
+		if err != nil {
+			return 0, err
+		}
 		explanation.TermScores = append(explanation.TermScores, termDetail)
 
 		if termDetail.Found {
-			totalScore += termScore
-			explanation.FieldScores[termDetail.FieldName] += termScore
+			totalScore += termDetail.FinalScore
+			explanation.FieldScores[termDetail.FieldName] += termDetail.FinalScore
 		}
 	}
 
 	return totalScore, nil
 }
 
-// scoreTermWithDetail calculates the BM25 score for a term and returns detailed scoring
-// information.
+// scoreTermInDocument calculates the BM25 score for one term in one document.
 //
 // Takes term (string) which is the search term to score.
 // Takes documentID (uint32) which identifies the document being scored.
 // Takes lengthNorm (float64) which is the length normalisation factor.
-// Takes reader (IndexReaderPort) which provides access to term postings.
+// Takes reader (IndexReaderPort) which finds the term's posting for the document by
+// binary search, without materialising the posting list.
 // Takes fieldWeights (map[string]float64) which specifies field weights.
 //
-// Returns TermScoreDetail which contains the scoring breakdown.
-// Returns float64 which is the final weighted term score.
-func (s *BM25Scorer) scoreTermWithDetail(
-	term string,
-	documentID uint32,
-	lengthNorm float64,
-	reader IndexReaderPort,
-	fieldWeights map[string]float64,
-) (TermScoreDetail, float64) {
-	postings, idf, err := reader.GetTermPostings(term)
-	if err != nil {
-		return createNotFoundTermDetail(term), 0
-	}
-
-	tf, fieldID, found := findTermFrequency(postings, documentID)
-	if !found {
-		return createNotFoundTermDetail(term), 0
-	}
-
-	numerator := tf * (s.k1 + 1)
-	denominator := tf + lengthNorm
-	baseScore := idf * (numerator / denominator)
-
-	fieldWeight := s.getFieldWeight(fieldID, fieldWeights)
-	fieldName := s.getFieldName(fieldID)
-	termScore := baseScore * fieldWeight
-
-	return TermScoreDetail{
-		Term:        term,
-		Found:       true,
-		TF:          safeconv.IntToUint16(int(tf)),
-		IDF:         idf,
-		BaseScore:   baseScore,
-		FieldID:     fieldID,
-		FieldName:   fieldName,
-		FieldWeight: fieldWeight,
-		FinalScore:  termScore,
-	}, termScore
-}
-
-// scoreTermInDocument calculates the BM25 score for a single term in a document.
-//
-// Takes term (string) which is the search term to score.
-// Takes documentID (uint32) which identifies the document to score against.
-// Takes lengthNorm (float64) which is the pre-computed length normalisation.
-// Takes reader (IndexReaderPort) which provides access to term postings.
-// Takes fieldWeights (map[string]float64) which specifies field weighting.
-//
-// Returns termScoreResult which contains the score and the field name.
+// Returns TermScoreDetail which contains the scoring breakdown, with Found false when the
+// term does not occur in the document.
+// Returns error when the posting lookup fails.
 func (s *BM25Scorer) scoreTermInDocument(
 	term string,
 	documentID uint32,
 	lengthNorm float64,
 	reader IndexReaderPort,
 	fieldWeights map[string]float64,
-) termScoreResult {
-	postings, idf, err := reader.GetTermPostings(term)
-	if err != nil || len(postings) == 0 {
-		return termScoreResult{}
+) (TermScoreDetail, error) {
+	posting, idf, found, err := reader.LookupPosting(term, documentID)
+	if err != nil {
+		return TermScoreDetail{}, fmt.Errorf("looking up term %q in document %d: %w", term, documentID, err)
 	}
-
-	tf, fieldID, found := findTermFrequency(postings, documentID)
 	if !found {
-		return termScoreResult{}
+		return createNotFoundTermDetail(term), nil
 	}
 
-	numerator := tf * (s.k1 + 1)
-	denominator := tf + lengthNorm
-	baseScore := idf * (numerator / denominator)
+	tf := float64(posting.TermFrequency)
+	baseScore := idf * (tf * (s.k1 + 1) / (tf + lengthNorm))
+	fieldWeight := s.getFieldWeight(posting.FieldID, fieldWeights)
 
-	fieldWeight := s.getFieldWeight(fieldID, fieldWeights)
-	fieldName := s.getFieldName(fieldID)
-
-	return termScoreResult{
-		score:     baseScore * fieldWeight,
-		fieldName: fieldName,
-	}
-}
-
-// buildFieldWeightMap creates a lookup map from field name to weight from the search
-// configuration, for O(1) weight lookups during scoring.
-//
-// Takes config (search_dto.SearchConfig) which holds the field weight settings.
-//
-// Returns map[string]float64 mapping field names to their configured weights.
-func buildFieldWeightMap(config search_dto.SearchConfig) map[string]float64 {
-	weights := make(map[string]float64, len(config.Fields))
-	for _, field := range config.Fields {
-		if field.Weight > 0 {
-			weights[field.Name] = field.Weight
-		}
-	}
-	return weights
+	return TermScoreDetail{
+		Term:        term,
+		Found:       true,
+		TF:          posting.TermFrequency,
+		IDF:         idf,
+		BaseScore:   baseScore,
+		FieldID:     posting.FieldID,
+		FieldName:   s.getFieldName(posting.FieldID),
+		FieldWeight: fieldWeight,
+		FinalScore:  baseScore * fieldWeight,
+	}, nil
 }
 
 // getFieldWeight returns the weight multiplier for a field.
@@ -496,13 +454,19 @@ func (*BM25Scorer) getFieldName(fieldID uint8) string {
 	}
 }
 
-// termScoreResult holds the score and field name for a single search term.
-type termScoreResult struct {
-	// fieldName is the name of the field that contributed this score.
-	fieldName string
-
-	// score is the BM25 relevance score for this term.
-	score float64
+// buildFieldWeightMap selects the last positive weight for each field.
+//
+// Takes config (search_dto.SearchConfig) which holds the field weight settings.
+//
+// Returns map[string]float64 which maps field names to the selected weights.
+func buildFieldWeightMap(config search_dto.SearchConfig) map[string]float64 {
+	weights := make(map[string]float64, len(config.Fields))
+	for _, field := range config.Fields {
+		if field.Weight > 0 {
+			weights[field.Name] = field.Weight
+		}
+	}
+	return weights
 }
 
 // deduplicateTerms removes duplicate terms from a query, keeping each term's first
@@ -526,24 +490,6 @@ func deduplicateTerms(queryTerms []string) []string {
 		uniqueTerms = append(uniqueTerms, term)
 	}
 	return uniqueTerms
-}
-
-// findTermFrequency searches for a document in the postings list and returns its term
-// frequency and field ID.
-//
-// Takes postings ([]PostingInfo) which contains the term occurrence data.
-// Takes documentID (uint32) which identifies the document to find.
-//
-// Returns float64 which is the term frequency for the document.
-// Returns uint8 which is the field ID where the term was found.
-// Returns bool which is true if the document was found, false otherwise.
-func findTermFrequency(postings []PostingInfo, documentID uint32) (float64, uint8, bool) {
-	for _, posting := range postings {
-		if posting.DocumentID == documentID {
-			return float64(posting.TermFrequency), posting.FieldID, true
-		}
-	}
-	return 0, 0, false
 }
 
 // createNotFoundTermDetail creates a TermScoreDetail for a term that was not found in the

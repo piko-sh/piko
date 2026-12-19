@@ -374,8 +374,8 @@ func buildEmptyResult(
 	}
 }
 
-// finaliseResult populates TreeUnit and Stats, and runs structural verification
-// when VerifyAfterPasses is enabled.
+// finaliseResult populates TreeUnit and Stats, and runs structural verification when
+// VerifyAfterPasses is enabled.
 //
 // Takes passContext (*PassContext) which holds compiled outputs and caches.
 // Takes inputSnapshot (*verify.TreeSnapshot) which checks input immutability.

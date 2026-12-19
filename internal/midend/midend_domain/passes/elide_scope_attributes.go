@@ -373,8 +373,8 @@ func (walk *scopeElisionWalk) keepParentByInvariant(
 // Takes node (*ast_domain.TemplateNode) which supplies the template node to inspect.
 // Takes scopeID (string) which identifies the component scope.
 // Takes kept ([]string) which contains the tokens retained so far.
-// Takes selectorElided (bool) which records whether selector matching has already ruled out
-// a styled scope.
+// Takes selectorElided (bool) which records whether selector matching has already ruled
+// out a styled scope.
 //
 // Returns []string which contains the retained tokens.
 // Returns bool which reports whether selector matching ruled out any styled scope so far.
@@ -424,8 +424,8 @@ func (walk *scopeElisionWalk) scopeReachableForCSS(node *ast_domain.TemplateNode
 // Takes node (*ast_domain.TemplateNode) which supplies the template node to inspect.
 // Takes before (string) which contains the original scope tokens.
 // Takes after (string) which contains the remaining scope tokens.
-// Takes selectorElided (bool) which records whether selector matching has already ruled out
-// a styled scope.
+// Takes selectorElided (bool) which records whether selector matching has already ruled
+// out a styled scope.
 func (walk *scopeElisionWalk) recordRemark(node *ast_domain.TemplateNode, before, after string, selectorElided bool) {
 	if !walk.remarks.Enabled() {
 		return

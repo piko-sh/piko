@@ -20,38 +20,21 @@ package coordinator_adapters
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
 
-	"github.com/cespare/xxhash/v2"
-	"piko.sh/json"
+	"piko.sh/periwinkle/wire"
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_adapters"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/coordinator/coordinator_domain"
-	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
-	"piko.sh/piko/internal/sfcparser"
-	"piko.sh/safeconv"
+	"piko.sh/piko/internal/coordinator/coordinator_schema/annotation_entry_pwk"
+	"piko.sh/piko/internal/framecompress"
+	"piko.sh/piko/internal/pwkframe"
 )
 
 const (
-	// annotationEntryMagic starts every persisted annotation entry.
-	annotationEntryMagic = "PKANNENT"
-
-	// annotationEntryFormatVersion identifies compatible persisted entries.
-	annotationEntryFormatVersion uint32 = 6
-
-	// annotationEntryVersionSize is the size of the version that follows the magic.
-	annotationEntryVersionSize = 4
-
-	// annotationEntryChecksumSize is the size of the checksum that ends an entry.
-	annotationEntryChecksumSize = 8
-
-	// annotationEntrySectionCount is the number of length-prefixed sections in one entry.
-	annotationEntrySectionCount = 5
-
 	// maxAnnotationEntryIdentityLength bounds the recorded build identity.
 	maxAnnotationEntryIdentityLength = 4096
 
@@ -69,175 +52,184 @@ const (
 
 var (
 	// errAnnotationEntryInvalid reports a persisted entry that is truncated, corrupt, of
-	// another version, written by another build, stored under another key or beyond its
+	// another format, written by another build, stored under another key or beyond its
 	// bounds. Such an entry is ignored, never trusted.
 	errAnnotationEntryInvalid = errors.New("invalid persisted annotation entry")
+
+	// annotationEntryEncodeOptions seal frames with a checksum. The encoder checks them
+	// against the registered limits.
+	annotationEntryEncodeOptions = wire.ApplyEncodeOptions(
+		wire.WithChecksum(true),
+		wire.WithInvalidUTF8(wire.UTF8Replace),
+	)
 )
 
-// persistedAnnotationFacts holds the parts of an annotation result that are not AST
-// values, encoded as JSON.
-type persistedAnnotationFacts struct {
-	// ClientScriptFacts is the result's ClientScriptFacts.
-	ClientScriptFacts annotator_dto.ClientScriptFacts `json:"clientScriptFacts"`
-
-	// ModalFacts is the result's ModalFacts.
-	ModalFacts *annotator_dto.PageModalFacts `json:"modalFacts"`
-
-	// SrcsetVariants is the result's SrcsetVariants.
-	SrcsetVariants map[string][]string `json:"srcsetVariants"`
-
-	// StyleDigests maps imported stylesheets to the content hashes the entry was built from.
-	StyleDigests map[string]string `json:"styleDigests"`
-
-	// AssetIdentities maps the static asset files the annotation checked to the identities
-	// they had then.
-	AssetIdentities map[string]string `json:"assetIdentities"`
-
-	// StyleBlock is the result's StyleBlock.
-	StyleBlock string `json:"styleBlock"`
-
-	// ClientScript is the result's ClientScript.
-	ClientScript string `json:"clientScript"`
-
-	// ShortScopeID is the entry component's deterministic short scope token.
-	ShortScopeID string `json:"shortScopeID,omitempty"`
-
-	// ClosureFingerprint digests the short scope tokens of the entry's import closure.
-	ClosureFingerprint string `json:"closureFingerprint,omitempty"`
-
-	// CustomTags is the result's CustomTags.
-	CustomTags []string `json:"customTags"`
-
-	// AssetRefs is the result's AssetRefs.
-	AssetRefs []pagecontract_dto.AssetRef `json:"assetRefs"`
-
-	// AssetDependencies is the result's AssetDependencies.
-	AssetDependencies []*annotator_dto.StaticAssetDependency `json:"assetDependencies"`
-
-	// SitemapImageURLs is the result's SitemapImageURLs.
-	SitemapImageURLs []string `json:"sitemapImageURLs"`
-
-	// ImportedStylePaths is the result's ImportedStylePaths.
-	ImportedStylePaths []string `json:"importedStylePaths"`
-
-	// CheckedAssets is the result's CheckedAssets.
-	CheckedAssets []annotator_dto.AssetCheck `json:"checkedAssets"`
-
-	// EntryPointStyleBlocks is the result's EntryPointStyleBlocks.
-	EntryPointStyleBlocks []sfcparser.Style `json:"entryPointStyleBlocks"`
-
-	// Invocations holds, in order, the parts of each unique invocation that the annotated
-	// template's invocation table does not, or nil when the result had none.
-	Invocations []persistedInvocation `json:"invocations"`
-
-	// ScopedCSSSummary records which component scopes received scoped CSS rules.
-	ScopedCSSSummary annotator_dto.ScopedCSSSummary `json:"scopedCSSSummary"`
-
-	// PureRenderSummary holds a bounded syntactic pure-value expression summary of the
-	// component's side-effect-free Render Response fields, or nil when unavailable.
-	PureRenderSummary *annotator_dto.PureRenderSummary `json:"pureRenderSummary,omitempty"`
-
-	// RenderPurity holds strictly syntactic purity facts for the component's Render
-	// function.
-	RenderPurity annotator_dto.RenderPurityFacts `json:"renderPurity"`
-
-	// UsesCaptcha is the result's UsesCaptcha.
-	UsesCaptcha bool `json:"usesCaptcha"`
-
-	// SitemapNoindex is the result's SitemapNoindex.
-	SitemapNoindex bool `json:"sitemapNoindex"`
-
-	// ClientRuntimeActive reports whether the project activated the client runtime when this
-	// entry was annotated.
-	ClientRuntimeActive bool `json:"clientRuntimeActive,omitempty"`
-}
-
-// persistedInvocation holds the fields of a partial invocation that only the annotator
-// records.
-type persistedInvocation struct {
-	// PartialHashedName is the invocation's PartialHashedName.
-	PartialHashedName string `json:"partialHashedName"`
-
-	// InvokerHashedName is the invocation's InvokerHashedName.
-	InvokerHashedName string `json:"invokerHashedName"`
-
-	// DependsOn is the invocation's DependsOn.
-	DependsOn []string `json:"dependsOn"`
-}
-
-// annotationEntrySections are the validated sections of a persisted entry.
-type annotationEntrySections struct {
-	// facts is the JSON facts section.
-	facts []byte
-
-	// diagnostics is the annotated-template encoding holding only the diagnostics.
-	diagnostics []byte
-
-	// template is the annotated template with its invocations.
-	template []byte
-}
-
-// entryReader reads the sections of an entry body.
-type entryReader struct {
-	// data is the entry body without its checksum.
-	data []byte
-
-	// offset is the next byte to read.
-	offset int
-}
-
-// bytes reads a length-prefixed section no longer than limit. The section shares data.
+// annotationEntryCodec turns annotation entries into compressed Periwinkle frames and
+// back.
 //
-// Takes limit (int) which bounds the length.
-//
-// Returns []byte which is the section.
-// Returns error which wraps errAnnotationEntryInvalid when it is malformed or too long.
-func (r *entryReader) bytes(limit int) ([]byte, error) {
-	length, read := binary.Uvarint(r.data[r.offset:])
-	if read <= 0 {
-		return nil, fmt.Errorf("malformed length: %w", errAnnotationEntryInvalid)
-	}
-	if length > safeconv.IntToUint64(limit) {
-		return nil, fmt.Errorf("section of %d bytes over the limit %d: %w", length, limit, errAnnotationEntryInvalid)
-	}
-	r.offset += read
-	if length > safeconv.IntToUint64(len(r.data)-r.offset) {
-		return nil, fmt.Errorf("truncated section: %w", errAnnotationEntryInvalid)
-	}
-	end := r.offset + safeconv.Uint64ToInt(length)
-	section := r.data[r.offset:end]
-	r.offset = end
-	return section, nil
+// Frames are checked against the limits registered by ConfigureFrameLimits. It is safe
+// for concurrent use. Call close to release its compression codecs.
+type annotationEntryCodec struct {
+	// frames compresses frames for storage and reads compressed and plain frames.
+	frames *framecompress.Codec
 }
 
-// encodeAnnotationEntry serialises an entry with its key and the build identity that
-// wrote it, ending with a checksum of everything before it.
+// newAnnotationEntryCodec creates a codec for entries within the registered limits.
+//
+// Takes compress (bool) which is false to store plain frames.
+//
+// Returns *annotationEntryCodec which is ready to use.
+func newAnnotationEntryCodec(compress bool) *annotationEntryCodec {
+	return &annotationEntryCodec{
+		frames: framecompress.New(annotationEntryDefault.Limits(), framecompress.WithCompression(compress)),
+	}
+}
+
+// encode serialises an entry with its key and the build identity that wrote it, ready for
+// storage.
 //
 // Takes buildIdentity (string) which identifies the running piko build.
 // Takes key (string) which is the entry-result key.
 // Takes entry (*coordinator_domain.PersistedAnnotationEntry) which is read, never
 // written.
 //
-// Returns []byte which is the encoded entry.
-// Returns error when the entry cannot be encoded completely.
-func encodeAnnotationEntry(buildIdentity, key string, entry *coordinator_domain.PersistedAnnotationEntry) ([]byte, error) {
+// Returns []byte which is the stored form of the entry.
+// Returns error when the entry cannot be encoded completely, wrapping
+// errAnnotationEntryTooLarge when its frame exceeds the limits.
+func (c *annotationEntryCodec) encode(buildIdentity, key string, entry *coordinator_domain.PersistedAnnotationEntry) ([]byte, error) {
 	if entry == nil || entry.Result == nil || entry.Result.AnnotatedAST == nil || entry.Result.EditorScopes != nil {
 		return nil, fmt.Errorf("an entry needs an annotated template and no editor scopes: %w", errAnnotationEntryInvalid)
 	}
-	result := entry.Result
-	invocationInfos, invocationFacts, err := splitInvocations(result.UniqueInvocations)
+	if len(buildIdentity) > maxAnnotationEntryIdentityLength || len(key) > maxAnnotationEntryKeyLength {
+		return nil, fmt.Errorf("build identity or key over its bound: %w", errAnnotationEntryInvalid)
+	}
+	record, err := buildAnnotationEntryRecord(buildIdentity, key, entry)
 	if err != nil {
 		return nil, err
 	}
-	facts, err := marshalAnnotationFacts(entry, invocationFacts)
-	if err != nil {
-		return nil, fmt.Errorf("encoding annotation facts: %w", err)
+	annotationEntryDefault.Ensure()
+	frame, err := annotation_entry_pwk.EncodeAnnotationEntryWithOptions(nil, record, annotationEntryEncodeOptions)
+	if errors.Is(err, wire.ErrLimitExceeded) {
+		return nil, fmt.Errorf("%w: %w", errAnnotationEntryTooLarge, err)
 	}
-	diagnostics, err := ast_adapters.EncodeAnnotatedTemplate(ast_adapters.AnnotatedTemplate{
-		AST:         &ast_domain.TemplateAST{},
-		Diagnostics: entry.Diagnostics,
-		Invocations: nil,
-	})
+	if err != nil {
+		return nil, fmt.Errorf("encoding the entry frame: %w", err)
+	}
+	stored, err := c.frames.Encode(frame)
+	if err != nil {
+		return nil, fmt.Errorf("compressing the entry frame: %w", err)
+	}
+	return stored, nil
+}
+
+// decode parses and validates a stored entry, decoding its annotated template.
+//
+// Takes data ([]byte) which is the stored entry. The returned AST may share it.
+// Takes buildIdentity (string) which identifies the running piko build.
+// Takes key (string) which is the key the entry was looked up under.
+//
+// Returns *coordinator_domain.PersistedAnnotationEntry which is the entry.
+// Returns error when any check fails, wrapping errAnnotationEntryInvalid.
+func (c *annotationEntryCodec) decode(ctx context.Context, data []byte, buildIdentity, key string) (*coordinator_domain.PersistedAnnotationEntry, error) {
+	view, err := c.open(data, buildIdentity, key)
+	if err != nil {
+		return nil, err
+	}
+	entry, err := assembleAnnotationFacts(ctx, &view)
+	if err != nil {
+		return nil, err
+	}
+	annotated, err := ast_adapters.DecodeAnnotatedTemplate(ctx, view.Template())
+	if err != nil {
+		return nil, fmt.Errorf("annotated template: %w: %w", errAnnotationEntryInvalid, err)
+	}
+	if annotated.AST == nil {
+		return nil, fmt.Errorf("no annotated template: %w", errAnnotationEntryInvalid)
+	}
+	entry.Result.UniqueInvocations, err = joinInvocations(annotated.Invocations, &view)
+	if err != nil {
+		return nil, err
+	}
+	entry.Result.AnnotatedAST = annotated.AST
+	entry.Result.TreeReleased = false
+	return entry, nil
+}
+
+// decodeFacts validates a stored entry and restores its facts and diagnostics without
+// decoding its tree or invocations. The result is marked TreeReleased.
+//
+// Takes data ([]byte) which is the stored entry.
+// Takes buildIdentity (string) which identifies the running piko build.
+// Takes key (string) which is the key the entry was looked up under.
+//
+// Returns *coordinator_domain.PersistedAnnotationEntry which is the entry without its
+// tree.
+// Returns error when any check fails, wrapping errAnnotationEntryInvalid.
+func (c *annotationEntryCodec) decodeFacts(ctx context.Context, data []byte, buildIdentity, key string) (*coordinator_domain.PersistedAnnotationEntry, error) {
+	view, err := c.open(data, buildIdentity, key)
+	if err != nil {
+		return nil, err
+	}
+	return assembleAnnotationFacts(ctx, &view)
+}
+
+// open decompresses and verifies a stored entry and checks its build identity and key.
+//
+// An entry that fails any check reads as a cache miss.
+//
+// Takes data ([]byte) which is the stored entry.
+// Takes buildIdentity (string) which identifies the running piko build.
+// Takes key (string) which is the key the entry was looked up under.
+//
+// Returns annotation_entry_pwk.AnnotationEntryView which reads the verified frame.
+// Returns error when a check fails, wrapping errAnnotationEntryInvalid.
+func (c *annotationEntryCodec) open(data []byte, buildIdentity, key string) (annotation_entry_pwk.AnnotationEntryView, error) {
+	frame, err := c.frames.Decode(data)
+	if err != nil {
+		return annotation_entry_pwk.AnnotationEntryView{}, fmt.Errorf("frame: %w: %w", errAnnotationEntryInvalid, err)
+	}
+	annotationEntryDefault.Ensure()
+	view, err := annotation_entry_pwk.OpenAnnotationEntry(frame, nil)
+	if err != nil {
+		return annotation_entry_pwk.AnnotationEntryView{}, fmt.Errorf("frame: %w: %w", errAnnotationEntryInvalid, err)
+	}
+	if string(view.BuildIdentityBytes()) != buildIdentity {
+		return annotation_entry_pwk.AnnotationEntryView{}, fmt.Errorf("written by another piko build: %w", errAnnotationEntryInvalid)
+	}
+	if string(view.KeyBytes()) != key {
+		return annotation_entry_pwk.AnnotationEntryView{}, fmt.Errorf("stored under another key: %w", errAnnotationEntryInvalid)
+	}
+	return view, nil
+}
+
+// close releases the compression codecs.
+//
+// Returns error when a codec fails to close.
+func (c *annotationEntryCodec) close() error {
+	return c.frames.Close()
+}
+
+// buildAnnotationEntryRecord converts an entry to its frame record, encoding its
+// diagnostics as a diagnostics frame and its annotated template as an annotated-template
+// frame.
+//
+// Takes buildIdentity (string) which identifies the running piko build.
+// Takes key (string) which is the entry-result key.
+// Takes entry (*coordinator_domain.PersistedAnnotationEntry) which holds a result with an
+// annotated template.
+//
+// Returns *annotation_entry_pwk.AnnotationEntry which is the record.
+// Returns error when part of the entry cannot be encoded.
+func buildAnnotationEntryRecord(
+	buildIdentity, key string,
+	entry *coordinator_domain.PersistedAnnotationEntry,
+) (*annotation_entry_pwk.AnnotationEntry, error) {
+	result := entry.Result
+	invocationInfos, invocationRecords, err := splitInvocations(result.UniqueInvocations)
+	if err != nil {
+		return nil, err
+	}
+	diagnostics, err := ast_adapters.EncodeDiagnostics(entry.Diagnostics)
 	if err != nil {
 		return nil, fmt.Errorf("encoding the diagnostics: %w", err)
 	}
@@ -249,243 +241,117 @@ func encodeAnnotationEntry(buildIdentity, key string, entry *coordinator_domain.
 	if err != nil {
 		return nil, fmt.Errorf("encoding the annotated template: %w", err)
 	}
-	encoded := make([]byte, 0, len(annotationEntryMagic)+annotationEntryVersionSize+len(buildIdentity)+len(key)+
-		len(facts)+len(diagnostics)+len(template)+annotationEntryChecksumSize+annotationEntrySectionCount*binary.MaxVarintLen64)
-	encoded = append(encoded, annotationEntryMagic...)
-	encoded = binary.LittleEndian.AppendUint32(encoded, annotationEntryFormatVersion)
-	encoded = appendEntryBytes(encoded, []byte(buildIdentity))
-	encoded = appendEntryBytes(encoded, []byte(key))
-	encoded = appendEntryBytes(encoded, facts)
-	encoded = appendEntryBytes(encoded, diagnostics)
-	encoded = appendEntryBytes(encoded, template)
-	return binary.LittleEndian.AppendUint64(encoded, xxhash.Sum64(encoded)), nil
+	record, err := factsRecord(entry)
+	if err != nil {
+		return nil, err
+	}
+	record.BuildIdentity = buildIdentity
+	record.Key = key
+	record.Invocations = invocationRecords
+	record.HasInvocations = result.UniqueInvocations != nil
+	record.Diagnostics = diagnostics
+	record.Template = template
+	return record, nil
 }
 
-// marshalAnnotationFacts serialises the non-AST fields of a persisted annotation entry to
-// JSON.
+// assembleAnnotationFacts builds an entry from a verified frame's facts and diagnostics.
+// The result has no tree and no invocations and is marked TreeReleased.
 //
-// Takes entry (*coordinator_domain.PersistedAnnotationEntry) which holds the annotation
-// result and seam facts.
-// Takes invocationFacts ([]persistedInvocation) which holds the annotator-only invocation
-// metadata.
-//
-// Returns []byte which is the JSON-encoded facts section.
-// Returns error when marshalling fails.
-func marshalAnnotationFacts(
-	entry *coordinator_domain.PersistedAnnotationEntry,
-	invocationFacts []persistedInvocation,
-) ([]byte, error) {
-	result := entry.Result
-	return json.ConfigStd.Marshal(persistedAnnotationFacts{
-		ClientScriptFacts:     result.ClientScriptFacts,
-		ModalFacts:            result.ModalFacts,
-		SrcsetVariants:        result.SrcsetVariants,
-		StyleDigests:          entry.StyleDigests,
-		AssetIdentities:       entry.AssetIdentities,
-		StyleBlock:            result.StyleBlock,
-		ClientScript:          result.ClientScript,
-		ShortScopeID:          entry.ShortScopeID,
-		ClosureFingerprint:    entry.ClosureFingerprint,
-		CustomTags:            result.CustomTags,
-		AssetRefs:             result.AssetRefs,
-		AssetDependencies:     result.AssetDependencies,
-		SitemapImageURLs:      result.SitemapImageURLs,
-		ImportedStylePaths:    result.ImportedStylePaths,
-		CheckedAssets:         result.CheckedAssets,
-		EntryPointStyleBlocks: result.EntryPointStyleBlocks,
-		Invocations:           invocationFacts,
-		ScopedCSSSummary:      result.ScopedCSSSummary,
-		PureRenderSummary:     entry.PureRenderSummary,
-		RenderPurity:          entry.RenderPurity,
-		UsesCaptcha:           result.UsesCaptcha,
-		SitemapNoindex:        result.SitemapNoindex,
-		ClientRuntimeActive:   entry.ClientRuntimeActive,
-	})
-}
-
-// decodeAnnotationEntry parses and validates a persisted entry, decoding its annotated
-// template.
-//
-// Takes data ([]byte) which is the persisted entry. The returned AST shares it.
-// Takes buildIdentity (string) which identifies the running piko build.
-// Takes key (string) which is the key the entry was looked up under.
+// Takes view (*annotation_entry_pwk.AnnotationEntryView) which reads the frame.
 //
 // Returns *coordinator_domain.PersistedAnnotationEntry which is the entry.
-// Returns error when any check fails, wrapping errAnnotationEntryInvalid.
-func decodeAnnotationEntry(ctx context.Context, data []byte, buildIdentity, key string) (*coordinator_domain.PersistedAnnotationEntry, error) {
-	sections, err := readAnnotationEntrySections(data, buildIdentity, key)
+// Returns error when the facts or diagnostics are malformed, wrapping
+// errAnnotationEntryInvalid.
+func assembleAnnotationFacts(ctx context.Context, view *annotation_entry_pwk.AnnotationEntryView) (*coordinator_domain.PersistedAnnotationEntry, error) {
+	entry, err := factsFromView(view)
 	if err != nil {
 		return nil, err
 	}
-	facts, err := unmarshalAnnotationFacts(sections.facts)
-	if err != nil {
-		return nil, err
-	}
-	entry, err := assembleAnnotationFacts(ctx, &facts, sections.diagnostics)
-	if err != nil {
-		return nil, err
-	}
-	annotated, err := ast_adapters.DecodeAnnotatedTemplate(ctx, sections.template)
-	if err != nil {
-		return nil, fmt.Errorf("annotated template: %w: %w", errAnnotationEntryInvalid, err)
-	}
-	if annotated.AST == nil {
-		return nil, fmt.Errorf("no annotated template: %w", errAnnotationEntryInvalid)
-	}
-	entry.Result.UniqueInvocations, err = joinInvocations(annotated.Invocations, facts.Invocations)
-	if err != nil {
-		return nil, err
-	}
-	entry.Result.AnnotatedAST = annotated.AST
-	entry.Result.TreeReleased = false
-	return entry, nil
-}
-
-// decodeAnnotationEntryFacts validates an entry and restores its facts and diagnostics
-// without decoding its tree or invocations. The result is marked TreeReleased.
-//
-// Takes data ([]byte) which is the persisted entry.
-// Takes buildIdentity (string) which identifies the running piko build.
-// Takes key (string) which is the key the entry was looked up under.
-//
-// Returns *coordinator_domain.PersistedAnnotationEntry which is the entry without its
-// tree.
-// Returns error when any check fails, wrapping errAnnotationEntryInvalid.
-func decodeAnnotationEntryFacts(ctx context.Context, data []byte, buildIdentity, key string) (*coordinator_domain.PersistedAnnotationEntry, error) {
-	sections, err := readAnnotationEntrySections(data, buildIdentity, key)
-	if err != nil {
-		return nil, err
-	}
-	facts, err := unmarshalAnnotationFacts(sections.facts)
-	if err != nil {
-		return nil, err
-	}
-	return assembleAnnotationFacts(ctx, &facts, sections.diagnostics)
-}
-
-// readAnnotationEntrySections checks an entry's magic, version, checksum, build identity
-// and key, and returns its sections.
-//
-// Takes data ([]byte) which is the persisted entry.
-// Takes buildIdentity (string) which identifies the running piko build.
-// Takes key (string) which is the key the entry was looked up under.
-//
-// Returns annotationEntrySections which share data.
-// Returns error when a check fails, wrapping errAnnotationEntryInvalid.
-func readAnnotationEntrySections(data []byte, buildIdentity, key string) (annotationEntrySections, error) {
-	headerSize := len(annotationEntryMagic) + annotationEntryVersionSize
-	if len(data) < headerSize+annotationEntryChecksumSize || string(data[:len(annotationEntryMagic)]) != annotationEntryMagic {
-		return annotationEntrySections{}, fmt.Errorf("missing header: %w", errAnnotationEntryInvalid)
-	}
-	if version := binary.LittleEndian.Uint32(data[len(annotationEntryMagic):headerSize]); version != annotationEntryFormatVersion {
-		return annotationEntrySections{}, fmt.Errorf("version %d, want %d: %w", version, annotationEntryFormatVersion, errAnnotationEntryInvalid)
-	}
-	body := data[:len(data)-annotationEntryChecksumSize]
-	if xxhash.Sum64(body) != binary.LittleEndian.Uint64(data[len(body):]) {
-		return annotationEntrySections{}, fmt.Errorf("checksum mismatch: %w", errAnnotationEntryInvalid)
-	}
-	reader := entryReader{data: body, offset: headerSize}
-	identity, err := reader.bytes(maxAnnotationEntryIdentityLength)
-	if err != nil {
-		return annotationEntrySections{}, err
-	}
-	if string(identity) != buildIdentity {
-		return annotationEntrySections{}, fmt.Errorf("written by another piko build: %w", errAnnotationEntryInvalid)
-	}
-	storedKey, err := reader.bytes(maxAnnotationEntryKeyLength)
-	if err != nil {
-		return annotationEntrySections{}, err
-	}
-	if string(storedKey) != key {
-		return annotationEntrySections{}, fmt.Errorf("stored under another key: %w", errAnnotationEntryInvalid)
-	}
-	var sections annotationEntrySections
-	for _, section := range []*[]byte{&sections.facts, &sections.diagnostics, &sections.template} {
-		if *section, err = reader.bytes(len(body)); err != nil {
-			return annotationEntrySections{}, err
-		}
-	}
-	if reader.offset != len(body) {
-		return annotationEntrySections{}, fmt.Errorf("%d trailing bytes: %w", len(body)-reader.offset, errAnnotationEntryInvalid)
-	}
-	return sections, nil
-}
-
-// assembleAnnotationFacts builds an entry from its facts and diagnostics. The result has
-// no tree and no invocations and is marked TreeReleased.
-//
-// Takes decodedFacts (*persistedAnnotationFacts) which are the entry's facts.
-// Takes diagnosticsSection ([]byte) which is the diagnostics section.
-//
-// Returns *coordinator_domain.PersistedAnnotationEntry which is the entry.
-// Returns error when the diagnostics are malformed, wrapping errAnnotationEntryInvalid.
-func assembleAnnotationFacts(
-	ctx context.Context,
-	decodedFacts *persistedAnnotationFacts,
-	diagnosticsSection []byte,
-) (*coordinator_domain.PersistedAnnotationEntry, error) {
-	diagnostics, err := ast_adapters.DecodeAnnotatedTemplate(ctx, diagnosticsSection)
+	diagnostics, err := ast_adapters.DecodeDiagnostics(ctx, view.Diagnostics())
 	if err != nil {
 		return nil, fmt.Errorf("diagnostics: %w: %w", errAnnotationEntryInvalid, err)
 	}
-	return &coordinator_domain.PersistedAnnotationEntry{
-		Result: &annotator_dto.AnnotationResult{
-			EditorScopes:          nil,
-			EntryPointStyleBlocks: decodedFacts.EntryPointStyleBlocks,
-			AnnotatedAST:          nil,
-			ModalFacts:            decodedFacts.ModalFacts,
-			SrcsetVariants:        decodedFacts.SrcsetVariants,
-			Identity:              0,
-			VirtualModule:         nil,
-			StyleBlock:            decodedFacts.StyleBlock,
-			ClientScript:          decodedFacts.ClientScript,
-			ClientScriptFacts:     decodedFacts.ClientScriptFacts,
-			AssetRefs:             decodedFacts.AssetRefs,
-			CustomTags:            decodedFacts.CustomTags,
-			UniqueInvocations:     nil,
-			AssetDependencies:     decodedFacts.AssetDependencies,
-			SitemapImageURLs:      decodedFacts.SitemapImageURLs,
-			ImportedStylePaths:    decodedFacts.ImportedStylePaths,
-			CheckedAssets:         decodedFacts.CheckedAssets,
-			ScopedCSSSummary:      decodedFacts.ScopedCSSSummary,
-			UsesCaptcha:           decodedFacts.UsesCaptcha,
-			SitemapNoindex:        decodedFacts.SitemapNoindex,
-			TreeReleased:          true,
-		},
-		StyleDigests:        decodedFacts.StyleDigests,
-		AssetIdentities:     decodedFacts.AssetIdentities,
-		ShortScopeID:        decodedFacts.ShortScopeID,
-		ClosureFingerprint:  decodedFacts.ClosureFingerprint,
-		Diagnostics:         diagnostics.Diagnostics,
-		PureRenderSummary:   decodedFacts.PureRenderSummary,
-		RenderPurity:        decodedFacts.RenderPurity,
-		ClientRuntimeActive: decodedFacts.ClientRuntimeActive,
-	}, nil
+	entry.Diagnostics = diagnostics
+	return entry, nil
 }
 
-// unmarshalAnnotationFacts decodes and validates an entry's JSON facts section.
+// splitInvocations divides each unique invocation into the part the annotated template
+// format holds and the part only the annotator records.
 //
-// Takes section ([]byte) which is the facts section.
+// Takes invocations ([]*annotator_dto.PartialInvocation) which are the result's unique
+// invocations.
 //
-// Returns persistedAnnotationFacts which are the validated facts.
-// Returns error when the section is malformed or violates sorted/size invariants,
-// wrapping errAnnotationEntryInvalid.
-func unmarshalAnnotationFacts(section []byte) (persistedAnnotationFacts, error) {
-	var decodedFacts persistedAnnotationFacts
-	if err := json.ConfigStd.Unmarshal(section, &decodedFacts); err != nil {
-		return persistedAnnotationFacts{}, fmt.Errorf("facts: %w: %w", errAnnotationEntryInvalid, err)
+// Returns []*ast_domain.PartialInvocationInfo which holds the template-format parts.
+// Returns []annotation_entry_pwk.Invocation which holds the rest.
+// Returns error when an invocation is nil.
+func splitInvocations(invocations []*annotator_dto.PartialInvocation) ([]*ast_domain.PartialInvocationInfo, []annotation_entry_pwk.Invocation, error) {
+	if len(invocations) == 0 {
+		return nil, nil, nil
 	}
-	decodedFacts.ScopedCSSSummary = annotator_dto.NewScopedCSSSummaryWithFilters(
-		decodedFacts.ScopedCSSSummary.StyledScopeIDs,
-		decodedFacts.ScopedCSSSummary.SelectorFilters,
-	)
-	if err := validateSortedUniqueNonEmptyStrings(decodedFacts.RenderPurity.SafeStringFields, "safe string fields"); err != nil {
-		return persistedAnnotationFacts{}, err
+	infos := make([]*ast_domain.PartialInvocationInfo, 0, len(invocations))
+	records := make([]annotation_entry_pwk.Invocation, 0, len(invocations))
+	for index, invocation := range invocations {
+		if invocation == nil {
+			return nil, nil, fmt.Errorf("invocation %d is nil: %w", index, errAnnotationEntryInvalid)
+		}
+		infos = append(infos, &ast_domain.PartialInvocationInfo{
+			RequestOverrides:     invocation.RequestOverrides,
+			PassedProps:          invocation.PassedProps,
+			InvocationKey:        invocation.InvocationKey,
+			PartialAlias:         invocation.PartialAlias,
+			PartialPackageName:   "",
+			InvokerPackageAlias:  "",
+			InvokerInvocationKey: invocation.InvokerInvocationKey,
+			Location:             invocation.Location,
+		})
+		records = append(records, annotation_entry_pwk.Invocation{
+			PartialHashedName: invocation.PartialHashedName,
+			InvokerHashedName: invocation.InvokerHashedName,
+			DependsOn:         invocation.DependsOn,
+		})
 	}
-	if err := validatePersistedPureRenderSummary(decodedFacts.PureRenderSummary); err != nil {
-		return persistedAnnotationFacts{}, err
+	return infos, records, nil
+}
+
+// joinInvocations rebuilds the unique invocations from their two persisted parts.
+//
+// Takes infos ([]*ast_domain.PartialInvocationInfo) which are the template-format parts.
+// Takes view (*annotation_entry_pwk.AnnotationEntryView) which holds the annotator-only
+// parts.
+//
+// Returns []*annotator_dto.PartialInvocation which holds the invocations in order, nil
+// when the result recorded none.
+// Returns error which wraps errAnnotationEntryInvalid when the parts do not pair up.
+func joinInvocations(infos []*ast_domain.PartialInvocationInfo, view *annotation_entry_pwk.AnnotationEntryView) ([]*annotator_dto.PartialInvocation, error) {
+	count := view.InvocationsLen()
+	if len(infos) != count {
+		return nil, fmt.Errorf("%d invocations versus %d invocation facts: %w", len(infos), count, errAnnotationEntryInvalid)
 	}
-	return decodedFacts, nil
+	if !view.HasInvocations() {
+		if count != 0 {
+			return nil, fmt.Errorf("invocation facts without invocations: %w", errAnnotationEntryInvalid)
+		}
+		return nil, nil
+	}
+	invocations := make([]*annotator_dto.PartialInvocation, 0, count)
+	for index, info := range infos {
+		if info == nil {
+			return nil, fmt.Errorf("invocation %d is missing: %w", index, errAnnotationEntryInvalid)
+		}
+		record := view.InvocationsAt(index)
+		invocations = append(invocations, &annotator_dto.PartialInvocation{
+			InvocationKey:        info.InvocationKey,
+			PartialAlias:         info.PartialAlias,
+			PartialHashedName:    record.PartialHashedName(),
+			PassedProps:          info.PassedProps,
+			RequestOverrides:     info.RequestOverrides,
+			InvokerHashedName:    record.InvokerHashedName(),
+			InvokerInvocationKey: info.InvokerInvocationKey,
+			DependsOn:            pwkframe.ReadStrings(record.DependsOnLen(), record.DependsOnAt),
+			Location:             info.Location,
+		})
+	}
+	return invocations, nil
 }
 
 // validateSortedUniqueNonEmptyStrings verifies that values are non-empty and strictly
@@ -649,88 +515,4 @@ func validatePureIfExpr(expr *annotator_dto.PureValueExpr, depth int, remainingN
 		return err
 	}
 	return validatePureValueExpr(expr.Else, depth+1, remainingNodes)
-}
-
-// splitInvocations divides each unique invocation into the part the annotated template
-// format holds and the part only the annotator records.
-//
-// Takes invocations ([]*annotator_dto.PartialInvocation) which are the result's unique
-// invocations.
-//
-// Returns []*ast_domain.PartialInvocationInfo which holds the template-format parts.
-// Returns []persistedInvocation which holds the rest, nil when invocations is nil.
-// Returns error when an invocation is nil.
-func splitInvocations(invocations []*annotator_dto.PartialInvocation) ([]*ast_domain.PartialInvocationInfo, []persistedInvocation, error) {
-	if invocations == nil {
-		return nil, nil, nil
-	}
-	infos := make([]*ast_domain.PartialInvocationInfo, 0, len(invocations))
-	facts := make([]persistedInvocation, 0, len(invocations))
-	for index, invocation := range invocations {
-		if invocation == nil {
-			return nil, nil, fmt.Errorf("invocation %d is nil: %w", index, errAnnotationEntryInvalid)
-		}
-		infos = append(infos, &ast_domain.PartialInvocationInfo{
-			RequestOverrides:     invocation.RequestOverrides,
-			PassedProps:          invocation.PassedProps,
-			InvocationKey:        invocation.InvocationKey,
-			PartialAlias:         invocation.PartialAlias,
-			PartialPackageName:   "",
-			InvokerPackageAlias:  "",
-			InvokerInvocationKey: invocation.InvokerInvocationKey,
-			Location:             invocation.Location,
-		})
-		facts = append(facts, persistedInvocation{
-			PartialHashedName: invocation.PartialHashedName,
-			InvokerHashedName: invocation.InvokerHashedName,
-			DependsOn:         invocation.DependsOn,
-		})
-	}
-	return infos, facts, nil
-}
-
-// joinInvocations rebuilds the unique invocations from their two persisted parts.
-//
-// Takes infos ([]*ast_domain.PartialInvocationInfo) which are the template-format parts.
-// Takes facts ([]persistedInvocation) which are the annotator-only parts, nil when the
-// result had no invocations.
-//
-// Returns []*annotator_dto.PartialInvocation which holds the invocations in order.
-// Returns error which wraps errAnnotationEntryInvalid when the parts do not pair up.
-func joinInvocations(infos []*ast_domain.PartialInvocationInfo, facts []persistedInvocation) ([]*annotator_dto.PartialInvocation, error) {
-	if len(infos) != len(facts) {
-		return nil, fmt.Errorf("%d invocations versus %d invocation facts: %w", len(infos), len(facts), errAnnotationEntryInvalid)
-	}
-	if facts == nil {
-		return nil, nil
-	}
-	invocations := make([]*annotator_dto.PartialInvocation, 0, len(facts))
-	for index, info := range infos {
-		if info == nil {
-			return nil, fmt.Errorf("invocation %d is missing: %w", index, errAnnotationEntryInvalid)
-		}
-		invocations = append(invocations, &annotator_dto.PartialInvocation{
-			InvocationKey:        info.InvocationKey,
-			PartialAlias:         info.PartialAlias,
-			PartialHashedName:    facts[index].PartialHashedName,
-			PassedProps:          info.PassedProps,
-			RequestOverrides:     info.RequestOverrides,
-			InvokerHashedName:    facts[index].InvokerHashedName,
-			InvokerInvocationKey: info.InvokerInvocationKey,
-			DependsOn:            facts[index].DependsOn,
-			Location:             info.Location,
-		})
-	}
-	return invocations, nil
-}
-
-// appendEntryBytes appends a length-prefixed byte section.
-//
-// Takes encoded ([]byte) which receives the section.
-// Takes section ([]byte) which is the section.
-//
-// Returns []byte which is the extended encoding.
-func appendEntryBytes(encoded, section []byte) []byte {
-	encoded = binary.AppendUvarint(encoded, safeconv.IntToUint64(len(section)))
-	return append(encoded, section...)
 }

@@ -268,7 +268,7 @@ func TestRender_DateTime(t *testing.T) {
 	})
 
 	buffer := NewStrBuf(64)
-	entry, _ := store.Get("en-GB", "event")
+	entry, _ := store.Get(t.Context(), "en-GB", "event")
 
 	vars := map[string]any{
 		"date": testTime,
@@ -285,7 +285,7 @@ func TestRender_DateTimeWithStyle(t *testing.T) {
 	})
 
 	buffer := NewStrBuf(64)
-	entry, _ := store.Get("en-GB", "event")
+	entry, _ := store.Get(t.Context(), "en-GB", "event")
 
 	vars := map[string]any{
 		"date": NewDateTime(testTime).Short().DateOnly(),
@@ -302,7 +302,7 @@ func TestRender_DateTimeUS(t *testing.T) {
 	})
 
 	buffer := NewStrBuf(64)
-	entry, _ := store.Get("en-US", "event")
+	entry, _ := store.Get(t.Context(), "en-US", "event")
 
 	vars := map[string]any{
 		"date": NewDateTime(testTime).Short().DateOnly(),
@@ -319,7 +319,7 @@ func TestTranslation_TimeVar(t *testing.T) {
 	})
 	pool := NewStrBufPool(64)
 
-	entry, _ := store.Get("en-GB", "message")
+	entry, _ := store.Get(t.Context(), "en-GB", "message")
 	trans := NewTranslationWithLocale("message", entry, pool, "en-GB")
 	trans.TimeVar("timestamp", testTime)
 	result := trans.String()
@@ -334,7 +334,7 @@ func TestTranslation_DateTimeVar(t *testing.T) {
 	})
 	pool := NewStrBufPool(64)
 
-	entry, _ := store.Get("en-GB", "message")
+	entry, _ := store.Get(t.Context(), "en-GB", "message")
 	trans := NewTranslationWithLocale("message", entry, pool, "en-GB")
 	trans.DateTimeVar("when", NewDateTime(testTime).Long().DateOnly())
 	result := trans.String()
@@ -349,7 +349,7 @@ func TestTranslation_DateTimeVarUS(t *testing.T) {
 	})
 	pool := NewStrBufPool(64)
 
-	entry, _ := store.Get("en-US", "message")
+	entry, _ := store.Get(t.Context(), "en-US", "message")
 	trans := NewTranslationWithLocale("message", entry, pool, "en-US")
 	trans.DateTimeVar("when", NewDateTime(testTime).Long().DateOnly())
 	result := trans.String()
@@ -364,7 +364,7 @@ func TestTranslation_DateTimeVarFull(t *testing.T) {
 	})
 	pool := NewStrBufPool(64)
 
-	entry, _ := store.Get("en-GB", "message")
+	entry, _ := store.Get(t.Context(), "en-GB", "message")
 	trans := NewTranslationWithLocale("message", entry, pool, "en-GB")
 	trans.DateTimeVar("when", NewDateTime(testTime).Full().DateOnly())
 	result := trans.String()
@@ -403,7 +403,7 @@ func BenchmarkRender_WithDateTime(b *testing.B) {
 		"event": "Event on ${date}",
 	})
 	buffer := NewStrBuf(64)
-	entry, _ := store.Get("en-GB", "event")
+	entry, _ := store.Get(b.Context(), "en-GB", "event")
 	vars := map[string]any{
 		"date": NewDateTime(testTime).Short().DateOnly(),
 	}

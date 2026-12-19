@@ -241,7 +241,7 @@ func (cl *ComponentLinker) setupRootContextForLinking(
 		mainVirtualComponent.VirtualGoFilePath,
 		mainVirtualComponent.Source.SourcePath,
 	)
-	populateContextForLinking(rootCtx, cl.typeResolver, mainVirtualComponent)
+	populateContextForLinking(ctx, rootCtx, cl.typeResolver, mainVirtualComponent)
 	logAnalysisContext(ctx, rootCtx, "[LINKER] Initial Root Context")
 
 	return rootCtx, mainVirtualComponent, nil
@@ -293,13 +293,13 @@ func sortInvocationsByOrder(state *linkingSharedState) []*annotator_dto.PartialI
 // populateContextForLinking sets up the analysis context with the symbols needed for
 // linking.
 //
-// Takes ctx (*AnalysisContext) which receives the symbol definitions.
+// Takes analysisContext (*AnalysisContext) which receives the symbol definitions.
 // Takes tr (*TypeResolver) which resolves type information for symbols.
 // Takes vc (*annotator_dto.VirtualComponent) which provides the component data.
-func populateContextForLinking(ctx *AnalysisContext, tr *TypeResolver, vc *annotator_dto.VirtualComponent) {
-	defineGlobalSymbols(ctx, tr)
-	defineComponentSymbols(ctx, tr, vc, "pageData", "props", "")
-	defineAndValidateLocalFunctions(ctx, vc)
+func populateContextForLinking(ctx context.Context, analysisContext *AnalysisContext, tr *TypeResolver, vc *annotator_dto.VirtualComponent) {
+	defineGlobalSymbols(ctx, analysisContext, tr)
+	defineComponentSymbols(ctx, analysisContext, tr, vc, "pageData", "props", "")
+	defineAndValidateLocalFunctions(analysisContext, vc)
 }
 
 // getValidPropNames returns the property names from a map of valid properties.

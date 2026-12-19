@@ -67,23 +67,22 @@ type testCase struct {
 }
 
 type TemplaterTestSpec struct {
-	Description           string   `json:"description"`
-	RequestURL            string   `json:"requestURL"`
-	ErrorContains         string   `json:"errorContains,omitempty"`
-	ErrorContainsAll      []string `json:"errorContainsAll,omitempty"`
-	ExpectedStatus        int      `json:"expectedStatus,omitempty"`
-	IsFragment            bool     `json:"isFragment,omitempty"`
-	ShouldError           bool     `json:"shouldError,omitempty"`
-	ShouldGenerateError   bool     `json:"shouldGenerateError,omitempty"`
-	RegisteredPackages    bool     `json:"registeredPackages,omitempty"`
-	CrossPackageNamedType bool     `json:"crossPackageNamedType,omitempty"`
-	CrossPackageTimeField bool     `json:"crossPackageTimeField,omitempty"`
-	DeclaredPackageNames  bool     `json:"declaredPackageNames,omitempty"`
-	ExperimentalPrerender bool     `json:"experimentalPrerendering,omitempty"`
-	ConcurrentRequests    int      `json:"concurrentRequests,omitempty"`
-
-	ExpectedRenderCounts map[string]int `json:"expectedRenderCounts,omitempty"`
-	ExpectedCookies      []string       `json:"expectedCookies,omitempty"`
+	Description           string         `json:"description"`
+	RequestURL            string         `json:"requestURL"`
+	ErrorContains         string         `json:"errorContains,omitempty"`
+	ErrorContainsAll      []string       `json:"errorContainsAll,omitempty"`
+	ExpectedStatus        int            `json:"expectedStatus,omitempty"`
+	IsFragment            bool           `json:"isFragment,omitempty"`
+	ShouldError           bool           `json:"shouldError,omitempty"`
+	ShouldGenerateError   bool           `json:"shouldGenerateError,omitempty"`
+	RegisteredPackages    bool           `json:"registeredPackages,omitempty"`
+	CrossPackageNamedType bool           `json:"crossPackageNamedType,omitempty"`
+	CrossPackageTimeField bool           `json:"crossPackageTimeField,omitempty"`
+	DeclaredPackageNames  bool           `json:"declaredPackageNames,omitempty"`
+	ExperimentalPrerender bool           `json:"experimentalPrerendering,omitempty"`
+	ConcurrentRequests    int            `json:"concurrentRequests,omitempty"`
+	ExpectedRenderCounts  map[string]int `json:"expectedRenderCounts,omitempty"`
+	ExpectedCookies       []string       `json:"expectedCookies,omitempty"`
 }
 
 type renderProbe struct {

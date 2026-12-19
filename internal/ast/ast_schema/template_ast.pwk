@@ -1,0 +1,548 @@
+// Copyright 2026 PolitePixels Limited
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// This project stands against fascism, authoritarianism, and all forms of
+// oppression. We built this to empower people, not to enable those who would
+// strip others of their rights and dignity.
+
+package template_ast_pwk
+
+schema template_ast
+
+import "internal/pwkschema/_shared/location.pwk"
+
+emit {
+	partial                  false
+	decode                   none
+	accessors                pinned, bytes
+	verify_on_encode_default true
+}
+
+type NodeType enum uint8 {
+	ELEMENT  = 0
+	TEXT     = 1
+	COMMENT  = 2
+	FRAGMENT = 3
+	RAWHTML  = 4
+}
+
+type Severity enum uint8 {
+	DEBUG   = 0
+	INFO    = 1
+	WARNING = 2
+	ERROR   = 3
+}
+
+// DirectiveType uses the numeric codes of ast_domain.DirectiveType.
+type DirectiveType enum uint16 {
+	IF       = 0
+	ELSEIF   = 1
+	ELSE     = 2
+	FOR      = 3
+	SHOW     = 4
+	BIND     = 5
+	MODEL    = 6
+	ON       = 7
+	EVENT    = 8
+	CLASS    = 9
+	STYLE    = 10
+	TEXT     = 11
+	HTML     = 12
+	REF      = 13
+	MEMO     = 14
+	SLOT     = 15
+	KEY      = 16
+	CONTEXT  = 17
+	SCAFFOLD = 18
+	TIMELINE = 19
+}
+
+type UnaryOperator enum uint8 {
+	NOT        = 0
+	NEGATE     = 1
+	ADDRESS_OF = 2
+	TRUTHY     = 3
+}
+
+type BinaryOperator enum uint8 {
+	EQUAL            = 0
+	NOTEQUAL         = 1
+	LOOSEEQUAL       = 2
+	LOOSENOTEQUAL    = 3
+	GREATER          = 4
+	LESS             = 5
+	GREATER_OR_EQUAL = 6
+	LESS_OR_EQUAL    = 7
+	AND              = 8
+	OR               = 9
+	PLUS             = 10
+	MINUS            = 11
+	MULTIPLY         = 12
+	DIVIDE           = 13
+	MODULO           = 14
+	COALESCE         = 15
+}
+
+// WriterPartType matches the numeric codes of ast_domain.WriterPartType.
+// The encoder rejects ANY and FNV_ANY because they hold arbitrary Go values.
+type WriterPartType enum uint8 {
+	STRING        = 0
+	INT           = 1
+	UINT          = 2
+	FLOAT         = 3
+	BOOL          = 4
+	ANY           = 5
+	ESCAPE_STRING = 6
+	FNV_STRING    = 7
+	FNV_FLOAT     = 8
+	FNV_ANY       = 9
+	BYTES         = 10
+	ESCAPE_BYTES  = 11
+}
+
+type FormatHint enum int8 {
+	AUTO   = 0
+	INLINE = 1
+	BLOCK  = 2
+}
+
+type Range struct {
+	Start Location
+	End   Location
+}
+
+type WriterPart record {
+	Type                 WriterPartType
+	StringValue          string
+	IntegerValue         int64
+	UnsignedIntegerValue uint64
+	FloatValue           float64
+	BooleanValue         bool
+	Raw                  []byte
+}
+
+type DirectWriter record {
+	Name  string
+	Parts []WriterPart
+}
+
+type DiagnosticRelatedInformation record {
+	Location Location
+	Message  string
+}
+
+type Diagnostic record {
+	Message            string
+	Severity           Severity
+	Location           Location
+	Expression         string
+	SourcePath         string
+	Code               string
+	RelatedInformation []DiagnosticRelatedInformation
+	// Data holds the diagnostic's data as a map, or nothing when it has none.
+	Data         ?value
+	SourceLength int32
+}
+
+type Identifier record {
+	Name             string
+	RelativeLocation Location
+	SourceLength     int32
+	GoAnnotations    ?GoGeneratorAnnotation
+}
+
+type StringLiteral record {
+	Value            string
+	RelativeLocation Location
+}
+
+type IntegerLiteral record {
+	Value            int64
+	RelativeLocation Location
+}
+
+type RuneLiteral record {
+	Value            int32
+	RelativeLocation Location
+}
+
+type FloatLiteral record {
+	Value            float64
+	RelativeLocation Location
+}
+
+type BooleanLiteral record {
+	Value            bool
+	RelativeLocation Location
+}
+
+type NilLiteral record {
+	RelativeLocation Location
+}
+
+type BigIntLiteral record {
+	Value            string
+	RelativeLocation Location
+}
+
+type DecimalLiteral record {
+	Value            string
+	RelativeLocation Location
+}
+
+type DateTimeLiteral record {
+	Value            string
+	RelativeLocation Location
+}
+
+type DateLiteral record {
+	Value            string
+	RelativeLocation Location
+}
+
+type TimeLiteral record {
+	Value            string
+	RelativeLocation Location
+}
+
+type DurationLiteral record {
+	Value            string
+	RelativeLocation Location
+}
+
+type MemberExpression record {
+	Base             ?ExpressionNode
+	Property         ?ExpressionNode
+	Optional         bool
+	Computed         bool
+	RelativeLocation Location
+}
+
+type IndexExpression record {
+	Base             ?ExpressionNode
+	Index            ?ExpressionNode
+	Indices          []ExpressionNode
+	Optional         bool
+	RelativeLocation Location
+}
+
+type UnaryExpression record {
+	Operator         UnaryOperator
+	Right            ?ExpressionNode
+	RelativeLocation Location
+}
+
+type BinaryExpression record {
+	Left             ?ExpressionNode
+	Operator         BinaryOperator
+	Right            ?ExpressionNode
+	RelativeLocation Location
+}
+
+type CallExpression record {
+	Callee                   ?ExpressionNode
+	Arguments                []ExpressionNode
+	LeftParenthesisLocation  Location
+	RightParenthesisLocation Location
+	RelativeLocation         Location
+}
+
+type ForInExpression record {
+	IndexVariable    ?Identifier
+	ItemVariable     ?Identifier
+	Collection       ?ExpressionNode
+	RelativeLocation Location
+}
+
+type ArrayLiteral record {
+	Elements         []ExpressionNode
+	RelativeLocation Location
+}
+
+type ObjectLiteral record {
+	Pairs            map[string]ExpressionNode
+	RelativeLocation Location
+}
+
+type TernaryExpression record {
+	Condition        ?ExpressionNode
+	Consequent       ?ExpressionNode
+	Alternate        ?ExpressionNode
+	RelativeLocation Location
+}
+
+type TemplateLiteralPart record {
+	IsLiteral  bool
+	Literal    string
+	Expression ?ExpressionNode
+	Location   Location
+}
+
+type TemplateLiteral record {
+	Parts            []TemplateLiteralPart
+	RelativeLocation Location
+}
+
+type ExpressionPayload union {
+	Identifier        Identifier        = 1
+	StringLiteral     StringLiteral     = 2
+	IntegerLiteral    IntegerLiteral    = 3
+	FloatLiteral      FloatLiteral      = 4
+	BooleanLiteral    BooleanLiteral    = 5
+	NilLiteral        NilLiteral        = 6
+	MemberExpression  MemberExpression  = 7
+	IndexExpression   IndexExpression   = 8
+	UnaryExpression   UnaryExpression   = 9
+	BinaryExpression  BinaryExpression  = 10
+	CallExpression    CallExpression    = 11
+	ForInExpression   ForInExpression   = 12
+	ArrayLiteral      ArrayLiteral      = 13
+	ObjectLiteral     ObjectLiteral     = 14
+	TernaryExpression TernaryExpression = 15
+	TemplateLiteral   TemplateLiteral   = 16
+	DecimalLiteral    DecimalLiteral    = 17
+	DateTimeLiteral   DateTimeLiteral   = 18
+	DateLiteral       DateLiteral       = 19
+	TimeLiteral       TimeLiteral       = 20
+	DurationLiteral   DurationLiteral   = 21
+	RuneLiteral       RuneLiteral       = 22
+	BigIntLiteral     BigIntLiteral     = 23
+}
+
+@dag
+type ExpressionNode record {
+	Payload       ?ExpressionPayload
+	SourceLength  int32
+	GoAnnotations ?GoGeneratorAnnotation
+}
+
+type RuntimeAnnotation record {
+	NeedsCSRF bool
+}
+
+type ResolvedTypeInformation record {
+	TypeExpressionString    string
+	UnderlyingTypeString    string
+	PackageAlias            string
+	CanonicalPackagePath    string
+	InitialPackagePath      string
+	InitialFilePath         string
+	IsSynthetic             bool   = false
+	IsExportedPackageSymbol bool   = false
+	CanonicalTypeString     string
+}
+
+type ResolvedSymbol record {
+	Name                string
+	ReferenceLocation   Location
+	DeclarationLocation Location
+}
+
+type PropertyDataSource record {
+	ResolvedType                   ?ResolvedTypeInformation
+	Symbol                         ?ResolvedSymbol
+	BaseCodeGenerationVariableName ?string                  @nullable
+}
+
+type PropertyValue record {
+	Expression        ?ExpressionNode
+	InvokerAnnotation ?GoGeneratorAnnotation
+	Location          Location
+	NameLocation      Location
+	GoFieldName       string
+	IsLoopDependent   bool
+}
+
+@shared
+type PartialInvocationInformation record {
+	InvocationKey        string
+	PartialAlias         string
+	PartialPackageName   string
+	RequestOverrides     map[string]PropertyValue
+	PassedProperties     map[string]PropertyValue
+	InvokerPackageAlias  string
+	InvokerInvocationKey string
+	Location             Location
+}
+
+type ResponsiveVariantMetadata record {
+	Width      int32
+	Height     int32
+	Density    string
+	VariantKey string
+	URL        string
+}
+
+@shared
+type GoGeneratorAnnotation record {
+	ResolvedType                   ?ResolvedTypeInformation
+	Symbol                         ?ResolvedSymbol
+	PropertyDataSource             ?PropertyDataSource
+	BaseCodeGenerationVariableName ?string                       @nullable
+	OriginalPackageAlias           ?string                       @nullable
+	OriginalSourcePath             ?string                       @nullable
+	GeneratedSourcePath            ?string                       @nullable
+	PartialInformation             ?PartialInvocationInformation
+	ParentTypeName                 ?string                       @nullable
+	FieldTag                       ?string                       @nullable
+	NeedsCSRF                      bool
+	IsStatic                       bool
+	DynamicAttributeOrigins        map[string]string
+	IsStructurallyStatic           bool
+	Stringability                  int32
+	IsPointerToStringable          bool
+	NeedsRuntimeSafetyCheck        bool
+	EffectiveKeyExpression         ?ExpressionNode
+	SourceSet                      []ResponsiveVariantMetadata
+	SourceInvocationKey            ?string                       @nullable
+	IsCollectionCall               bool                          = false
+	IsHybridCollection             bool                          = false
+	IsMapAccess                    bool                          = false
+	IsFullyPrerenderable           bool                          = false
+	IsTypeInstantiation            bool                          = false
+	CollectionKind                 uint8
+}
+
+type HTMLAttribute record {
+	Name           string
+	Value          string
+	Location       Location
+	NameLocation   Location
+	AttributeRange Range
+}
+
+type DynamicAttribute record {
+	Name           string
+	RawExpression  string
+	Expression     ?ExpressionNode
+	Location       Location
+	NameLocation   Location
+	AttributeRange Range
+	GoAnnotations  ?GoGeneratorAnnotation
+}
+
+type Directive record {
+	Type           DirectiveType
+	Argument       string
+	Modifier       string
+	RawExpression  string
+	Expression     ?ExpressionNode
+	ChainKey       ?ExpressionNode
+	Location       Location
+	NameLocation   Location
+	AttributeRange Range
+	GoAnnotations  ?GoGeneratorAnnotation
+	EventModifiers []string
+	IsStaticEvent  bool
+	ChainID        uint32
+}
+
+type TextPart record {
+	IsLiteral     bool
+	Literal       string
+	RawExpression string
+	Expression    ?ExpressionNode
+	Location      Location
+	GoAnnotations ?GoGeneratorAnnotation
+}
+
+@sorted_by(EventName)
+type OnEventEntry record {
+	EventName string
+	Handlers  []Directive
+}
+
+@sorted_by(EventName)
+type CustomEventEntry record {
+	EventName string
+	Handlers  []Directive
+}
+
+@sorted_by(AttributeName)
+type BindEntry record {
+	AttributeName string
+	Directive     ?Directive
+}
+
+type NodeDirectives record {
+	All                []Directive
+	DirectiveIf        ?Directive
+	DirectiveElseIf    ?Directive
+	DirectiveElse      ?Directive
+	DirectiveFor       ?Directive
+	DirectiveShow      ?Directive
+	DirectiveModel     ?Directive
+	DirectiveReference ?Directive
+	DirectiveSlot      ?Directive
+	DirectiveClass     ?Directive
+	DirectiveStyle     ?Directive
+	DirectiveText      ?Directive
+	DirectiveHTML      ?Directive
+	DirectiveKey       ?Directive
+	DirectiveContext   ?Directive
+	DirectiveScaffold  ?Directive
+	DirectiveMemo      ?Directive
+	OnEvents           []OnEventEntry
+	CustomEvents       []CustomEventEntry
+	Binds              []BindEntry
+	TimelineDirectives []BindEntry
+}
+
+@tree
+type TemplateNode record {
+	NodeType           NodeType
+	TagName            string
+	Location           Location
+	TextContent        string
+	RichText           []TextPart
+	InnerHTML          string
+	IsContentEditable  bool
+	NodeRange          Range
+	OpeningTagRange    Range
+	ClosingTagRange    Range
+	Attributes         []HTMLAttribute
+	DynamicAttributes  []DynamicAttribute
+	Diagnostics        []Diagnostic
+	Children           []TemplateNode
+	Directives         ?NodeDirectives
+	Key                ?ExpressionNode
+	GoAnnotations      ?GoGeneratorAnnotation
+	RuntimeAnnotations ?RuntimeAnnotation
+	AttributeWriters   []DirectWriter
+	TextContentWriter  ?DirectWriter
+	PreferredFormat    FormatHint
+	PrerenderedHTML    []byte
+	PreserveWhitespace bool
+}
+
+// TemplateAST stores a parsed template. Plain templates leave AnnotationDiagnostics
+// and Invocations empty.
+@root
+type TemplateAST record {
+	RootNodes             []TemplateNode
+	Diagnostics           []Diagnostic
+	SourcePath            ?string                        @nullable
+	Tidied                bool
+	ExpiresAtUnixNano     int64
+	Metadata              []byte
+	SourceSize            int64
+	AnnotationDiagnostics []Diagnostic
+	Invocations           []PartialInvocationInformation
+}
+
+// DiagnosticList stores a list of diagnostics without a template.
+@root
+type DiagnosticList record {
+	Diagnostics []Diagnostic
+}

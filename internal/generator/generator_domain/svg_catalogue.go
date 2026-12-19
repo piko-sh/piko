@@ -62,7 +62,7 @@ const (
 )
 
 var (
-	_ SVGCatalogueLoaderPort         = noopSVGCatalogueLoader{}
+	_ SVGCatalogueLoaderPort = noopSVGCatalogueLoader{}
 
 	_ midend_domain.SVGCataloguePort = staticSVGCataloguePort{}
 

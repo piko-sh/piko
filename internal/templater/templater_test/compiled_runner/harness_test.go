@@ -64,7 +64,6 @@ var (
 	csrfEphemeralRegex = regexp.MustCompile(`(<meta name="csrf-ephemeral" content=")[^"]*(")`)
 	integrityRegex     = regexp.MustCompile(`(integrity=")sha384-[A-Za-z0-9+/=]+(")`)
 	testServerURLRegex = regexp.MustCompile(`(https?://)(?:localhost|127\.0\.0\.1)(?::\d+)?`)
-
 	//go:embed testdata/main.go
 	mainGoSource []byte
 )
@@ -151,9 +150,7 @@ func runTestCase(t *testing.T, tc testCase) {
 	goModPath := filepath.Join(tempDir, "go.mod")
 	goModContent, err := os.ReadFile(goModPath)
 	require.NoError(t, err, "Failed to read go.mod")
-	updatedGoModContent := strings.ReplaceAll(string(goModContent),
-		"replace piko.sh/piko => ../../../../../../../",
-		fmt.Sprintf("replace piko.sh/piko => %s", pikoProjectRoot))
+	updatedGoModContent := testutil.PinLocalReplaces(string(goModContent), pikoProjectRoot)
 	require.NoError(t, os.WriteFile(goModPath, []byte(updatedGoModContent), 0644), "Failed to update go.mod")
 
 	goWorkContent := fmt.Sprintf("go 1.25.1\n\nuse (\n\t.\n\t%s\n)\n", pikoProjectRoot)

@@ -1,0 +1,90 @@
+// Copyright 2026 PolitePixels Limited
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// This project stands against fascism, authoritarianism, and all forms of
+// oppression. We built this to empower people, not to enable those who would
+// strip others of their rights and dignity.
+
+package i18n_pwk
+
+schema i18n
+
+// Encoders check every frame against the limits registered for its root.
+emit {
+	partial                  false
+	decode                   none
+	accessors                pinned, iter
+	verify_on_encode_default true
+}
+
+// TemplatePart is one pre-parsed segment of a translation template.
+type TemplatePart union {
+	// Literal is plain text copied to the output unchanged.
+	Literal string = 1
+
+	// Expression is the source of a ${...} interpolation, without the ${ and }.
+	Expression string = 2
+
+	// LinkedMessage is the translation key of an @key reference to another
+	// translation.
+	LinkedMessage string = 3
+}
+
+// PluralForm is one plural variant of a translation, split from the template at a pipe.
+type PluralForm record {
+	// Text is the raw text of the form.
+	Text string
+
+	// Parts stores the parsed segments or a single literal containing Text if
+	// parsing failed.
+	Parts []TemplatePart
+}
+
+// TranslationEntry is one translation for one locale.
+@sorted_by(Key)
+type TranslationEntry record {
+	// Key is the dotted translation key, unique within its locale.
+	Key string
+
+	// Template is the raw template text as written in the source file.
+	Template string
+
+	// Parts stores the parsed template. If Parts is empty for a plural entry,
+	// readers use the first form's parts.
+	Parts []TemplatePart
+
+	// PluralForms stores the forms separated by pipes in Template. The entry uses
+	// plural forms exactly when this is not empty.
+	PluralForms []PluralForm
+}
+
+// LocaleData holds every translation for one locale.
+@sorted_by(Locale)
+type LocaleData record {
+	// Locale is the locale code, such as en-GB, unique within the manifest.
+	Locale string
+
+	// Entries holds the translations for the locale, sorted by key.
+	Entries []TranslationEntry
+}
+
+// I18nManifest is the root of dist/i18n.bin, holding every locale of a project.
+@root
+type I18nManifest record {
+	// DefaultLocale is the locale used when a key is missing from the requested locale.
+	DefaultLocale string
+
+	// Locales holds the data for every locale, sorted by locale code.
+	Locales []LocaleData
+}

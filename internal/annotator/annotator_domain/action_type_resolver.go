@@ -48,14 +48,13 @@ const (
 	maxActionTypeArgumentDepth = 32
 )
 
-// ResolveActionTypes enriches the ActionManifest with full type information for
-// input/output types and capability interfaces, called during Stage 3.5 after the
-// TypeResolver is initialised.
+// ResolveActionTypes resolves action inputs, outputs and capabilities in place.
 //
-// Takes manifest (*annotator_dto.ActionManifest) containing discovered action candidates.
-// Takes typeResolver (*TypeResolver) providing type query capabilities.
+// Takes manifest (*annotator_dto.ActionManifest) which holds the discovered actions.
+// Takes typeResolver (*TypeResolver) which provides access to their Go packages.
 //
-// Returns []*ast_domain.Diagnostic with any warnings or errors.
+// Returns []*ast_domain.Diagnostic which lists resolution problems, or nil when
+// there are no actions or problems.
 func ResolveActionTypes(
 	ctx context.Context,
 	manifest *annotator_dto.ActionManifest,
@@ -72,7 +71,7 @@ func ResolveActionTypes(
 		logger_domain.Int("actionCount", len(manifest.Actions)),
 	)
 
-	packages := typeResolver.inspector.GetAllPackages()
+	packages := PackageLookup(typeResolver.inspector)
 
 	for i := range manifest.Actions {
 		action := &manifest.Actions[i]
@@ -93,8 +92,7 @@ func ResolveActionTypes(
 //
 // Takes action (*annotator_dto.ActionDefinition) which is the action to enrich with type
 // details.
-// Takes packages (map[string]*inspector_dto.Package) which maps package paths to their
-// definitions for type lookups.
+// Takes packages (PackageLookup) which finds packages by import path for type lookups.
 // Takes overrides (map[string]annotator_dto.HTTPMethodOverride) which holds every
 // Method() receiver found in the actions directory.
 //
@@ -102,7 +100,7 @@ func ResolveActionTypes(
 func resolveActionDefinition(
 	ctx context.Context,
 	action *annotator_dto.ActionDefinition,
-	packages map[string]*inspector_dto.Package,
+	packages PackageLookup,
 	overrides map[string]annotator_dto.HTTPMethodOverride,
 ) []*ast_domain.Diagnostic {
 	ctx, l := logger_domain.From(ctx, log)
@@ -129,7 +127,7 @@ func resolveActionDefinition(
 		return append(diagnostics, diagnostic)
 	}
 
-	extractInputOutputTypes(action, callMethod, packages)
+	extractInputOutputTypes(ctx, action, callMethod, packages)
 	action.Capabilities = detectActionCapabilities(actionType)
 
 	l.Trace(ctx, "Resolved action type",
@@ -145,8 +143,7 @@ func resolveActionDefinition(
 // findActionPackage finds the package containing an action.
 //
 // Takes action (*annotator_dto.ActionDefinition) which specifies the action to find.
-// Takes packages (map[string]*inspector_dto.Package) which maps package paths to their
-// definitions.
+// Takes packages (PackageLookup) which finds packages by import path.
 //
 // Returns *inspector_dto.Package which is the package containing the action, or nil if
 // not found.
@@ -154,10 +151,10 @@ func resolveActionDefinition(
 func findActionPackage(
 	ctx context.Context,
 	action *annotator_dto.ActionDefinition,
-	packages map[string]*inspector_dto.Package,
+	packages PackageLookup,
 ) (*inspector_dto.Package, *ast_domain.Diagnostic) {
 	ctx, l := logger_domain.From(ctx, log)
-	pkg, ok := packages[action.PackagePath]
+	pkg, ok := packages.LookupPackage(ctx, action.PackagePath)
 	if !ok {
 		l.Internal(ctx, "Package not found for action",
 			logger_domain.String("action", action.Name),
@@ -227,15 +224,15 @@ func findActionCallMethod(
 // information.
 // Takes callMethod (*inspector_dto.Method) which provides the method signature to
 // analyse.
-// Takes packages (map[string]*inspector_dto.Package) which provides package definitions
-// for type resolution.
+// Takes packages (PackageLookup) which provides package definitions for type resolution.
 func extractInputOutputTypes(
+	ctx context.Context,
 	action *annotator_dto.ActionDefinition,
 	callMethod *inspector_dto.Method,
-	packages map[string]*inspector_dto.Package,
+	packages PackageLookup,
 ) {
 	for i, paramTypeString := range callMethod.Signature.Params {
-		typeInfo := extractTypeInfoFromString(paramTypeString, canonicalAt(callMethod.Signature.CanonicalParams, i), packages)
+		typeInfo := extractTypeInfoFromString(ctx, paramTypeString, canonicalAt(callMethod.Signature.CanonicalParams, i), packages)
 		if typeInfo != nil {
 			if i < len(callMethod.Signature.ParamNames) {
 				typeInfo.ParamName = callMethod.Signature.ParamNames[i]
@@ -247,7 +244,7 @@ func extractInputOutputTypes(
 	if len(callMethod.Signature.Results) > 0 {
 		firstResult := callMethod.Signature.Results[0]
 		if !isErrorTypeString(firstResult) {
-			action.OutputType = extractTypeInfoFromString(firstResult, canonicalAt(callMethod.Signature.CanonicalResults, 0), packages)
+			action.OutputType = extractTypeInfoFromString(ctx, firstResult, canonicalAt(callMethod.Signature.CanonicalResults, 0), packages)
 			action.HasError = len(callMethod.Signature.Results) > 1
 		} else {
 			action.HasError = true
@@ -289,17 +286,18 @@ func isErrorTypeString(typeString string) bool {
 // Takes typeString (string) which is the Go type representation to parse.
 // Takes canonicalTypeString (string) which is the same type with every package qualified
 // by its full import path, or empty when unknown.
-// Takes packages (map[string]*inspector_dto.Package) which provides package data for
-// resolving qualified types.
+// Takes packages (PackageLookup) which provides package data for resolving qualified
+// types.
 //
 // Returns *annotator_dto.ActionTypeInfo which contains the parsed type details including
 // name, TypeScript equivalent, and any resolved fields.
 func extractTypeInfoFromString(
+	ctx context.Context,
 	typeString string,
 	canonicalTypeString string,
-	packages map[string]*inspector_dto.Package,
+	packages PackageLookup,
 ) *annotator_dto.ActionTypeInfo {
-	return extractTypeInfoAtDepth(typeString, canonicalTypeString, packages, 0)
+	return extractTypeInfoAtDepth(ctx, typeString, canonicalTypeString, packages, 0)
 }
 
 // extractTypeInfoAtDepth derives action type information from a Go type string, tracking
@@ -307,14 +305,15 @@ func extractTypeInfoFromString(
 //
 // Takes typeString (string) which is the Go type representation to parse.
 // Takes canonicalTypeString (string) which is the canonical form, or empty when unknown.
-// Takes packages (map[string]*inspector_dto.Package) which provides package data.
+// Takes packages (PackageLookup) which provides package data.
 // Takes depth (int) which is how many generic argument levels have been entered.
 //
 // Returns *annotator_dto.ActionTypeInfo which contains the parsed type details.
 func extractTypeInfoAtDepth(
+	ctx context.Context,
 	typeString string,
 	canonicalTypeString string,
-	packages map[string]*inspector_dto.Package,
+	packages PackageLookup,
 	depth int,
 ) *annotator_dto.ActionTypeInfo {
 	mappedTypeString := typeString
@@ -339,16 +338,10 @@ func extractTypeInfoAtDepth(
 
 	if head, arguments, generic := tstype.SplitTypeArguments(cleanTypeString); generic {
 		if depth < maxActionTypeArgumentDepth {
-			resolveGenericActionType(typeInfo, head, arguments, strings.TrimPrefix(canonicalTypeString, pointerPrefix), packages, depth)
+			resolveGenericActionType(ctx, typeInfo, head, arguments, strings.TrimPrefix(canonicalTypeString, pointerPrefix), packages, depth)
 		}
 	} else if packageAlias, typeName, found := strings.CutLast(cleanTypeString, "."); found {
-		if packagePath := findActionTypePackagePath(packages, packageAlias, typeName); packagePath != "" {
-			pkg := packages[packagePath]
-			typeInfo.Name = typeName
-			typeInfo.PackagePath = packagePath
-			typeInfo.PackageName = pkg.Name
-			typeInfo.Fields = extractFieldsFromType(pkg.NamedTypes[typeName], packages)
-		}
+		resolveQualifiedActionType(ctx, typeInfo, packageAlias, typeName, packages)
 	} else if typefacts.IsPredeclared(cleanTypeString) {
 		typeInfo.Name = cleanTypeString
 	}
@@ -356,27 +349,47 @@ func extractTypeInfoAtDepth(
 	return typeInfo
 }
 
-// resolveGenericActionType describes a generic instantiation by its generic type and type
-// arguments.
+// resolveQualifiedActionType fills in a package-qualified, non-generic type, leaving
+// typeInfo unchanged when the package cannot be found.
 //
-// The generic type is recorded with its name, package, fields written in terms of its
-// type parameters, and the type parameters themselves, and each type argument is resolved
-// in turn. The instantiation keeps its written name so Go code is generated from it
-// unchanged. An instantiation whose generic type cannot be found, or whose argument count
-// does not match, is left as written.
+// Takes typeInfo (*annotator_dto.ActionTypeInfo) which receives the resolved details.
+// Takes packageAlias (string) which is the package qualifier as written.
+// Takes typeName (string) which is the unqualified type name.
+// Takes packages (PackageLookup) which provides package data.
+func resolveQualifiedActionType(ctx context.Context, typeInfo *annotator_dto.ActionTypeInfo, packageAlias, typeName string, packages PackageLookup) {
+	packagePath := findActionTypePackagePath(packages, packageAlias, typeName)
+	if packagePath == "" {
+		return
+	}
+	pkg, ok := packages.LookupPackage(ctx, packagePath)
+	if !ok {
+		return
+	}
+	typeInfo.Name = typeName
+	typeInfo.PackagePath = packagePath
+	typeInfo.PackageName = pkg.Name
+	typeInfo.Fields = extractFieldsFromType(ctx, pkg.NamedTypes[typeName], packages)
+}
+
+// resolveGenericActionType resolves a generic type and its arguments for an action.
+//
+// Fields retain the generic type's parameters. Generated Go code keeps the original
+// spelling of the instantiation. An unknown type or a mismatch in argument count leaves
+// the instantiation unchanged.
 //
 // Takes typeInfo (*annotator_dto.ActionTypeInfo) which receives the resolved details.
 // Takes head (string) which is the qualified generic type name, such as "dto.Page".
 // Takes arguments ([]string) which are the written type arguments.
 // Takes canonicalTypeString (string) which is the canonical instantiation, or empty.
-// Takes packages (map[string]*inspector_dto.Package) which provides package data.
+// Takes packages (PackageLookup) which provides package data.
 // Takes depth (int) which is how many generic argument levels have been entered.
 func resolveGenericActionType(
+	ctx context.Context,
 	typeInfo *annotator_dto.ActionTypeInfo,
 	head string,
 	arguments []string,
 	canonicalTypeString string,
-	packages map[string]*inspector_dto.Package,
+	packages PackageLookup,
 	depth int,
 ) {
 	packageAlias, typeName, found := strings.CutLast(head, ".")
@@ -387,7 +400,10 @@ func resolveGenericActionType(
 	if packagePath == "" {
 		return
 	}
-	pkg := packages[packagePath]
+	pkg, ok := packages.LookupPackage(ctx, packagePath)
+	if !ok {
+		return
+	}
 	definition := pkg.NamedTypes[typeName]
 	if len(definition.TypeParams) != len(arguments) {
 		return
@@ -405,7 +421,7 @@ func resolveGenericActionType(
 		PackageName:   pkg.Name,
 		TSType:        "",
 		Description:   "",
-		Fields:        extractFieldsFromType(definition, packages),
+		Fields:        extractFieldsFromType(ctx, definition, packages),
 		TypeParams:    slices.Clone(definition.TypeParams),
 		Generic:       nil,
 		TypeArguments: nil,
@@ -413,7 +429,7 @@ func resolveGenericActionType(
 	}
 	typeInfo.TypeArguments = make([]annotator_dto.ActionTypeInfo, len(arguments))
 	for index, argument := range arguments {
-		typeInfo.TypeArguments[index] = *extractTypeInfoAtDepth(argument, canonicalAt(canonicalArguments, index), packages, depth+1)
+		typeInfo.TypeArguments[index] = *extractTypeInfoAtDepth(ctx, argument, canonicalAt(canonicalArguments, index), packages, depth+1)
 	}
 }
 
@@ -434,24 +450,20 @@ func canonicalAt(canonicalTypeStrings []string, index int) string {
 
 // findActionTypePackagePath finds a package declaring the qualified action type.
 //
-// Package-name matches precede import-path suffix matches; the smallest import path
+// Package names take precedence over import path suffixes. The smallest import path
 // breaks ties.
 //
-// Takes packages (map[string]*inspector_dto.Package) which maps import paths to the
-// loaded packages.
+// Takes packages (PackageLookup) which finds the loaded packages declaring a type.
 // Takes packageAlias (string) which is the qualifier used in the type string.
 // Takes typeName (string) which is the type the package must declare.
 //
 // Returns string which is the chosen import path, or empty when none matches.
-func findActionTypePackagePath(packages map[string]*inspector_dto.Package, packageAlias, typeName string) string {
+func findActionTypePackagePath(packages PackageLookup, packageAlias, typeName string) string {
 	var found string
 	foundByName := false
-	for packagePath, pkg := range packages {
-		byName := pkg.Name == packageAlias
+	for packagePath, packageName := range packages.PackagesDeclaringType(typeName) {
+		byName := packageName == packageAlias
 		if !byName && !strings.HasSuffix(packagePath, "/"+packageAlias) {
-			continue
-		}
-		if _, ok := pkg.NamedTypes[typeName]; !ok {
 			continue
 		}
 		if found == "" || (byName && !foundByName) || (byName == foundByName && packagePath < found) {
@@ -465,14 +477,15 @@ func findActionTypePackagePath(packages map[string]*inspector_dto.Package, packa
 // extractFieldsFromType extracts field information from a struct type.
 //
 // Takes t (*inspector_dto.Type) which is the struct type to extract fields from.
-// Takes packages (map[string]*inspector_dto.Package) which provides type definitions for
-// resolving nested types.
+// Takes packages (PackageLookup) which provides type definitions for resolving nested
+// types.
 //
 // Returns []annotator_dto.ActionFieldInfo which contains the extracted field metadata
 // including JSON names, validation rules, and nested type information.
 func extractFieldsFromType(
+	ctx context.Context,
 	t *inspector_dto.Type,
-	packages map[string]*inspector_dto.Package,
+	packages PackageLookup,
 ) []annotator_dto.ActionFieldInfo {
 	fields := make([]annotator_dto.ActionFieldInfo, 0, len(t.Fields))
 
@@ -492,13 +505,13 @@ func extractFieldsFromType(
 
 		if !fieldInfo.IsFileUpload && !field.IsInternalType && field.PackagePath != "" {
 			nestedTypeName := extractTypeName(field.TypeString)
-			if pkg, ok := packages[field.PackagePath]; ok {
+			if pkg, ok := packages.LookupPackage(ctx, field.PackagePath); ok {
 				if nestedType, ok := pkg.NamedTypes[nestedTypeName]; ok {
 					fieldInfo.NestedType = &annotator_dto.ActionTypeInfo{
 						Name:          nestedType.Name,
 						PackagePath:   field.PackagePath,
 						PackageName:   pkg.Name,
-						Fields:        extractFieldsFromType(nestedType, packages),
+						Fields:        extractFieldsFromType(ctx, nestedType, packages),
 						ParamName:     "",
 						TSType:        "",
 						Description:   "",

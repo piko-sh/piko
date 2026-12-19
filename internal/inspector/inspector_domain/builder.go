@@ -34,6 +34,7 @@ import (
 	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/workbudget"
+	"piko.sh/piko/wdk/clock"
 	"piko.sh/safedisk"
 )
 
@@ -81,12 +82,12 @@ var (
 type builderCacheKeyGenerator interface {
 	// Generate creates a cache key for a type build request.
 	//
-	// Takes request (inspector_dto.TypeBuildRequest) which carries the configuration,
+	// Takes request (*inspector_dto.TypeBuildRequest) which carries the configuration,
 	// universe key and overlay.
 	//
 	// Returns string which is the generated cache key.
 	// Returns error when key generation fails.
-	Generate(ctx context.Context, request inspector_dto.TypeBuildRequest) (string, error)
+	Generate(ctx context.Context, request *inspector_dto.TypeBuildRequest) (string, error)
 }
 
 // builderSourceParser defines the contract for parsing Go source files into ASTs.
@@ -134,6 +135,9 @@ type builderEncoder interface {
 type TypeBuilder struct {
 	// provider is the optional cache provider for loading and saving type data.
 	provider TypeDataProvider
+
+	// clock supplies the time for build and phase durations; defaults to RealClock.
+	clock clock.Clock
 
 	// parser parses source files into ASTs; defaults to defaultParser if nil.
 	parser builderSourceParser
@@ -239,6 +243,9 @@ func NewTypeBuilder(config inspector_dto.Config, opts ...TypeBuilderOption) *Typ
 		opt(m)
 	}
 
+	if m.clock == nil {
+		m.clock = clock.RealClock()
+	}
 	if m.fingerprinter == nil {
 		m.fingerprinter = NewUniverseFingerprinter(m.sandboxFactory)
 	}
@@ -271,14 +278,13 @@ type defaultKeyGenerator struct {
 	fingerprinter *UniverseFingerprinter
 }
 
-// Generate generates a cache key for a type build request.
+// Generate hashes the type universe, overlay and source digest for a build.
 //
-// Takes request (inspector_dto.TypeBuildRequest) which carries the configuration,
-// universe key and overlay.
+// Takes request (*inspector_dto.TypeBuildRequest) which supplies the build inputs.
 //
-// Returns string which is the generated cache key.
-// Returns error when key generation fails.
-func (g *defaultKeyGenerator) Generate(ctx context.Context, request inspector_dto.TypeBuildRequest) (string, error) {
+// Returns string which is the hexadecimal cache key.
+// Returns error when the universe key cannot be computed or hashing fails.
+func (g *defaultKeyGenerator) Generate(ctx context.Context, request *inspector_dto.TypeBuildRequest) (string, error) {
 	return generateCacheKey(ctx, request, g.fingerprinter)
 }
 
@@ -344,27 +350,29 @@ func (m *TypeBuilder) IsLiteMode() bool {
 // Requests for the same key share a build. Different keys can build concurrently, but
 // only one build at a time uses a module's session.
 //
-// Takes request (inspector_dto.TypeBuildRequest) which carries the configuration,
+// Takes request (*inspector_dto.TypeBuildRequest) which carries the configuration,
 // universe key and overlay.
 // Takes origin (loadOrigin) which says whether the build may reload a session.
 //
 // Returns *PreparedTypes which holds the request's type facts.
 // Returns error when the build fails. The builder's visible state is then unchanged,
 // apart from a module session, which tracks the latest sources it was asked to load.
-func (m *TypeBuilder) prepare(ctx context.Context, request inspector_dto.TypeBuildRequest, origin loadOrigin) (*PreparedTypes, error) {
+func (m *TypeBuilder) prepare(ctx context.Context, request *inspector_dto.TypeBuildRequest, origin loadOrigin) (*PreparedTypes, error) {
 	ctx, l := logger_domain.From(ctx, log)
 	ctx, span, l := l.Span(ctx, "Build", logger_domain.Int("source_file_count", len(request.Overlay)))
 	defer span.End()
 
 	BuilderBuildCount.Add(ctx, 1)
-	startTime := time.Now()
-	defer func() { BuilderBuildDuration.Record(ctx, float64(time.Since(startTime).Milliseconds())) }()
+	startTime := m.clock.Now()
+	defer func() { BuilderBuildDuration.Record(ctx, float64(m.clock.Now().Sub(startTime).Milliseconds())) }()
 
 	if request.Config.BaseDir == "" {
 		return nil, errMissingLoaderConfig
 	}
-	request.Config = withDefaultParseWorkers(request.Config)
-	request = m.withSessionUniverse(ctx, origin, request)
+	effective := *request
+	effective.Config = withDefaultParseWorkers(effective.Config)
+	m.withSessionUniverse(ctx, origin, &effective)
+	request = &effective
 	cacheKey := m.generateCacheKeyForBuild(ctx, request)
 
 	var prepared *PreparedTypes
@@ -388,13 +396,13 @@ func (m *TypeBuilder) prepare(ctx context.Context, request inspector_dto.TypeBui
 //
 // Takes cacheKey (string) which identifies a cached build. The noCacheKey sentinel forces
 // a fresh build.
-// Takes request (inspector_dto.TypeBuildRequest) which carries the configuration,
+// Takes request (*inspector_dto.TypeBuildRequest) which carries the configuration,
 // universe key and overlay.
 // Takes origin (loadOrigin) which says whether the build may reload a session.
 //
 // Returns *PreparedTypes which holds the request's type facts.
 // Returns error when the build from source fails.
-func (m *TypeBuilder) prepareKey(ctx context.Context, cacheKey string, request inspector_dto.TypeBuildRequest, origin loadOrigin) (*PreparedTypes, error) {
+func (m *TypeBuilder) prepareKey(ctx context.Context, cacheKey string, request *inspector_dto.TypeBuildRequest, origin loadOrigin) (*PreparedTypes, error) {
 	ctx, l := logger_domain.From(ctx, log)
 	if cacheKey != noCacheKey {
 		if prepared, exists := m.recall(cacheKey); exists {
@@ -422,9 +430,9 @@ func (m *TypeBuilder) prepareKey(ctx context.Context, cacheKey string, request i
 //
 // Takes cacheKey (string) which identifies the build. A noCacheKey build is neither
 // remembered nor persisted, because no request can recall it.
-// Takes request (inspector_dto.TypeBuildRequest) which identifies the module root.
+// Takes request (*inspector_dto.TypeBuildRequest) which identifies the module root.
 // Takes prepared (*PreparedTypes) which is the build.
-func (m *TypeBuilder) keep(ctx context.Context, cacheKey string, request inspector_dto.TypeBuildRequest, prepared *PreparedTypes) {
+func (m *TypeBuilder) keep(ctx context.Context, cacheKey string, request *inspector_dto.TypeBuildRequest, prepared *PreparedTypes) {
 	ctx, l := logger_domain.From(ctx, log)
 	if cacheKey == noCacheKey {
 		return
@@ -434,7 +442,12 @@ func (m *TypeBuilder) keep(ctx context.Context, cacheKey string, request inspect
 		return
 	}
 	m.remember(ctx, prepared)
-	m.saveToCache(ctx, cacheKey, m.cacheEntryFor(request, prepared))
+	entry, err := m.cacheEntryFor(ctx, request, prepared)
+	if err != nil {
+		l.Warn(ctx, "Failed to collect type data for the cache.", logger_domain.Error(err))
+		return
+	}
+	m.saveToCache(ctx, cacheKey, entry)
 }
 
 // recall returns a build held in the LRU and marks it most recently used.
@@ -481,10 +494,10 @@ func withDefaultParseWorkers(config inspector_dto.Config) inspector_dto.Config {
 
 // generateCacheKeyForBuild generates the cache key for a request.
 //
-// Takes request (inspector_dto.TypeBuildRequest) which identifies the build.
+// Takes request (*inspector_dto.TypeBuildRequest) which identifies the build.
 //
 // Returns string which is the generated cache key, or empty if generation fails.
-func (m *TypeBuilder) generateCacheKeyForBuild(ctx context.Context, request inspector_dto.TypeBuildRequest) string {
+func (m *TypeBuilder) generateCacheKeyForBuild(ctx context.Context, request *inspector_dto.TypeBuildRequest) string {
 	ctx, l := logger_domain.From(ctx, log)
 	cacheKey, err := m.keyGen.Generate(ctx, request)
 	if err != nil {
@@ -497,12 +510,12 @@ func (m *TypeBuilder) generateCacheKeyForBuild(ctx context.Context, request insp
 // buildFromCache loads cached type data and prepares its querier.
 //
 // Takes cacheKey (string) which identifies the cached type data to load.
-// Takes request (inspector_dto.TypeBuildRequest) which provides the overlay to parse and
+// Takes request (*inspector_dto.TypeBuildRequest) which provides the overlay to parse and
 // the configuration.
 //
 // Returns *PreparedTypes which holds the cached build, or nil when the cache has no data
 // or the persisted entry is not admitted (see admitFromCache).
-func (m *TypeBuilder) buildFromCache(ctx context.Context, cacheKey string, request inspector_dto.TypeBuildRequest) *PreparedTypes {
+func (m *TypeBuilder) buildFromCache(ctx context.Context, cacheKey string, request *inspector_dto.TypeBuildRequest) *PreparedTypes {
 	ctx, l := logger_domain.From(ctx, log)
 	if m.provider == nil {
 		l.Internal(ctx, "[INSPECTOR] Skipping cache load (no provider).")
@@ -522,9 +535,10 @@ func (m *TypeBuilder) buildFromCache(ctx context.Context, cacheKey string, reque
 		return m.layeredFromCache(ctx, cacheKey, request, entry)
 	}
 	cachedData := entry.TypeData
+	cachedPackages := NewPackageSet(cachedData)
 
 	l.Internal(ctx, "[INSPECTOR] CACHE HIT. Overlay files are parsed when the querier first reads them.")
-	return newPreparedTypes(cacheKey, cachedData, newLazyTypeQuerier(request.Overlay, cachedData, request.Config),
+	return newPreparedTypes(cacheKey, cachedPackages, cachedData, newLazyTypeQuerier(request.Overlay, cachedPackages, request.Config),
 		inspector_dto.BuildStats{
 			GoListInvocations: 0, PackagesEncoded: 0, PackagesReused: 0, OverlayFilesParsed: 0,
 			ParseDuration: 0, LoadDuration: 0, EncodeDuration: 0, ValidateDuration: 0, FromDiskCache: true,
@@ -562,33 +576,33 @@ func (m *TypeBuilder) loadCachedTypeData(ctx context.Context, cacheKey string) (
 	return m.provider.GetTypeData(ctx, cacheKey)
 }
 
-// buildFromSource runs the full build process without using the cache.
+// buildFromSource loads packages and builds type data for a request.
 //
 // Takes cacheKey (string) which identifies the build.
-// Takes request (inspector_dto.TypeBuildRequest) which provides the overlay and the
+// Takes request (*inspector_dto.TypeBuildRequest) which supplies the overlay and
 // configuration.
-// Takes origin (loadOrigin) which says whether the load may reload a session.
+// Takes origin (loadOrigin) which determines whether the loader can reuse a session.
 //
 // Returns *PreparedTypes which holds the new build.
-// Returns error when parsing, loading, encoding, or validation fails.
-func (m *TypeBuilder) buildFromSource(ctx context.Context, cacheKey string, request inspector_dto.TypeBuildRequest, origin loadOrigin) (*PreparedTypes, error) {
+// Returns error when parsing, loading, encoding or validation fails.
+func (m *TypeBuilder) buildFromSource(ctx context.Context, cacheKey string, request *inspector_dto.TypeBuildRequest, origin loadOrigin) (*PreparedTypes, error) {
 	ctx, l := logger_domain.From(ctx, log)
 	l.Internal(ctx, "[INSPECTOR] Performing full live build.")
 
-	phaseStart := time.Now()
+	phaseStart := m.clock.Now()
 	overlayFilesParsed, err := m.validateOverlay(ctx, request)
 	if err != nil {
 		return nil, err
 	}
-	parseDuration := time.Since(phaseStart)
+	parseDuration := m.clock.Now().Sub(phaseStart)
 
-	phaseStart = time.Now()
+	phaseStart = m.clock.Now()
 	loaded, err := m.loadPackages(ctx, origin, request)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load packages from source: %w", err)
 	}
 	loadedPackages := loaded.packages
-	loadDuration := time.Since(phaseStart)
+	loadDuration := m.clock.Now().Sub(phaseStart)
 	sourcesDiverged := goSourcesDiverged(request, loaded.stats.SourceHashes)
 	replaceDirectories := replaceClosureOf(loadedPackages)
 	m.fingerprinter.closures.record(request.Config.BaseDir, replaceDirectories)
@@ -602,18 +616,10 @@ func (m *TypeBuilder) buildFromSource(ctx context.Context, cacheKey string, requ
 		return withLoadFacts(prepared, replaceDirectories, sourcesDiverged), nil
 	}
 
-	phaseStart = time.Now()
-	typeData, err := m.encoder.Encode(ctx, loadedPackages, request.Config.ModuleName)
+	typeData, encodeDuration, validateDuration, err := m.encodeAndValidate(ctx, loadedPackages, request.Config.ModuleName)
 	if err != nil {
-		return nil, fmt.Errorf("failed to encode live package data: %w", err)
+		return nil, err
 	}
-	encodeDuration := time.Since(phaseStart)
-
-	phaseStart = time.Now()
-	if err := validate(typeData); err != nil {
-		return nil, fmt.Errorf("encoded TypeData failed validation: %w", err)
-	}
-	validateDuration := time.Since(phaseStart)
 
 	l.Internal(ctx, "[INSPECTOR] Inspector built successfully from live source.")
 	stats := inspector_dto.BuildStats{
@@ -630,19 +636,49 @@ func (m *TypeBuilder) buildFromSource(ctx context.Context, cacheKey string, requ
 		ValidateDuration:    validateDuration,
 		FromDiskCache:       false,
 	}
-	prepared := newPreparedTypes(cacheKey, typeData, newLazyTypeQuerier(request.Overlay, typeData, request.Config), stats)
+	packageSet := NewPackageSet(typeData)
+	prepared := newPreparedTypes(cacheKey, packageSet, typeData, newLazyTypeQuerier(request.Overlay, packageSet, request.Config), stats)
 	return withLoadFacts(prepared, replaceDirectories, sourcesDiverged), nil
+}
+
+// encodeAndValidate encodes loaded packages and validates the resulting type data.
+//
+// Takes pkgs ([]*packages.Package) which supplies the loaded packages.
+// Takes moduleName (string) which identifies the user's module.
+//
+// Returns typeData (*inspector_dto.TypeData) which holds the validated encoding, or nil
+// on error.
+// Returns encodeDuration (time.Duration) which measures encoding, or zero on error.
+// Returns validateDuration (time.Duration) which measures validation, or zero on error.
+// Returns err (error) which wraps any encoding or validation failure.
+func (m *TypeBuilder) encodeAndValidate(
+	ctx context.Context,
+	pkgs []*packages.Package,
+	moduleName string,
+) (typeData *inspector_dto.TypeData, encodeDuration, validateDuration time.Duration, err error) {
+	phaseStart := m.clock.Now()
+	typeData, err = m.encoder.Encode(ctx, pkgs, moduleName)
+	if err != nil {
+		return nil, 0, 0, fmt.Errorf("failed to encode live package data: %w", err)
+	}
+	encodeDuration = m.clock.Now().Sub(phaseStart)
+
+	phaseStart = m.clock.Now()
+	if err = validate(typeData); err != nil {
+		return nil, 0, 0, fmt.Errorf("encoded TypeData failed validation: %w", err)
+	}
+	return typeData, encodeDuration, m.clock.Now().Sub(phaseStart), nil
 }
 
 // validateOverlay checks the syntax of every overlay file without retaining the parsed
 // trees.
 //
-// Takes request (inspector_dto.TypeBuildRequest) which carries the overlay and the parse
+// Takes request (*inspector_dto.TypeBuildRequest) which carries the overlay and the parse
 // worker bound.
 //
 // Returns int which is the number of overlay files parsed.
 // Returns error when a file does not parse.
-func (m *TypeBuilder) validateOverlay(ctx context.Context, request inspector_dto.TypeBuildRequest) (int, error) {
+func (m *TypeBuilder) validateOverlay(ctx context.Context, request *inspector_dto.TypeBuildRequest) (int, error) {
 	parsed, err := m.parser.Parse(ctx, request.Overlay, *request.Config.MaxParseWorkers)
 	if err != nil {
 		return 0, fmt.Errorf("failed to parse source contents into ASTs: %w", err)
@@ -656,14 +692,14 @@ func (m *TypeBuilder) validateOverlay(ctx context.Context, request inspector_dto
 // A changed file or a new file in a directory covered by the digest invalidates the cache
 // key. Overlay files are already covered by their contents.
 //
-// Takes request (inspector_dto.TypeBuildRequest) which carries the digested hashes and
+// Takes request (*inspector_dto.TypeBuildRequest) which carries the digested hashes and
 // the overlay.
 // Takes parsed (map[string]uint64) which maps every file the loader parsed to the hash of
 // the bytes it parsed.
 //
 // Returns bool which is true when a file's hashes differ or a digested directory gained a
 // file.
-func goSourcesDiverged(request inspector_dto.TypeBuildRequest, parsed map[string]uint64) bool {
+func goSourcesDiverged(request *inspector_dto.TypeBuildRequest, parsed map[string]uint64) bool {
 	if len(request.GoSourceHashes) == 0 {
 		return false
 	}
@@ -770,6 +806,17 @@ func WithProvider(provider TypeDataProvider) TypeBuilderOption {
 	}
 }
 
+// withBuilderClock sets the clock used to time builds and their phases.
+//
+// Takes builderClock (clock.Clock) which supplies the current time.
+//
+// Returns TypeBuilderOption which configures the TypeBuilder with the clock.
+func withBuilderClock(builderClock clock.Clock) TypeBuilderOption {
+	return func(m *TypeBuilder) {
+		m.clock = builderClock
+	}
+}
+
 // WithParser sets the source code parser to use.
 //
 // Takes parser (builderSourceParser) which provides the logic for parsing source files.
@@ -866,6 +913,18 @@ func WithMaxCachedBuilds(maxBuilds int) TypeBuilderOption {
 func WithLiteMode(stdlibData *inspector_dto.TypeData) TypeBuilderOption {
 	return func(m *TypeBuilder) {
 		m.liteMode = true
-		m.liteBuilder, m.liteBuilderErr = newLiteBuilder(stdlibData, m.config, m.layerCounters)
+		m.liteBuilder, m.liteBuilderErr = newLiteBuilder(standardLibraryPackages(stdlibData), m.config, m.layerCounters)
+	}
+}
+
+// WithLiteModePackages enables AST-only builds over shared standard library packages.
+//
+// Takes stdlib (PackageSet) which supplies read-only package handles.
+//
+// Returns TypeBuilderOption which enables lite mode.
+func WithLiteModePackages(stdlib PackageSet) TypeBuilderOption {
+	return func(m *TypeBuilder) {
+		m.liteMode = true
+		m.liteBuilder, m.liteBuilderErr = newLiteBuilder(layerPackageSetOf(stdlib), m.config, m.layerCounters)
 	}
 }

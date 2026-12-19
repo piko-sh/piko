@@ -1,0 +1,86 @@
+// Copyright 2026 PolitePixels Limited
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// This project stands against fascism, authoritarianism, and all forms of
+// oppression. We built this to empower people, not to enable those who would
+// strip others of their rights and dignity.
+
+package generation_state_pwk
+
+schema generation_state
+
+// Encoders check every frame against the limits registered for its root.
+emit {
+	partial                  false
+	decode                   none
+	accessors                none
+	verify_on_encode_default true
+}
+
+// PageOutputRecord is one committed page output, found by its page output key.
+@sorted_by(Key)
+type PageOutputRecord record {
+	// Key is the page output key.
+	Key string
+
+	// Path is the slash-separated file path relative to the project root, under dist/.
+	Path string
+
+	// Size is the file's size in bytes as written.
+	Size int64
+
+	// ModTimeNanoseconds is the file's modification time as written, in Unix nanoseconds.
+	ModTimeNanoseconds int64
+
+	// ContentHash is the xxhash of the content as written.
+	ContentHash uint64
+}
+
+// PageOutputLedger lists the page outputs of the last committed generation.
+@root
+type PageOutputLedger record {
+	// Records holds one entry per page output key.
+	Records []PageOutputRecord
+}
+
+// CommitJournalEntry is one file a journalled commit replaces.
+type CommitJournalEntry record {
+	// Target is the file being replaced.
+	Target string
+
+	// HadPrevious is true when the target existed before the commit, so a backup of it
+	// was kept.
+	HadPrevious bool
+}
+
+// CommitJournal records the files a commit is about to replace, so that an interrupted
+// commit can be rolled back.
+@root
+type CommitJournal record {
+	// Generation identifies the commit.
+	Generation uint64
+
+	// Token is the transaction token that names the commit's staged and backup copies.
+	Token string
+
+	// Entries lists the replaced files in commit order.
+	Entries []CommitJournalEntry
+}
+
+// GenerationRecord holds the number of the last committed generation.
+@root
+type GenerationRecord record {
+	// Generation is the committed generation.
+	Generation uint64
+}

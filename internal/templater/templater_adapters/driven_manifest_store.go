@@ -61,10 +61,8 @@ const (
 	pathSeparator = "/"
 )
 
-// ManifestStore is the runtime representation of the compiled manifest. It implements
-// ManifestStoreView and loads static data from a provider (JSON or FlatBuffers),
-// dynamically linking it with the live function pointers registered by the compiled
-// components' init() functions.
+// ManifestStore links a compiled manifest with functions registered by compiled
+// components.
 type ManifestStore struct {
 	// registry provides template functions; uses the global registry if nil.
 	registry templater_domain.FunctionRegistry

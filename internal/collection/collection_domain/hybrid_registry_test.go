@@ -24,6 +24,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/collection/collection_dto"
 	"piko.sh/piko/wdk/clock"
 )
@@ -31,9 +33,7 @@ import (
 func mustCastToDefaultHybridRegistry(t *testing.T, reg HybridRegistryPort) *defaultHybridRegistry {
 	t.Helper()
 	hr, ok := reg.(*defaultHybridRegistry)
-	if !ok {
-		t.Fatal("expected *defaultHybridRegistry")
-	}
+	require.True(t, ok, "expected *defaultHybridRegistry")
 	return hr
 }
 
@@ -46,13 +46,9 @@ func TestRegisterHybridSnapshot(t *testing.T) {
 
 	RegisterHybridSnapshot(context.Background(), "markdown", "blog", blob, etag, config)
 
-	if !HasHybridCollection("markdown", "blog") {
-		t.Error("Expected hybrid collection to be registered")
-	}
+	assert.True(t, HasHybridCollection("markdown", "blog"), "expected hybrid collection to be registered")
 
-	if HasHybridCollection("markdown", "nonexistent") {
-		t.Error("Expected nonexistent collection to not be registered")
-	}
+	assert.False(t, HasHybridCollection("markdown", "nonexistent"), "expected nonexistent collection to not be registered")
 }
 
 func TestGetHybridBlob(t *testing.T) {
@@ -66,21 +62,13 @@ func TestGetHybridBlob(t *testing.T) {
 
 	retrievedBlob, needsRevalidation := GetHybridBlob(context.Background(), "markdown", "blog")
 
-	if string(retrievedBlob) != string(blob) {
-		t.Errorf("Expected blob %q, got %q", blob, retrievedBlob)
-	}
+	assert.Equal(t, string(blob), string(retrievedBlob))
 
-	if needsRevalidation {
-		t.Error("Expected needsRevalidation to be false immediately after registration")
-	}
+	assert.False(t, needsRevalidation, "expected needsRevalidation to be false immediately after registration")
 
 	nilBlob, needsRevalidation := GetHybridBlob(context.Background(), "markdown", "nonexistent")
-	if nilBlob != nil {
-		t.Error("Expected nil blob for nonexistent collection")
-	}
-	if needsRevalidation {
-		t.Error("Expected needsRevalidation to be false for nonexistent collection")
-	}
+	assert.Nil(t, nilBlob, "expected nil blob for nonexistent collection")
+	assert.False(t, needsRevalidation, "expected needsRevalidation to be false for nonexistent collection")
 }
 
 func TestGetHybridETag(t *testing.T) {
@@ -93,14 +81,10 @@ func TestGetHybridETag(t *testing.T) {
 	RegisterHybridSnapshot(context.Background(), "markdown", "blog", blob, etag, config)
 
 	retrievedETag := GetHybridETag("markdown", "blog")
-	if retrievedETag != etag {
-		t.Errorf("Expected ETag %q, got %q", etag, retrievedETag)
-	}
+	assert.Equal(t, etag, retrievedETag)
 
 	emptyETag := GetHybridETag("markdown", "nonexistent")
-	if emptyETag != "" {
-		t.Errorf("Expected empty ETag for nonexistent collection, got %q", emptyETag)
-	}
+	assert.Empty(t, emptyETag, "expected empty ETag for nonexistent collection")
 }
 
 func TestListHybridCollections(t *testing.T) {
@@ -115,20 +99,11 @@ func TestListHybridCollections(t *testing.T) {
 
 	keys := ListHybridCollections()
 
-	if len(keys) != 3 {
-		t.Errorf("Expected 3 collections, got %d", len(keys))
-	}
-
-	keyMap := make(map[string]bool)
-	for _, key := range keys {
-		keyMap[key] = true
-	}
+	assert.Len(t, keys, 3)
 
 	expectedKeys := []string{"markdown:blog", "markdown:docs", "cms:products"}
 	for _, expected := range expectedKeys {
-		if !keyMap[expected] {
-			t.Errorf("Expected key %q to be in list", expected)
-		}
+		assert.Contains(t, keys, expected, "expected key %q to be in list", expected)
 	}
 }
 
@@ -162,9 +137,7 @@ func TestMakeHybridKey(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			key := makeHybridKey(tc.providerName, tc.collectionName)
-			if key != tc.expectedKey {
-				t.Errorf("Expected key %q, got %q", tc.expectedKey, key)
-			}
+			assert.Equal(t, tc.expectedKey, key)
 		})
 	}
 }
@@ -184,9 +157,7 @@ func TestShouldRevalidate_TTLExpired(t *testing.T) {
 		Config:          config,
 	}
 
-	if !shouldRevalidate(entry, mockClock) {
-		t.Error("Expected shouldRevalidate to return true for expired TTL")
-	}
+	assert.True(t, shouldRevalidate(entry, mockClock), "expected shouldRevalidate to return true for expired TTL")
 }
 
 func TestShouldRevalidate_TTLNotExpired(t *testing.T) {
@@ -204,9 +175,7 @@ func TestShouldRevalidate_TTLNotExpired(t *testing.T) {
 		Config:          config,
 	}
 
-	if shouldRevalidate(entry, mockClock) {
-		t.Error("Expected shouldRevalidate to return false for non-expired TTL")
-	}
+	assert.False(t, shouldRevalidate(entry, mockClock), "expected shouldRevalidate to return false for non-expired TTL")
 }
 
 func TestShouldRevalidate_ZeroTTL(t *testing.T) {
@@ -224,9 +193,7 @@ func TestShouldRevalidate_ZeroTTL(t *testing.T) {
 		Config:          config,
 	}
 
-	if !shouldRevalidate(entry, mockClock) {
-		t.Error("Expected shouldRevalidate to return true for zero TTL")
-	}
+	assert.True(t, shouldRevalidate(entry, mockClock), "expected shouldRevalidate to return true for zero TTL")
 }
 
 func TestShouldRevalidate_ClockAdvance(t *testing.T) {
@@ -244,19 +211,13 @@ func TestShouldRevalidate_ClockAdvance(t *testing.T) {
 		Config:          config,
 	}
 
-	if shouldRevalidate(entry, mockClock) {
-		t.Error("Expected shouldRevalidate to return false initially")
-	}
+	assert.False(t, shouldRevalidate(entry, mockClock), "expected shouldRevalidate to return false initially")
 
 	mockClock.Advance(30 * time.Second)
-	if shouldRevalidate(entry, mockClock) {
-		t.Error("Expected shouldRevalidate to return false at 30 seconds")
-	}
+	assert.False(t, shouldRevalidate(entry, mockClock), "expected shouldRevalidate to return false at 30 seconds")
 
 	mockClock.Advance(31 * time.Second)
-	if !shouldRevalidate(entry, mockClock) {
-		t.Error("Expected shouldRevalidate to return true after TTL expires")
-	}
+	assert.True(t, shouldRevalidate(entry, mockClock), "expected shouldRevalidate to return true after TTL expires")
 }
 
 func TestConcurrentRegistration(t *testing.T) {
@@ -277,9 +238,7 @@ func TestConcurrentRegistration(t *testing.T) {
 
 	wg.Wait()
 
-	if !HasHybridCollection("provider", "collection") {
-		t.Error("Expected hybrid collection to be registered")
-	}
+	assert.True(t, HasHybridCollection("provider", "collection"), "expected hybrid collection to be registered")
 }
 
 func TestConcurrentGetHybridBlob(t *testing.T) {
@@ -297,9 +256,7 @@ func TestConcurrentGetHybridBlob(t *testing.T) {
 	for range numGoroutines {
 		wg.Go(func() {
 			retrievedBlob, _ := GetHybridBlob(context.Background(), "markdown", "concurrent")
-			if string(retrievedBlob) != string(blob) {
-				t.Errorf("Concurrent access returned wrong blob")
-			}
+			assert.Equal(t, string(blob), string(retrievedBlob), "concurrent access returned wrong blob")
 		})
 	}
 
@@ -342,23 +299,17 @@ func TestTriggerHybridRevalidation_ConcurrentCalls(t *testing.T) {
 
 func TestNewDefaultHybridRegistry(t *testing.T) {
 	registry := newDefaultHybridRegistry()
-	if registry == nil {
-		t.Fatal("newDefaultHybridRegistry() returned nil")
-	}
+	require.NotNil(t, registry, "newDefaultHybridRegistry() returned nil")
 }
 
 func TestNewDefaultHybridRegistry_WithRuntimeRegistry(t *testing.T) {
 	mockRegistry := &MockRuntimeProviderRegistry{}
 	registry := newDefaultHybridRegistry(withHybridRuntimeRegistry(mockRegistry))
 
-	if registry == nil {
-		t.Fatal("newDefaultHybridRegistry() returned nil")
-	}
+	require.NotNil(t, registry, "newDefaultHybridRegistry() returned nil")
 
 	r := mustCastToDefaultHybridRegistry(t, registry)
-	if r.runtimeRegistry != mockRegistry {
-		t.Error("withHybridRuntimeRegistry did not inject the mock registry")
-	}
+	assert.Same(t, mockRegistry, r.runtimeRegistry, "withHybridRuntimeRegistry did not inject the mock registry")
 }
 
 func TestNewDefaultHybridRegistry_WithEncoder(t *testing.T) {
@@ -369,14 +320,10 @@ func TestNewDefaultHybridRegistry_WithEncoder(t *testing.T) {
 	}
 	registry := newDefaultHybridRegistry(withHybridEncoder(encoder))
 
-	if registry == nil {
-		t.Fatal("newDefaultHybridRegistry() returned nil")
-	}
+	require.NotNil(t, registry, "newDefaultHybridRegistry() returned nil")
 
 	r := mustCastToDefaultHybridRegistry(t, registry)
-	if r.encoder != encoder {
-		t.Error("withHybridEncoder did not inject the mock encoder")
-	}
+	assert.Same(t, encoder, r.encoder, "withHybridEncoder did not inject the mock encoder")
 }
 
 func TestNewDefaultHybridRegistry_MultipleOptions(t *testing.T) {
@@ -392,17 +339,11 @@ func TestNewDefaultHybridRegistry_MultipleOptions(t *testing.T) {
 		withHybridEncoder(encoder),
 	)
 
-	if registry == nil {
-		t.Fatal("newDefaultHybridRegistry() returned nil")
-	}
+	require.NotNil(t, registry, "newDefaultHybridRegistry() returned nil")
 
 	r := mustCastToDefaultHybridRegistry(t, registry)
-	if r.runtimeRegistry != mockRegistry {
-		t.Error("runtimeRegistry not injected")
-	}
-	if r.encoder != encoder {
-		t.Error("encoder not injected")
-	}
+	assert.Same(t, mockRegistry, r.runtimeRegistry, "runtimeRegistry not injected")
+	assert.Same(t, encoder, r.encoder, "encoder not injected")
 }
 
 func TestNewDefaultHybridRegistry_WithHybridClock(t *testing.T) {
@@ -411,18 +352,12 @@ func TestNewDefaultHybridRegistry_WithHybridClock(t *testing.T) {
 
 	registry := newDefaultHybridRegistry(withHybridClock(mockClock))
 
-	if registry == nil {
-		t.Fatal("newDefaultHybridRegistry() returned nil")
-	}
+	require.NotNil(t, registry, "newDefaultHybridRegistry() returned nil")
 
 	r := mustCastToDefaultHybridRegistry(t, registry)
-	if r.clock != mockClock {
-		t.Error("withHybridClock did not inject the mock clock")
-	}
+	assert.Same(t, mockClock, r.clock, "withHybridClock did not inject the mock clock")
 
-	if r.clock.Now() != baseTime {
-		t.Errorf("Expected time %v, got %v", baseTime, r.clock.Now())
-	}
+	assert.Equal(t, baseTime, r.clock.Now())
 }
 
 func Test_setHybridClock(t *testing.T) {
@@ -437,14 +372,10 @@ func Test_setHybridClock(t *testing.T) {
 
 	setHybridClock(mockClock)
 
-	if defaultHybridClock != mockClock {
-		t.Error("setHybridClock did not set the package-level clock")
-	}
+	assert.Same(t, mockClock, defaultHybridClock, "setHybridClock did not set the package-level clock")
 
 	setHybridClock(clock.RealClock())
-	if defaultHybridClock == mockClock {
-		t.Error("setHybridClock did not reset to real clock")
-	}
+	assert.NotEqual(t, mockClock, defaultHybridClock, "setHybridClock did not reset to real clock")
 }
 
 func Test_setHybridClock_AffectsRegistration(t *testing.T) {
@@ -467,16 +398,12 @@ func Test_setHybridClock_AffectsRegistration(t *testing.T) {
 	RegisterHybridSnapshot(context.Background(), "test", "collection", []byte("data"), "etag", config)
 
 	_, needsRevalidation := GetHybridBlob(context.Background(), "test", "collection")
-	if needsRevalidation {
-		t.Error("Expected no revalidation needed immediately after registration")
-	}
+	assert.False(t, needsRevalidation, "expected no revalidation needed immediately after registration")
 
 	mockClock.Advance(2 * time.Minute)
 
 	_, needsRevalidation = GetHybridBlob(context.Background(), "test", "collection")
-	if !needsRevalidation {
-		t.Error("Expected revalidation needed after TTL expired")
-	}
+	assert.True(t, needsRevalidation, "expected revalidation needed after TTL expired")
 }
 
 func TestDefaultHybridRegistry_Register(t *testing.T) {
@@ -487,9 +414,7 @@ func TestDefaultHybridRegistry_Register(t *testing.T) {
 
 	registry.Register(context.Background(), "provider", "collection", []byte("data"), "etag", config)
 
-	if !HasHybridCollection("provider", "collection") {
-		t.Error("Expected collection to be registered")
-	}
+	assert.True(t, HasHybridCollection("provider", "collection"), "expected collection to be registered")
 }
 
 func TestDefaultHybridRegistry_GetBlob(t *testing.T) {
@@ -502,9 +427,7 @@ func TestDefaultHybridRegistry_GetBlob(t *testing.T) {
 	registry := newDefaultHybridRegistry()
 	retrievedBlob, _ := registry.GetBlob(context.Background(), "provider", "collection")
 
-	if string(retrievedBlob) != string(blob) {
-		t.Errorf("Expected blob %q, got %q", blob, retrievedBlob)
-	}
+	assert.Equal(t, string(blob), string(retrievedBlob))
 }
 
 func TestDefaultHybridRegistry_GetETag(t *testing.T) {
@@ -516,9 +439,7 @@ func TestDefaultHybridRegistry_GetETag(t *testing.T) {
 	registry := newDefaultHybridRegistry()
 	etag := registry.GetETag("provider", "collection")
 
-	if etag != "test-etag" {
-		t.Errorf("Expected etag 'test-etag', got %q", etag)
-	}
+	assert.Equal(t, "test-etag", etag)
 }
 
 func TestDefaultHybridRegistry_Has(t *testing.T) {
@@ -526,16 +447,12 @@ func TestDefaultHybridRegistry_Has(t *testing.T) {
 
 	registry := newDefaultHybridRegistry()
 
-	if registry.Has("provider", "collection") {
-		t.Error("Expected Has to return false for unregistered collection")
-	}
+	assert.False(t, registry.Has("provider", "collection"), "expected Has to return false for unregistered collection")
 
 	config := collection_dto.DefaultHybridConfig()
 	RegisterHybridSnapshot(context.Background(), "provider", "collection", []byte("data"), "etag", config)
 
-	if !registry.Has("provider", "collection") {
-		t.Error("Expected Has to return true for registered collection")
-	}
+	assert.True(t, registry.Has("provider", "collection"), "expected Has to return true for registered collection")
 }
 
 func TestDefaultHybridRegistry_List(t *testing.T) {
@@ -548,35 +465,25 @@ func TestDefaultHybridRegistry_List(t *testing.T) {
 	registry := newDefaultHybridRegistry()
 	keys := registry.List()
 
-	if len(keys) != 2 {
-		t.Errorf("Expected 2 keys, got %d", len(keys))
-	}
+	assert.Len(t, keys, 2)
 }
 
 func TestHybridError_Error(t *testing.T) {
 	err := &hybridError{message: "test error message"}
 
-	if err.Error() != "test error message" {
-		t.Errorf("Expected 'test error message', got %q", err.Error())
-	}
+	assert.EqualError(t, err, "test error message")
 }
 
 func TestErrProviderNotFound(t *testing.T) {
 	err := errProviderNotFound("test-provider")
 
-	expectedMessage := "hybrid provider not found: test-provider"
-	if err.Error() != expectedMessage {
-		t.Errorf("Expected %q, got %q", expectedMessage, err.Error())
-	}
+	assert.EqualError(t, err, "hybrid provider not found: test-provider")
 }
 
 func TestErrProviderNotHybridCapable(t *testing.T) {
 	err := errProviderNotHybridCapable("test-provider")
 
-	expectedMessage := "provider does not support hybrid mode: test-provider"
-	if err.Error() != expectedMessage {
-		t.Errorf("Expected %q, got %q", expectedMessage, err.Error())
-	}
+	assert.EqualError(t, err, "provider does not support hybrid mode: test-provider")
 }
 
 func TestGetHybridCapableProviderFromRegistry_ProviderNotFound(t *testing.T) {
@@ -585,9 +492,7 @@ func TestGetHybridCapableProviderFromRegistry_ProviderNotFound(t *testing.T) {
 	mockRegistry := NewDefaultRuntimeProviderRegistry()
 
 	_, err := getHybridCapableProviderFromRegistry("nonexistent", mockRegistry)
-	if err == nil {
-		t.Error("Expected error for nonexistent provider")
-	}
+	assert.Error(t, err, "expected error for nonexistent provider")
 }
 
 func TestGetHybridCapableProviderFromRegistry_NotHybridCapable(t *testing.T) {
@@ -601,9 +506,7 @@ func TestGetHybridCapableProviderFromRegistry_NotHybridCapable(t *testing.T) {
 	mockRegistry := NewDefaultRuntimeProviderRegistry()
 
 	_, err := getHybridCapableProviderFromRegistry("non-hybrid", mockRegistry)
-	if err == nil {
-		t.Error("Expected error for non-hybrid-capable provider")
-	}
+	assert.Error(t, err, "expected error for non-hybrid-capable provider")
 }
 
 func TestApplyRevalidationResultWithEncoder_Error(t *testing.T) {
@@ -622,13 +525,9 @@ func TestApplyRevalidationResultWithEncoder_Error(t *testing.T) {
 	}
 
 	newVal, err := applyRevalidationResult(context.Background(), entry, result, nil)
-	if err != nil {
-		t.Fatalf("applyRevalidationResult() returned error: %v", err)
-	}
+	require.NoError(t, err, "applyRevalidationResult() returned error")
 
-	if newVal.LastRevalidated != result.RevalidatedAt {
-		t.Error("Expected LastRevalidated to be updated")
-	}
+	assert.Equal(t, result.RevalidatedAt, newVal.LastRevalidated, "expected LastRevalidated to be updated")
 }
 
 func TestApplyRevalidationResultWithEncoder_NoChange(t *testing.T) {
@@ -648,16 +547,10 @@ func TestApplyRevalidationResultWithEncoder_NoChange(t *testing.T) {
 	}
 
 	newVal, err := applyRevalidationResult(context.Background(), entry, result, nil)
-	if err != nil {
-		t.Fatalf("applyRevalidationResult() returned error: %v", err)
-	}
+	require.NoError(t, err, "applyRevalidationResult() returned error")
 
-	if string(newVal.CurrentBlob) != "original" {
-		t.Error("Expected blob to remain unchanged")
-	}
-	if newVal.CurrentETag != "original-etag" {
-		t.Error("Expected etag to remain unchanged")
-	}
+	assert.Equal(t, "original", string(newVal.CurrentBlob), "expected blob to remain unchanged")
+	assert.Equal(t, "original-etag", newVal.CurrentETag, "expected etag to remain unchanged")
 }
 
 func TestApplyRevalidationResultWithEncoder_EmptyItems(t *testing.T) {
@@ -677,13 +570,9 @@ func TestApplyRevalidationResultWithEncoder_EmptyItems(t *testing.T) {
 	}
 
 	newVal, err := applyRevalidationResult(context.Background(), entry, result, nil)
-	if err != nil {
-		t.Fatalf("applyRevalidationResult() returned error: %v", err)
-	}
+	require.NoError(t, err, "applyRevalidationResult() returned error")
 
-	if string(newVal.CurrentBlob) != "original" {
-		t.Error("Expected blob to remain unchanged for empty items")
-	}
+	assert.Equal(t, "original", string(newVal.CurrentBlob), "expected blob to remain unchanged for empty items")
 }
 
 func TestApplyRevalidationResultWithEncoder_Success(t *testing.T) {
@@ -713,16 +602,10 @@ func TestApplyRevalidationResultWithEncoder_Success(t *testing.T) {
 	}
 
 	newVal, err := applyRevalidationResult(context.Background(), entry, result, encoder)
-	if err != nil {
-		t.Fatalf("applyRevalidationResult() returned error: %v", err)
-	}
+	require.NoError(t, err, "applyRevalidationResult() returned error")
 
-	if string(newVal.CurrentBlob) != "new-encoded-data" {
-		t.Errorf("Expected blob 'new-encoded-data', got %q", newVal.CurrentBlob)
-	}
-	if newVal.CurrentETag != "new-etag" {
-		t.Errorf("Expected etag 'new-etag', got %q", newVal.CurrentETag)
-	}
+	assert.Equal(t, "new-encoded-data", string(newVal.CurrentBlob))
+	assert.Equal(t, "new-etag", newVal.CurrentETag)
 }
 
 func TestEncodeItemsToBlob(t *testing.T) {
@@ -735,13 +618,9 @@ func TestEncodeItemsToBlob(t *testing.T) {
 	items := []collection_dto.ContentItem{{ID: "test"}}
 
 	blob, err := encodeItemsToBlob(items, encoder)
-	if err != nil {
-		t.Fatalf("encodeItemsToBlob() failed: %v", err)
-	}
+	require.NoError(t, err, "encodeItemsToBlob() failed")
 
-	if string(blob) != "encoded" {
-		t.Errorf("Expected 'encoded', got %q", blob)
-	}
+	assert.Equal(t, "encoded", string(blob))
 }
 
 type mockHybridCapableProvider struct {
@@ -780,17 +659,11 @@ func TestValidateAndFetchIfChanged_ETagUnchanged(t *testing.T) {
 
 	finalResult := validateAndFetchIfChanged(context.Background(), provider, entry, result)
 
-	if finalResult.ETagChanged {
-		t.Error("Expected ETagChanged to be false")
-	}
+	assert.False(t, finalResult.ETagChanged)
 
-	if finalResult.NewETag != "etag-123" {
-		t.Errorf("Expected NewETag 'etag-123', got %q", finalResult.NewETag)
-	}
+	assert.Equal(t, "etag-123", finalResult.NewETag)
 
-	if finalResult.NewItems != nil {
-		t.Error("Expected NewItems to be nil when ETag unchanged")
-	}
+	assert.Nil(t, finalResult.NewItems, "expected NewItems to be nil when ETag unchanged")
 }
 
 func TestValidateAndFetchIfChanged_ETagValidationError(t *testing.T) {
@@ -811,9 +684,7 @@ func TestValidateAndFetchIfChanged_ETagValidationError(t *testing.T) {
 
 	finalResult := validateAndFetchIfChanged(context.Background(), provider, entry, result)
 
-	if finalResult.Error == nil {
-		t.Error("Expected error from validation failure")
-	}
+	assert.Error(t, finalResult.Error, "expected error from validation failure")
 }
 
 func TestValidateAndFetchIfChanged_ETagChanged(t *testing.T) {
@@ -839,17 +710,11 @@ func TestValidateAndFetchIfChanged_ETagChanged(t *testing.T) {
 
 	finalResult := validateAndFetchIfChanged(context.Background(), provider, entry, result)
 
-	if !finalResult.ETagChanged {
-		t.Error("Expected ETagChanged to be true")
-	}
+	assert.True(t, finalResult.ETagChanged)
 
-	if finalResult.NewETag != "new-etag" {
-		t.Errorf("Expected NewETag 'new-etag', got %q", finalResult.NewETag)
-	}
+	assert.Equal(t, "new-etag", finalResult.NewETag)
 
-	if len(finalResult.NewItems) != 2 {
-		t.Errorf("Expected 2 new items, got %d", len(finalResult.NewItems))
-	}
+	assert.Len(t, finalResult.NewItems, 2)
 }
 
 func TestFetchFreshContent_Success(t *testing.T) {
@@ -875,13 +740,9 @@ func TestFetchFreshContent_Success(t *testing.T) {
 
 	finalResult := fetchFreshContent(context.Background(), provider, entry, "new-etag", result)
 
-	if finalResult.Error != nil {
-		t.Fatalf("fetchFreshContent() returned error: %v", finalResult.Error)
-	}
+	require.NoError(t, finalResult.Error, "fetchFreshContent() returned error")
 
-	if len(finalResult.NewItems) != 3 {
-		t.Errorf("Expected 3 items, got %d", len(finalResult.NewItems))
-	}
+	assert.Len(t, finalResult.NewItems, 3)
 }
 
 func TestFetchFreshContent_Error(t *testing.T) {
@@ -902,13 +763,9 @@ func TestFetchFreshContent_Error(t *testing.T) {
 
 	finalResult := fetchFreshContent(context.Background(), provider, entry, "new-etag", result)
 
-	if finalResult.Error == nil {
-		t.Error("Expected error from fetch failure")
-	}
+	assert.Error(t, finalResult.Error, "expected error from fetch failure")
 
-	if finalResult.NewItems != nil {
-		t.Error("Expected NewItems to be nil on error")
-	}
+	assert.Nil(t, finalResult.NewItems, "expected NewItems to be nil on error")
 }
 
 func TestRevalidateHybridCollectionWithDependencies_ProviderNotFound(t *testing.T) {
@@ -934,13 +791,9 @@ func TestRevalidateHybridCollectionWithDependencies_ProviderNotFound(t *testing.
 		mockClock,
 	)
 
-	if result.Error == nil {
-		t.Error("Expected error for nonexistent provider")
-	}
+	assert.Error(t, result.Error, "expected error for nonexistent provider")
 
-	if result.RevalidatedAt != baseTime {
-		t.Errorf("Expected RevalidatedAt %v, got %v", baseTime, result.RevalidatedAt)
-	}
+	assert.Equal(t, baseTime, result.RevalidatedAt)
 }
 
 func TestRevalidateHybridCollectionWithDependencies_ProviderNotHybridCapable(t *testing.T) {
@@ -969,30 +822,21 @@ func TestRevalidateHybridCollectionWithDependencies_ProviderNotHybridCapable(t *
 		mockClock,
 	)
 
-	if result.Error == nil {
-		t.Error("Expected error for non-hybrid-capable provider")
-	}
+	assert.Error(t, result.Error, "expected error for non-hybrid-capable provider")
 }
 
 func TestTryResetHybridRegistry_Success(t *testing.T) {
-	if err := TryResetHybridRegistry(); err != nil {
-		t.Fatalf("TryResetHybridRegistry returned unexpected error: %v", err)
-	}
+	require.NoError(t, TryResetHybridRegistry(), "TryResetHybridRegistry returned unexpected error")
 
 	config := collection_dto.DefaultHybridConfig()
 	RegisterHybridSnapshot(context.Background(), "provider", "collection", []byte("data"), "etag", config)
 
-	if !HasHybridCollection("provider", "collection") {
-		t.Fatal("expected collection to be registered before reset")
-	}
+	require.True(t, HasHybridCollection("provider", "collection"), "expected collection to be registered before reset")
 
-	if err := TryResetHybridRegistry(); err != nil {
-		t.Fatalf("TryResetHybridRegistry returned unexpected error: %v", err)
-	}
+	require.NoError(t, TryResetHybridRegistry(), "TryResetHybridRegistry returned unexpected error")
 
-	if HasHybridCollection("provider", "collection") {
-		t.Error("expected collection to be cleared after reset")
-	}
+	assert.False(t, HasHybridCollection("provider", "collection"), "expected collection to be cleared after reset")
+
 }
 
 func TestResetHybridRegistry_NoPanicOnRepeatedReset(t *testing.T) {

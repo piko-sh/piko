@@ -19,37 +19,38 @@
 
 # hack/tools/download.sh - Download all required development tools
 #
-# Downloads all code generation tools (flatc, protoc) to the .tools/
-# directory. Each tool is downloaded only if not already present at the
-# correct version.
+# The script keeps protoc in .tools/ and caches the pinned Periwinkle CLI
+# module in the Go module cache. It discards the temporary CLI binary.
 #
 # Usage:
 #   ./hack/tools/download.sh
 
 # shellcheck source=../lib/init.sh
 source "$(dirname "$0")/../lib/init.sh"
+# shellcheck source=../lib/periwinkle_schemas.sh
+source "${PIKO_LIB_DIR}/periwinkle_schemas.sh"
 
 # Path to the tools scripts.
 TOOLS_DIR="${PIKO_ROOT}/hack/tools"
 
-# download_all downloads all required tools.
+# download_all installs protoc and checks that the Periwinkle CLI builds.
 # Globals:
 #   TOOLS_DIR - Read
 download_all() {
     piko::log::header "Downloading development tools"
 
-    piko::log::info "Downloading flatc..."
-    "${TOOLS_DIR}/flatc.sh"
-
-    piko::log::blank
     piko::log::info "Downloading protoc..."
     "${TOOLS_DIR}/protoc.sh"
+
+    piko::log::blank
+    piko::log::info "Fetching the Periwinkle CLI..."
+    piko::periwinkle::ensure_cli
+    piko::periwinkle::cleanup_cli
 
     piko::log::footer
     piko::log::success "All tools downloaded successfully!"
     piko::log::blank
     piko::log::info "Tools installed to: ${PIKO_ROOT}/.tools/"
-    piko::log::detail "- flatc"
     piko::log::detail "- protoc"
 }
 

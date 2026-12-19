@@ -137,7 +137,10 @@ func (c *Container) createDefaultRegistryService() {
 		}
 		serviceOptions = append(serviceOptions, registry_domain.WithDefaultBuildIdentity(release, hash))
 	}
-	serviceOptions = append(serviceOptions, registry_domain.WithDefaultVariantOrigin(variantOrigin))
+	serviceOptions = append(serviceOptions,
+		registry_domain.WithDefaultVariantOrigin(variantOrigin),
+		registry_domain.WithBlobGCHoldGrace(c.registryBlobGCHoldGrace),
+	)
 	c.registryService = registry_domain.NewRegistryService(
 		metaStore, blobStores, eventBus, metadataCache,
 		serviceOptions...,
@@ -261,7 +264,12 @@ func (c *Container) publishReleaseLayer(ctx context.Context, overlay registry_do
 	if release == unversionedReleaseID {
 		l.Warn(ctx, "Publishing as 'unversioned' (no WithReleaseID and no VCS revision); concurrent canary releases would collide on one release id, so set WithReleaseID per build")
 	}
-	digest := registry_domain.SeedDigest(seed)
+	digest, err := registry_domain.SeedDigest(seed)
+	if err != nil {
+		l.Error(ctx, "Failed to compute release seed digest; skipping cross-release publish",
+			logger_domain.String(logKeyRelease, release), logger_domain.Error(err))
+		return
+	}
 
 	publishOptions := make([]registry_domain.PublishOption, 0, 1)
 	if replicator != nil {
@@ -315,8 +323,11 @@ func (c *Container) verifyReleaseHasNoConflict(ctx context.Context) error {
 		return nil
 	}
 	release, _ := buildReleaseIdentity(c.releaseIDOverride)
-	digest := registry_domain.SeedDigest(c.registryReleaseSeed)
-	err := registry_domain.CheckReleaseConflict(ctx, c.registryReleaseOverlay, release, digest)
+	digest, err := registry_domain.SeedDigest(c.registryReleaseSeed)
+	if err != nil {
+		return fmt.Errorf("computing seed digest for release %q: %w", release, err)
+	}
+	err = registry_domain.CheckReleaseConflict(ctx, c.registryReleaseOverlay, release, digest)
 	if err == nil {
 		return nil
 	}

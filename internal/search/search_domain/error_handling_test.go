@@ -25,10 +25,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"piko.sh/piko/internal/collection/collection_dto"
+	"piko.sh/piko/internal/search/search_adapters"
 	"piko.sh/piko/internal/search/search_domain"
 	"piko.sh/piko/internal/search/search_dto"
-	"piko.sh/piko/internal/search/search_schema/search_schema_gen"
 )
 
 type mockScorerWithError struct {
@@ -57,7 +60,7 @@ func TestQueryProcessor_ContextCancellation_InSearch(t *testing.T) {
 	docs := createTestDocuments(50, "Test")
 
 	config := search_domain.DefaultIndexBuildConfig()
-	reader := buildTestIndex(t, docs, search_schema_gen.SearchModeFast, config)
+	reader := buildTestIndex(t, docs, search_dto.SearchModeFast, config)
 
 	processor := search_domain.NewQueryProcessorForIndex(reader)
 	scorer := search_domain.NewBM25Scorer(search_domain.BM25DefaultK1, search_domain.BM25DefaultB)
@@ -70,10 +73,9 @@ func TestQueryProcessor_ContextCancellation_InSearch(t *testing.T) {
 		Limit: 100,
 	}
 
-	ctx, cancel := context.WithTimeoutCause(context.Background(), 1*time.Nanosecond, fmt.Errorf("test: simulating expired deadline"))
-	defer cancel()
-
-	time.Sleep(10 * time.Millisecond)
+	cause := errors.New("test: simulating expired deadline")
+	ctx, cancel := context.WithCancelCause(context.Background())
+	cancel(cause)
 
 	_, err := processor.Search(
 		ctx,
@@ -83,14 +85,7 @@ func TestQueryProcessor_ContextCancellation_InSearch(t *testing.T) {
 		searchConfig,
 	)
 
-	if err != nil {
-		if !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
-			t.Errorf("Expected context cancellation error, got: %v", err)
-		}
-		t.Logf("Context cancellation handled correctly: %v", err)
-	} else {
-		t.Log("Search completed before context cancellation (acceptable)")
-	}
+	require.ErrorIs(t, err, cause)
 }
 
 func TestQueryProcessor_ContextCancellation_Immediate(t *testing.T) {
@@ -99,7 +94,7 @@ func TestQueryProcessor_ContextCancellation_Immediate(t *testing.T) {
 	docs := createTestDocuments(10, "Test")
 
 	config := search_domain.DefaultIndexBuildConfig()
-	reader := buildTestIndex(t, docs, search_schema_gen.SearchModeFast, config)
+	reader := buildTestIndex(t, docs, search_dto.SearchModeFast, config)
 
 	processor := search_domain.NewQueryProcessorForIndex(reader)
 	scorer := search_domain.NewBM25Scorer(search_domain.BM25DefaultK1, search_domain.BM25DefaultB)
@@ -133,7 +128,7 @@ func TestQueryProcessor_ScoringErrors(t *testing.T) {
 	docs := createTestDocuments(5, "Test")
 
 	config := search_domain.DefaultIndexBuildConfig()
-	reader := buildTestIndex(t, docs, search_schema_gen.SearchModeFast, config)
+	reader := buildTestIndex(t, docs, search_dto.SearchModeFast, config)
 
 	processor := search_domain.NewQueryProcessorForIndex(reader)
 
@@ -156,15 +151,8 @@ func TestQueryProcessor_ScoringErrors(t *testing.T) {
 		searchConfig,
 	)
 
-	if err != nil {
-		t.Errorf("Search should not fail when scoring errors occur, got: %v", err)
-	}
-
-	if len(results) > 0 {
-		t.Errorf("Expected no results when all scoring fails, got %d", len(results))
-	}
-
-	t.Log("Scoring errors handled gracefully - documents skipped")
+	require.ErrorIs(t, err, mockScorer.err)
+	assert.Empty(t, results)
 }
 
 func TestQueryProcessor_EmptyQuery(t *testing.T) {
@@ -173,7 +161,7 @@ func TestQueryProcessor_EmptyQuery(t *testing.T) {
 	docs := createTestDocuments(5, "Test")
 
 	config := search_domain.DefaultIndexBuildConfig()
-	reader := buildTestIndex(t, docs, search_schema_gen.SearchModeFast, config)
+	reader := buildTestIndex(t, docs, search_dto.SearchModeFast, config)
 
 	processor := search_domain.NewQueryProcessorForIndex(reader)
 	scorer := search_domain.NewBM25Scorer(search_domain.BM25DefaultK1, search_domain.BM25DefaultB)
@@ -213,13 +201,9 @@ func TestQueryProcessor_EmptyQuery(t *testing.T) {
 				searchConfig,
 			)
 
-			if err != nil {
-				t.Errorf("Should handle empty query gracefully, got error: %v", err)
-			}
+			assert.NoError(t, err)
 
-			if len(results) != 0 {
-				t.Errorf("Expected no results for empty query, got %d", len(results))
-			}
+			assert.Len(t, results, 0)
 		})
 	}
 }
@@ -230,7 +214,7 @@ func TestQueryProcessor_NoResults(t *testing.T) {
 	docs := createTestDocuments(5, "Programming")
 
 	config := search_domain.DefaultIndexBuildConfig()
-	reader := buildTestIndex(t, docs, search_schema_gen.SearchModeFast, config)
+	reader := buildTestIndex(t, docs, search_dto.SearchModeFast, config)
 
 	processor := search_domain.NewQueryProcessorForIndex(reader)
 	scorer := search_domain.NewBM25Scorer(search_domain.BM25DefaultK1, search_domain.BM25DefaultB)
@@ -250,13 +234,9 @@ func TestQueryProcessor_NoResults(t *testing.T) {
 		searchConfig,
 	)
 
-	if err != nil {
-		t.Errorf("Should handle no results gracefully, got error: %v", err)
-	}
+	assert.NoError(t, err)
 
-	if len(results) != 0 {
-		t.Errorf("Expected no results, got %d", len(results))
-	}
+	assert.Len(t, results, 0)
 }
 
 func TestIndexBuilder_EmptyDocuments(t *testing.T) {
@@ -306,29 +286,25 @@ func TestIndexBuilder_EmptyDocuments(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			builder := search_domain.NewIndexBuilder()
+			builder := search_domain.NewIndexBuilder(search_adapters.NewPeriwinkleIndexEncoder())
 			config := search_domain.DefaultIndexBuildConfig()
 
 			indexData, err := builder.BuildIndex(
 				context.Background(),
 				"test",
 				tc.docs,
-				search_schema_gen.SearchModeFast,
+				search_dto.SearchModeFast,
 				config,
 			)
 
-			if tc.shouldError && err == nil {
-				t.Errorf("Expected error for %s, got none", tc.description)
-			}
-
-			if !tc.shouldError && err != nil {
-				t.Errorf("Expected no error for %s, got: %v", tc.description, err)
+			if tc.shouldError {
+				assert.Error(t, err, tc.description)
+			} else {
+				assert.NoError(t, err, tc.description)
 			}
 
 			if !tc.shouldError && err == nil {
-				if len(indexData) == 0 {
-					t.Errorf("Expected index data for %s", tc.description)
-				}
+				assert.NotEmpty(t, indexData, tc.description)
 				t.Logf("%s: index size = %d bytes", tc.description, len(indexData))
 			}
 		})
@@ -367,7 +343,7 @@ func TestBM25Scorer_ExtremeValues(t *testing.T) {
 
 	docs := createTestDocuments(3, "Test")
 	config := search_domain.DefaultIndexBuildConfig()
-	reader := buildTestIndex(t, docs, search_schema_gen.SearchModeFast, config)
+	reader := buildTestIndex(t, docs, search_dto.SearchModeFast, config)
 
 	processor := search_domain.NewQueryProcessorForIndex(reader)
 
@@ -390,13 +366,9 @@ func TestBM25Scorer_ExtremeValues(t *testing.T) {
 				searchConfig,
 			)
 
-			if err != nil {
-				t.Errorf("Search with %s failed: %v", tc.name, err)
-			}
+			assert.NoError(t, err)
 
-			if len(results) == 0 {
-				t.Errorf("Expected results with %s", tc.name)
-			}
+			assert.NotEmpty(t, results, tc.name)
 
 			t.Logf("%s: found %d results with scores", tc.name, len(results))
 		})
@@ -424,7 +396,7 @@ func TestSearchWithExplanation(t *testing.T) {
 	}
 
 	config := search_domain.DefaultIndexBuildConfig()
-	reader := buildTestIndex(t, docs, search_schema_gen.SearchModeFast, config)
+	reader := buildTestIndex(t, docs, search_dto.SearchModeFast, config)
 
 	processor := search_domain.NewQueryProcessorForIndex(reader)
 	scorer := search_domain.NewBM25Scorer(search_domain.BM25DefaultK1, search_domain.BM25DefaultB)
@@ -445,38 +417,18 @@ func TestSearchWithExplanation(t *testing.T) {
 		searchConfig,
 	)
 
-	if err != nil {
-		t.Fatalf("SearchWithExplanation failed: %v", err)
-	}
+	require.NoError(t, err)
 
-	if len(results) == 0 {
-		t.Fatal("Expected at least one result")
-	}
-
-	if len(results) != len(explanations) {
-		t.Errorf("Expected %d explanations, got %d", len(results), len(explanations))
-	}
+	require.NotEmpty(t, results)
+	require.Len(t, explanations, len(results))
 
 	for i, explanation := range explanations {
-		if explanation == nil {
-			t.Errorf("Explanation %d is nil", i)
-			continue
-		}
-
-		if explanation.DocumentID != results[i].DocumentID {
-			t.Errorf("Explanation documentID %d doesn't match result documentID %d",
-				explanation.DocumentID, results[i].DocumentID)
-		}
-
-		if explanation.TotalScore != results[i].Score {
-			t.Errorf("Explanation score %.4f doesn't match result score %.4f",
-				explanation.TotalScore, results[i].Score)
-		}
+		require.NotNil(t, explanation, "explanation %d", i)
+		assert.Equal(t, results[i].DocumentID, explanation.DocumentID, "explanation %d document", i)
+		assert.InDelta(t, results[i].Score, explanation.TotalScore, 1e-9, "explanation %d score", i)
 
 		explanationString := explanation.String()
-		if explanationString == "" {
-			t.Error("Explanation string is empty")
-		}
+		assert.NotEmpty(t, explanationString, "explanation %d string", i)
 
 		t.Logf("Explanation %d:\n%s", i, explanationString)
 	}
@@ -487,7 +439,7 @@ func TestSearchWithExplanation_NoResults(t *testing.T) {
 
 	docs := createTestDocuments(2, "Test")
 	config := search_domain.DefaultIndexBuildConfig()
-	reader := buildTestIndex(t, docs, search_schema_gen.SearchModeFast, config)
+	reader := buildTestIndex(t, docs, search_dto.SearchModeFast, config)
 
 	processor := search_domain.NewQueryProcessorForIndex(reader)
 	scorer := search_domain.NewBM25Scorer(search_domain.BM25DefaultK1, search_domain.BM25DefaultB)
@@ -507,17 +459,11 @@ func TestSearchWithExplanation_NoResults(t *testing.T) {
 		searchConfig,
 	)
 
-	if err != nil {
-		t.Fatalf("SearchWithExplanation failed: %v", err)
-	}
+	require.NoError(t, err)
 
-	if len(results) != 0 {
-		t.Errorf("Expected no results, got %d", len(results))
-	}
+	assert.Len(t, results, 0)
 
-	if len(explanations) != 0 {
-		t.Errorf("Expected no explanations, got %d", len(explanations))
-	}
+	assert.Len(t, explanations, 0)
 }
 
 func TestIntegration_LargeIndex(t *testing.T) {
@@ -542,7 +488,7 @@ func TestIntegration_LargeIndex(t *testing.T) {
 	config := search_domain.DefaultIndexBuildConfig()
 
 	start := time.Now()
-	reader := buildTestIndex(t, docs, search_schema_gen.SearchModeFast, config)
+	reader := buildTestIndex(t, docs, search_dto.SearchModeFast, config)
 	buildTime := time.Since(start)
 
 	t.Logf("Built index of %d documents in %v", numDocuments, buildTime)
@@ -568,21 +514,14 @@ func TestIntegration_LargeIndex(t *testing.T) {
 	)
 	searchTime := time.Since(start)
 
-	if err != nil {
-		t.Fatalf("Search failed: %v", err)
-	}
+	require.NoError(t, err)
 
 	t.Logf("Searched %d documents in %v, found %d results",
 		numDocuments, searchTime, len(results))
 
-	if len(results) == 0 {
-		t.Error("Expected to find results in large index")
-	}
+	assert.NotEmpty(t, results, "results in a large index")
 
 	for i := 1; i < len(results); i++ {
-		if results[i].Score > results[i-1].Score {
-			t.Errorf("Results not sorted: result[%d].Score (%f) > result[%d].Score (%f)",
-				i, results[i].Score, i-1, results[i-1].Score)
-		}
+		assert.LessOrEqual(t, results[i].Score, results[i-1].Score, "result %d is ranked above a better result", i)
 	}
 }

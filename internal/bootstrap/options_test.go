@@ -37,7 +37,6 @@ import (
 	"piko.sh/piko/internal/profiler"
 	"piko.sh/piko/internal/render/render_domain"
 	"piko.sh/piko/internal/seo/seo_domain"
-	"piko.sh/safedisk"
 )
 
 type optionsStubCacheService struct{ cache_domain.Service }
@@ -204,19 +203,6 @@ func TestWithShutdownDrainDelay_StoresWholeSeconds(t *testing.T) {
 
 	require.NotNil(t, c.configServerOverrides)
 	assert.Equal(t, 2, *c.configServerOverrides.HealthProbe.ShutdownDrainDelay)
-}
-
-func TestWithJSONTypeInspectorCache_InstallsAJSONCacheProvider(t *testing.T) {
-	t.Parallel()
-
-	c := NewContainer(WithJSONTypeInspectorCache())
-	require.NotNil(t, c.typeDataProvider)
-
-	sandbox, err := safedisk.NewNoOpSandbox(t.TempDir(), safedisk.ModeReadWrite)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = sandbox.Close() })
-
-	assert.NotNil(t, c.typeDataProvider(sandbox))
 }
 
 func TestWithFrontendModule_UsesTheFirstConfigAndIgnoresDuplicates(t *testing.T) {
@@ -636,4 +622,12 @@ func TestTypeExportCacheDirectoryReachesTheTypeInspectorConfig(t *testing.T) {
 
 	assert.Equal(t, directory, c.typeInspectorConfig(".", "example.com/site").ExportCacheDirectory)
 	assert.Empty(t, NewContainer().typeInspectorConfig(".", "example.com/site").ExportCacheDirectory, "without the option the loader default applies")
+}
+
+func TestWithRegistryBlobGCHoldGrace_SetsTheGrace(t *testing.T) {
+	t.Parallel()
+
+	c := NewContainer(WithRegistryBlobGCHoldGrace(2 * time.Hour))
+
+	assert.Equal(t, 2*time.Hour, c.registryBlobGCHoldGrace)
 }

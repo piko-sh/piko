@@ -21,6 +21,7 @@ package inspector_domain
 import (
 	"context"
 	goast "go/ast"
+	"maps"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -31,13 +32,14 @@ import (
 )
 
 func TestMockTypeQuerier_ResolveExprToNamedType(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	t.Run("nil ResolveExprToNamedTypeFunc returns zero values", func(t *testing.T) {
 		t.Parallel()
 		m := &MockTypeQuerier{}
 		var calls atomic.Int64
-		got, name := m.ResolveExprToNamedType(&goast.Ident{Name: "X"}, "pkg", "file.go")
+		got, name := m.ResolveExprToNamedType(ctx, &goast.Ident{Name: "X"}, "pkg", "file.go")
 		calls.Add(1)
 
 		assert.Nil(t, got)
@@ -49,14 +51,14 @@ func TestMockTypeQuerier_ResolveExprToNamedType(t *testing.T) {
 		t.Parallel()
 		wantType := &inspector_dto.Type{Name: "Foo"}
 		m := &MockTypeQuerier{
-			ResolveExprToNamedTypeFunc: func(expression goast.Expr, importerPackagePath, importerFilePath string) (*inspector_dto.Type, string) {
+			ResolveExprToNamedTypeFunc: func(_ context.Context, expression goast.Expr, importerPackagePath, importerFilePath string) (*inspector_dto.Type, string) {
 				assert.Equal(t, "pkg/a", importerPackagePath)
 				assert.Equal(t, "a.go", importerFilePath)
 				return wantType, "Foo"
 			},
 		}
 
-		got, name := m.ResolveExprToNamedType(&goast.Ident{Name: "Foo"}, "pkg/a", "a.go")
+		got, name := m.ResolveExprToNamedType(ctx, &goast.Ident{Name: "Foo"}, "pkg/a", "a.go")
 
 		require.NotNil(t, got)
 		assert.Equal(t, "Foo", got.Name)
@@ -163,13 +165,15 @@ func TestMockTypeQuerier_ResolveToUnderlyingASTWithContext(t *testing.T) {
 }
 
 func TestMockTypeQuerier_GetAllSymbols(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	t.Run("nil GetAllSymbolsFunc returns nil", func(t *testing.T) {
 		t.Parallel()
 		m := &MockTypeQuerier{}
 		var calls atomic.Int64
-		got := m.GetAllSymbols()
+		got, err := m.GetAllSymbols(ctx)
+		require.NoError(t, err)
 		calls.Add(1)
 
 		assert.Nil(t, got)
@@ -182,12 +186,13 @@ func TestMockTypeQuerier_GetAllSymbols(t *testing.T) {
 			{Name: "Foo", Kind: "type", PackagePath: "pkg/a"},
 		}
 		m := &MockTypeQuerier{
-			GetAllSymbolsFunc: func() []inspector_dto.WorkspaceSymbol {
-				return want
+			GetAllSymbolsFunc: func(_ context.Context) ([]inspector_dto.WorkspaceSymbol, error) {
+				return want, nil
 			},
 		}
 
-		got := m.GetAllSymbols()
+		got, err := m.GetAllSymbols(ctx)
+		require.NoError(t, err)
 
 		require.Len(t, got, 1)
 		assert.Equal(t, "Foo", got[0].Name)
@@ -195,13 +200,15 @@ func TestMockTypeQuerier_GetAllSymbols(t *testing.T) {
 }
 
 func TestMockTypeQuerier_GetImplementationIndex(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	t.Run("nil GetImplementationIndexFunc returns nil", func(t *testing.T) {
 		t.Parallel()
 		m := &MockTypeQuerier{}
 		var calls atomic.Int64
-		got := m.GetImplementationIndex()
+		got, err := m.GetImplementationIndex(ctx)
+		require.NoError(t, err)
 		calls.Add(1)
 
 		assert.Nil(t, got)
@@ -214,25 +221,28 @@ func TestMockTypeQuerier_GetImplementationIndex(t *testing.T) {
 			Packages: map[string]*inspector_dto.Package{},
 		})
 		m := &MockTypeQuerier{
-			GetImplementationIndexFunc: func() *ImplementationIndex {
-				return want
+			GetImplementationIndexFunc: func(_ context.Context) (*ImplementationIndex, error) {
+				return want, nil
 			},
 		}
 
-		got := m.GetImplementationIndex()
+		got, err := m.GetImplementationIndex(ctx)
+		require.NoError(t, err)
 
 		assert.Same(t, want, got)
 	})
 }
 
 func TestMockTypeQuerier_GetTypeHierarchyIndex(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	t.Run("nil GetTypeHierarchyIndexFunc returns nil", func(t *testing.T) {
 		t.Parallel()
 		m := &MockTypeQuerier{}
 		var calls atomic.Int64
-		got := m.GetTypeHierarchyIndex()
+		got, err := m.GetTypeHierarchyIndex(ctx)
+		require.NoError(t, err)
 		calls.Add(1)
 
 		assert.Nil(t, got)
@@ -245,12 +255,13 @@ func TestMockTypeQuerier_GetTypeHierarchyIndex(t *testing.T) {
 			Packages: map[string]*inspector_dto.Package{},
 		})
 		m := &MockTypeQuerier{
-			GetTypeHierarchyIndexFunc: func() *TypeHierarchyIndex {
-				return want
+			GetTypeHierarchyIndexFunc: func(_ context.Context) (*TypeHierarchyIndex, error) {
+				return want, nil
 			},
 		}
 
-		got := m.GetTypeHierarchyIndex()
+		got, err := m.GetTypeHierarchyIndex(ctx)
+		require.NoError(t, err)
 
 		assert.Same(t, want, got)
 	})
@@ -321,13 +332,14 @@ func TestMockTypeQuerier_FindFieldType(t *testing.T) {
 }
 
 func TestMockTypeQuerier_FindFuncSignature(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	t.Run("nil FindFuncSignatureFunc returns nil", func(t *testing.T) {
 		t.Parallel()
 		m := &MockTypeQuerier{}
 		var calls atomic.Int64
-		got := m.FindFuncSignature("fmt", "Println", "pkg", "file.go")
+		got := m.FindFuncSignature(ctx, "fmt", "Println", "pkg", "file.go")
 		calls.Add(1)
 
 		assert.Nil(t, got)
@@ -341,14 +353,14 @@ func TestMockTypeQuerier_FindFuncSignature(t *testing.T) {
 			Results: []string{"int"},
 		}
 		m := &MockTypeQuerier{
-			FindFuncSignatureFunc: func(pkgAlias, functionName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature {
+			FindFuncSignatureFunc: func(_ context.Context, pkgAlias, functionName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature {
 				assert.Equal(t, "strings", pkgAlias)
 				assert.Equal(t, "Count", functionName)
 				return want
 			},
 		}
 
-		got := m.FindFuncSignature("strings", "Count", "pkg/c", "c.go")
+		got := m.FindFuncSignature(ctx, "strings", "Count", "pkg/c", "c.go")
 
 		require.NotNil(t, got)
 		assert.Equal(t, []string{"string"}, got.Params)
@@ -357,13 +369,14 @@ func TestMockTypeQuerier_FindFuncSignature(t *testing.T) {
 }
 
 func TestMockTypeQuerier_FindFuncReturnType(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	t.Run("nil FindFuncReturnTypeFunc returns nil", func(t *testing.T) {
 		t.Parallel()
 		m := &MockTypeQuerier{}
 		var calls atomic.Int64
-		got := m.FindFuncReturnType("fmt", "Sprintf", "pkg", "file.go")
+		got := m.FindFuncReturnType(ctx, "fmt", "Sprintf", "pkg", "file.go")
 		calls.Add(1)
 
 		assert.Nil(t, got)
@@ -374,27 +387,28 @@ func TestMockTypeQuerier_FindFuncReturnType(t *testing.T) {
 		t.Parallel()
 		want := &goast.Ident{Name: "string"}
 		m := &MockTypeQuerier{
-			FindFuncReturnTypeFunc: func(pkgAlias, functionName, importerPackagePath, importerFilePath string) goast.Expr {
+			FindFuncReturnTypeFunc: func(_ context.Context, pkgAlias, functionName, importerPackagePath, importerFilePath string) goast.Expr {
 				assert.Equal(t, "fmt", pkgAlias)
 				assert.Equal(t, "Sprintf", functionName)
 				return want
 			},
 		}
 
-		got := m.FindFuncReturnType("fmt", "Sprintf", "pkg/d", "d.go")
+		got := m.FindFuncReturnType(ctx, "fmt", "Sprintf", "pkg/d", "d.go")
 
 		assert.Same(t, want, got)
 	})
 }
 
 func TestMockTypeQuerier_FindFuncInfo(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	t.Run("nil FindFuncInfoFunc returns nil", func(t *testing.T) {
 		t.Parallel()
 		m := &MockTypeQuerier{}
 		var calls atomic.Int64
-		got := m.FindFuncInfo("pkg", "DoWork", "pkg/a", "a.go")
+		got := m.FindFuncInfo(ctx, "pkg", "DoWork", "pkg/a", "a.go")
 		calls.Add(1)
 
 		assert.Nil(t, got)
@@ -405,13 +419,13 @@ func TestMockTypeQuerier_FindFuncInfo(t *testing.T) {
 		t.Parallel()
 		want := &inspector_dto.Function{Name: "DoWork", TypeString: "func() error"}
 		m := &MockTypeQuerier{
-			FindFuncInfoFunc: func(pkgAlias, functionName, importerPackagePath, importerFilePath string) *inspector_dto.Function {
+			FindFuncInfoFunc: func(_ context.Context, pkgAlias, functionName, importerPackagePath, importerFilePath string) *inspector_dto.Function {
 				assert.Equal(t, "DoWork", functionName)
 				return want
 			},
 		}
 
-		got := m.FindFuncInfo("myapp", "DoWork", "pkg/e", "e.go")
+		got := m.FindFuncInfo(ctx, "myapp", "DoWork", "pkg/e", "e.go")
 
 		require.NotNil(t, got)
 		assert.Equal(t, "DoWork", got.Name)
@@ -514,13 +528,14 @@ func TestMockTypeQuerier_FindMethodInfo(t *testing.T) {
 }
 
 func TestMockTypeQuerier_ResolvePackageAlias(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	t.Run("nil ResolvePackageAliasFunc returns empty string", func(t *testing.T) {
 		t.Parallel()
 		m := &MockTypeQuerier{}
 		var calls atomic.Int64
-		got := m.ResolvePackageAlias("fmt", "pkg", "file.go")
+		got := m.ResolvePackageAlias(ctx, "fmt", "pkg", "file.go")
 		calls.Add(1)
 
 		assert.Equal(t, "", got)
@@ -530,27 +545,28 @@ func TestMockTypeQuerier_ResolvePackageAlias(t *testing.T) {
 	t.Run("delegates to ResolvePackageAliasFunc", func(t *testing.T) {
 		t.Parallel()
 		m := &MockTypeQuerier{
-			ResolvePackageAliasFunc: func(aliasToResolve, importerPackagePath, importerFilePath string) string {
+			ResolvePackageAliasFunc: func(_ context.Context, aliasToResolve, importerPackagePath, importerFilePath string) string {
 				assert.Equal(t, "fmt", aliasToResolve)
 				assert.Equal(t, "pkg/i", importerPackagePath)
 				return "fmt"
 			},
 		}
 
-		got := m.ResolvePackageAlias("fmt", "pkg/i", "i.go")
+		got := m.ResolvePackageAlias(ctx, "fmt", "pkg/i", "i.go")
 
 		assert.Equal(t, "fmt", got)
 	})
 }
 
 func TestMockTypeQuerier_FindPackageVariable(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	t.Run("nil FindPackageVariableFunc returns nil", func(t *testing.T) {
 		t.Parallel()
 		m := &MockTypeQuerier{}
 		var calls atomic.Int64
-		got := m.FindPackageVariable("os", "Stdin", "pkg", "file.go")
+		got := m.FindPackageVariable(ctx, "os", "Stdin", "pkg", "file.go")
 		calls.Add(1)
 
 		assert.Nil(t, got)
@@ -561,14 +577,14 @@ func TestMockTypeQuerier_FindPackageVariable(t *testing.T) {
 		t.Parallel()
 		want := &inspector_dto.Variable{Name: "Stdin", TypeString: "*os.File"}
 		m := &MockTypeQuerier{
-			FindPackageVariableFunc: func(pkgAlias, varName, importerPackagePath, importerFilePath string) *inspector_dto.Variable {
+			FindPackageVariableFunc: func(_ context.Context, pkgAlias, varName, importerPackagePath, importerFilePath string) *inspector_dto.Variable {
 				assert.Equal(t, "os", pkgAlias)
 				assert.Equal(t, "Stdin", varName)
 				return want
 			},
 		}
 
-		got := m.FindPackageVariable("os", "Stdin", "pkg/j", "j.go")
+		got := m.FindPackageVariable(ctx, "os", "Stdin", "pkg/j", "j.go")
 
 		require.NotNil(t, got)
 		assert.Equal(t, "Stdin", got.Name)
@@ -576,13 +592,14 @@ func TestMockTypeQuerier_FindPackageVariable(t *testing.T) {
 }
 
 func TestMockTypeQuerier_FindPackageVariableType(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	t.Run("nil FindPackageVariableTypeFunc returns empty string", func(t *testing.T) {
 		t.Parallel()
 		m := &MockTypeQuerier{}
 		var calls atomic.Int64
-		got := m.FindPackageVariableType("os", "Args", "pkg", "file.go")
+		got := m.FindPackageVariableType(ctx, "os", "Args", "pkg", "file.go")
 		calls.Add(1)
 
 		assert.Equal(t, "", got)
@@ -592,38 +609,38 @@ func TestMockTypeQuerier_FindPackageVariableType(t *testing.T) {
 	t.Run("delegates to FindPackageVariableTypeFunc", func(t *testing.T) {
 		t.Parallel()
 		m := &MockTypeQuerier{
-			FindPackageVariableTypeFunc: func(pkgAlias, varName, importerPackagePath, importerFilePath string) string {
+			FindPackageVariableTypeFunc: func(_ context.Context, pkgAlias, varName, importerPackagePath, importerFilePath string) string {
 				assert.Equal(t, "os", pkgAlias)
 				assert.Equal(t, "Args", varName)
 				return "[]string"
 			},
 		}
 
-		got := m.FindPackageVariableType("os", "Args", "pkg/k", "k.go")
+		got := m.FindPackageVariableType(ctx, "os", "Args", "pkg/k", "k.go")
 
 		assert.Equal(t, "[]string", got)
 	})
 }
 
-func TestMockTypeQuerier_GetAllPackages(t *testing.T) {
+func TestMockTypeQuerier_PackageLookup(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
-	t.Run("nil GetAllPackagesFunc returns empty map", func(t *testing.T) {
+	t.Run("nil GetAllPackagesFunc finds nothing", func(t *testing.T) {
 		t.Parallel()
 		m := &MockTypeQuerier{}
-		var calls atomic.Int64
-		got := m.GetAllPackages()
-		calls.Add(1)
 
-		require.NotNil(t, got)
-		assert.Empty(t, got)
-		assert.Equal(t, int64(1), calls.Load())
+		_, found := m.LookupPackage(ctx, "pkg/x")
+		assert.False(t, found)
+		_, found = m.FindPackageDefiningType(ctx, "x", "T")
+		assert.False(t, found)
+		assert.Empty(t, maps.Collect(m.PackagesDeclaringType("T")))
 	})
 
-	t.Run("delegates to GetAllPackagesFunc", func(t *testing.T) {
+	t.Run("reads GetAllPackagesFunc", func(t *testing.T) {
 		t.Parallel()
 		want := map[string]*inspector_dto.Package{
-			"pkg/x": {Name: "x", Path: "pkg/x"},
+			"pkg/x": {Name: "x", Path: "pkg/x", NamedTypes: map[string]*inspector_dto.Type{"T": {Name: "T"}}},
 		}
 		m := &MockTypeQuerier{
 			GetAllPackagesFunc: func() map[string]*inspector_dto.Package {
@@ -631,21 +648,25 @@ func TestMockTypeQuerier_GetAllPackages(t *testing.T) {
 			},
 		}
 
-		got := m.GetAllPackages()
-
-		require.Len(t, got, 1)
-		assert.Equal(t, "x", got["pkg/x"].Name)
+		got, found := m.LookupPackage(ctx, "pkg/x")
+		require.True(t, found)
+		assert.Same(t, want["pkg/x"], got)
+		path, found := m.FindPackageDefiningType(ctx, "x", "T")
+		assert.True(t, found)
+		assert.Equal(t, "pkg/x", path)
+		assert.Equal(t, map[string]string{"pkg/x": "x"}, maps.Collect(m.PackagesDeclaringType("T")))
 	})
 }
 
 func TestMockTypeQuerier_FindRenderReturnType(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	t.Run("nil FindRenderReturnTypeFunc returns nil", func(t *testing.T) {
 		t.Parallel()
 		m := &MockTypeQuerier{}
 		var calls atomic.Int64
-		got := m.FindRenderReturnType("pkg/comp", "comp.go")
+		got := m.FindRenderReturnType(ctx, "pkg/comp", "comp.go")
 		calls.Add(1)
 
 		assert.Nil(t, got)
@@ -656,27 +677,28 @@ func TestMockTypeQuerier_FindRenderReturnType(t *testing.T) {
 		t.Parallel()
 		want := &goast.Ident{Name: "Node"}
 		m := &MockTypeQuerier{
-			FindRenderReturnTypeFunc: func(componentPackagePath, componentFilePath string) goast.Expr {
+			FindRenderReturnTypeFunc: func(_ context.Context, componentPackagePath, componentFilePath string) goast.Expr {
 				assert.Equal(t, "pkg/comp", componentPackagePath)
 				assert.Equal(t, "comp.go", componentFilePath)
 				return want
 			},
 		}
 
-		got := m.FindRenderReturnType("pkg/comp", "comp.go")
+		got := m.FindRenderReturnType(ctx, "pkg/comp", "comp.go")
 
 		assert.Same(t, want, got)
 	})
 }
 
 func TestMockTypeQuerier_GetImportsForFile(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	t.Run("nil GetImportsForFileFunc returns empty map", func(t *testing.T) {
 		t.Parallel()
 		m := &MockTypeQuerier{}
 		var calls atomic.Int64
-		got := m.GetImportsForFile("pkg", "file.go")
+		got := m.GetImportsForFile(ctx, "pkg", "file.go")
 		calls.Add(1)
 
 		require.NotNil(t, got)
@@ -688,13 +710,13 @@ func TestMockTypeQuerier_GetImportsForFile(t *testing.T) {
 		t.Parallel()
 		want := map[string]string{"fmt": "fmt", "io": "io"}
 		m := &MockTypeQuerier{
-			GetImportsForFileFunc: func(importerPackagePath, importerFilePath string) map[string]string {
+			GetImportsForFileFunc: func(_ context.Context, importerPackagePath, importerFilePath string) map[string]string {
 				assert.Equal(t, "pkg/l", importerPackagePath)
 				return want
 			},
 		}
 
-		got := m.GetImportsForFile("pkg/l", "l.go")
+		got := m.GetImportsForFile(ctx, "pkg/l", "l.go")
 
 		assert.Equal(t, want, got)
 	})
@@ -761,13 +783,14 @@ func TestMockTypeQuerier_GetAllFieldsAndMethods(t *testing.T) {
 }
 
 func TestMockTypeQuerier_FindFileWithImportAlias(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	t.Run("nil FindFileWithImportAliasFunc returns empty string", func(t *testing.T) {
 		t.Parallel()
 		m := &MockTypeQuerier{}
 		var calls atomic.Int64
-		got := m.FindFileWithImportAlias("pkg/n", "n", "pkg/n")
+		got := m.FindFileWithImportAlias(ctx, "pkg/n", "n", "pkg/n")
 		calls.Add(1)
 
 		assert.Equal(t, "", got)
@@ -777,7 +800,7 @@ func TestMockTypeQuerier_FindFileWithImportAlias(t *testing.T) {
 	t.Run("delegates to FindFileWithImportAliasFunc", func(t *testing.T) {
 		t.Parallel()
 		m := &MockTypeQuerier{
-			FindFileWithImportAliasFunc: func(packagePath, alias, canonicalPath string) string {
+			FindFileWithImportAliasFunc: func(_ context.Context, packagePath, alias, canonicalPath string) string {
 				assert.Equal(t, "pkg/n", packagePath)
 				assert.Equal(t, "n", alias)
 				assert.Equal(t, "pkg/n", canonicalPath)
@@ -785,7 +808,7 @@ func TestMockTypeQuerier_FindFileWithImportAlias(t *testing.T) {
 			},
 		}
 
-		got := m.FindFileWithImportAlias("pkg/n", "n", "pkg/n")
+		got := m.FindFileWithImportAlias(ctx, "pkg/n", "n", "pkg/n")
 
 		assert.Equal(t, "/abs/n.go", got)
 	})
@@ -822,13 +845,14 @@ func TestMockTypeQuerier_FindPackagePathForTypeDTO(t *testing.T) {
 }
 
 func TestMockTypeQuerier_Debug(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	t.Run("nil DebugFunc returns nil", func(t *testing.T) {
 		t.Parallel()
 		m := &MockTypeQuerier{}
 		var calls atomic.Int64
-		got := m.Debug("pkg", "file.go")
+		got := m.Debug(ctx, "pkg", "file.go")
 		calls.Add(1)
 
 		assert.Nil(t, got)
@@ -839,13 +863,13 @@ func TestMockTypeQuerier_Debug(t *testing.T) {
 		t.Parallel()
 		want := []string{"debug line 1", "debug line 2"}
 		m := &MockTypeQuerier{
-			DebugFunc: func(importerPackagePath, importerFilePath string) []string {
+			DebugFunc: func(_ context.Context, importerPackagePath, importerFilePath string) []string {
 				assert.Equal(t, "pkg/o", importerPackagePath)
 				return want
 			},
 		}
 
-		got := m.Debug("pkg/o", "o.go")
+		got := m.Debug(ctx, "pkg/o", "o.go")
 
 		assert.Equal(t, want, got)
 	})
@@ -881,13 +905,14 @@ func TestMockTypeQuerier_PackagePathForFile(t *testing.T) {
 }
 
 func TestMockTypeQuerier_GetFilesForPackage(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	t.Run("nil GetFilesForPackageFunc returns nil", func(t *testing.T) {
 		t.Parallel()
 		m := &MockTypeQuerier{}
 		var calls atomic.Int64
-		got := m.GetFilesForPackage("pkg/p")
+		got := m.GetFilesForPackage(ctx, "pkg/p")
 		calls.Add(1)
 
 		assert.Nil(t, got)
@@ -898,26 +923,27 @@ func TestMockTypeQuerier_GetFilesForPackage(t *testing.T) {
 		t.Parallel()
 		want := []string{"a.go", "b.go", "c.go"}
 		m := &MockTypeQuerier{
-			GetFilesForPackageFunc: func(packagePath string) []string {
+			GetFilesForPackageFunc: func(_ context.Context, packagePath string) []string {
 				assert.Equal(t, "pkg/p", packagePath)
 				return want
 			},
 		}
 
-		got := m.GetFilesForPackage("pkg/p")
+		got := m.GetFilesForPackage(ctx, "pkg/p")
 
 		assert.Equal(t, want, got)
 	})
 }
 
 func TestMockTypeQuerier_DebugDTO(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	t.Run("nil DebugDTOFunc returns nil", func(t *testing.T) {
 		t.Parallel()
 		m := &MockTypeQuerier{}
 		var calls atomic.Int64
-		got := m.DebugDTO()
+		got := m.DebugDTO(ctx)
 		calls.Add(1)
 
 		assert.Nil(t, got)
@@ -930,25 +956,26 @@ func TestMockTypeQuerier_DebugDTO(t *testing.T) {
 			"pkg/q": {"type Foo", "func Bar"},
 		}
 		m := &MockTypeQuerier{
-			DebugDTOFunc: func() map[string][]string {
+			DebugDTOFunc: func(_ context.Context) map[string][]string {
 				return want
 			},
 		}
 
-		got := m.DebugDTO()
+		got := m.DebugDTO(ctx)
 
 		assert.Equal(t, want, got)
 	})
 }
 
 func TestMockTypeQuerier_DebugPackageDTO(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	t.Run("nil DebugPackageDTOFunc returns nil", func(t *testing.T) {
 		t.Parallel()
 		m := &MockTypeQuerier{}
 		var calls atomic.Int64
-		got := m.DebugPackageDTO("pkg/r")
+		got := m.DebugPackageDTO(ctx, "pkg/r")
 		calls.Add(1)
 
 		assert.Nil(t, got)
@@ -959,26 +986,27 @@ func TestMockTypeQuerier_DebugPackageDTO(t *testing.T) {
 		t.Parallel()
 		want := []string{"type Alpha", "func Beta"}
 		m := &MockTypeQuerier{
-			DebugPackageDTOFunc: func(packagePath string) []string {
+			DebugPackageDTOFunc: func(_ context.Context, packagePath string) []string {
 				assert.Equal(t, "pkg/r", packagePath)
 				return want
 			},
 		}
 
-		got := m.DebugPackageDTO("pkg/r")
+		got := m.DebugPackageDTO(ctx, "pkg/r")
 
 		assert.Equal(t, want, got)
 	})
 }
 
 func TestMockTypeQuerier_ZeroValueIsUsable(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	m := &MockTypeQuerier{}
 	identifier := &goast.Ident{Name: "T"}
 	typeDTO := &inspector_dto.Type{Name: "X"}
 
-	typ, name := m.ResolveExprToNamedType(identifier, "", "")
+	typ, name := m.ResolveExprToNamedType(ctx, identifier, "", "")
 	assert.Nil(t, typ)
 	assert.Equal(t, "", name)
 
@@ -993,44 +1021,50 @@ func TestMockTypeQuerier_ZeroValueIsUsable(t *testing.T) {
 	assert.Same(t, identifier, gotExpr)
 	assert.Equal(t, "", gotFile)
 
-	assert.Nil(t, m.GetAllSymbols())
+	symbols, err := m.GetAllSymbols(ctx)
+	require.NoError(t, err)
+	assert.Nil(t, symbols)
 	assert.Nil(t, m.GetAllFieldsAndMethods(t.Context(), identifier, "", ""))
-	assert.Nil(t, m.GetFilesForPackage(""))
-	assert.Nil(t, m.Debug("", ""))
-	assert.Nil(t, m.DebugPackageDTO(""))
+	assert.Nil(t, m.GetFilesForPackage(ctx, ""))
+	assert.Nil(t, m.Debug(ctx, "", ""))
+	assert.Nil(t, m.DebugPackageDTO(ctx, ""))
 
-	assert.Nil(t, m.GetImplementationIndex())
-	assert.Nil(t, m.GetTypeHierarchyIndex())
+	implementationIndex, err := m.GetImplementationIndex(ctx)
+	require.NoError(t, err)
+	assert.Nil(t, implementationIndex)
+	hierarchyIndex, err := m.GetTypeHierarchyIndex(ctx)
+	require.NoError(t, err)
+	assert.Nil(t, hierarchyIndex)
 	assert.Nil(t, m.FindFieldInfo(context.Background(), identifier, "", "", ""))
 	assert.Nil(t, m.FindFieldType(t.Context(), identifier, "", "", ""))
-	assert.Nil(t, m.FindFuncSignature("", "", "", ""))
-	assert.Nil(t, m.FindFuncReturnType("", "", "", ""))
-	assert.Nil(t, m.FindFuncInfo("", "", "", ""))
+	assert.Nil(t, m.FindFuncSignature(ctx, "", "", "", ""))
+	assert.Nil(t, m.FindFuncReturnType(ctx, "", "", "", ""))
+	assert.Nil(t, m.FindFuncInfo(ctx, "", "", "", ""))
 	assert.Nil(t, m.FindMethodSignature(t.Context(), identifier, "", "", ""))
 	assert.Nil(t, m.FindMethodReturnType(t.Context(), identifier, "", "", ""))
 	assert.Nil(t, m.FindMethodInfo(t.Context(), identifier, "", "", ""))
-	assert.Nil(t, m.FindPackageVariable("", "", "", ""))
-	assert.Nil(t, m.FindRenderReturnType("", ""))
+	assert.Nil(t, m.FindPackageVariable(ctx, "", "", "", ""))
+	assert.Nil(t, m.FindRenderReturnType(ctx, "", ""))
 	assert.Nil(t, m.FindPropsType(""))
 
-	assert.Equal(t, "", m.ResolvePackageAlias("", "", ""))
-	assert.Equal(t, "", m.FindPackageVariableType("", "", "", ""))
-	assert.Equal(t, "", m.FindFileWithImportAlias("", "", ""))
+	assert.Equal(t, "", m.ResolvePackageAlias(ctx, "", "", ""))
+	assert.Equal(t, "", m.FindPackageVariableType(ctx, "", "", "", ""))
+	assert.Equal(t, "", m.FindFileWithImportAlias(ctx, "", "", ""))
 	assert.Equal(t, "", m.FindPackagePathForTypeDTO(typeDTO))
 	assert.Equal(t, "", m.PackagePathForFile(""))
 
-	allPackages := m.GetAllPackages()
-	require.NotNil(t, allPackages)
-	assert.Empty(t, allPackages)
+	_, packageFound := m.LookupPackage(ctx, "")
+	assert.False(t, packageFound)
 
-	imports := m.GetImportsForFile("", "")
+	imports := m.GetImportsForFile(ctx, "", "")
 	require.NotNil(t, imports)
 	assert.Empty(t, imports)
 
-	assert.Nil(t, m.DebugDTO())
+	assert.Nil(t, m.DebugDTO(ctx))
 }
 
 func TestMockTypeQuerier_ConcurrentAccess(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	const goroutines = 50
@@ -1039,7 +1073,7 @@ func TestMockTypeQuerier_ConcurrentAccess(t *testing.T) {
 	typeDTO := &inspector_dto.Type{Name: "C"}
 
 	m := &MockTypeQuerier{
-		ResolveExprToNamedTypeFunc: func(expression goast.Expr, importerPackagePath, importerFilePath string) (*inspector_dto.Type, string) {
+		ResolveExprToNamedTypeFunc: func(_ context.Context, expression goast.Expr, importerPackagePath, importerFilePath string) (*inspector_dto.Type, string) {
 			return &inspector_dto.Type{Name: "R"}, "R"
 		},
 		ResolveExprToNamedTypeWithMemoizationFunc: func(ctx context.Context, typeExpr goast.Expr, importerPackagePath, importerFilePath string) (*inspector_dto.Type, string) {
@@ -1051,14 +1085,14 @@ func TestMockTypeQuerier_ConcurrentAccess(t *testing.T) {
 		ResolveToUnderlyingASTWithContextFunc: func(ctx context.Context, typeExpr goast.Expr, currentFilePath string) (goast.Expr, string) {
 			return typeExpr, "ctx"
 		},
-		GetAllSymbolsFunc: func() []inspector_dto.WorkspaceSymbol {
-			return []inspector_dto.WorkspaceSymbol{{Name: "S"}}
+		GetAllSymbolsFunc: func(_ context.Context) ([]inspector_dto.WorkspaceSymbol, error) {
+			return []inspector_dto.WorkspaceSymbol{{Name: "S"}}, nil
 		},
-		GetImplementationIndexFunc: func() *ImplementationIndex {
-			return nil
+		GetImplementationIndexFunc: func(_ context.Context) (*ImplementationIndex, error) {
+			return nil, nil
 		},
-		GetTypeHierarchyIndexFunc: func() *TypeHierarchyIndex {
-			return nil
+		GetTypeHierarchyIndexFunc: func(_ context.Context) (*TypeHierarchyIndex, error) {
+			return nil, nil
 		},
 		FindFieldInfoFunc: func(ctx context.Context, baseType goast.Expr, fieldName, importerPackagePath, importerFilePath string) *inspector_dto.FieldInfo {
 			return &inspector_dto.FieldInfo{Name: fieldName}
@@ -1066,13 +1100,13 @@ func TestMockTypeQuerier_ConcurrentAccess(t *testing.T) {
 		FindFieldTypeFunc: func(_ context.Context, baseType goast.Expr, fieldName, importerPackagePath, importerFilePath string) goast.Expr {
 			return baseType
 		},
-		FindFuncSignatureFunc: func(pkgAlias, functionName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature {
+		FindFuncSignatureFunc: func(_ context.Context, pkgAlias, functionName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature {
 			return &inspector_dto.FunctionSignature{}
 		},
-		FindFuncReturnTypeFunc: func(pkgAlias, functionName, importerPackagePath, importerFilePath string) goast.Expr {
+		FindFuncReturnTypeFunc: func(_ context.Context, pkgAlias, functionName, importerPackagePath, importerFilePath string) goast.Expr {
 			return identifier
 		},
-		FindFuncInfoFunc: func(pkgAlias, functionName, importerPackagePath, importerFilePath string) *inspector_dto.Function {
+		FindFuncInfoFunc: func(_ context.Context, pkgAlias, functionName, importerPackagePath, importerFilePath string) *inspector_dto.Function {
 			return &inspector_dto.Function{Name: functionName}
 		},
 		FindMethodSignatureFunc: func(_ context.Context, baseType goast.Expr, methodName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature {
@@ -1084,22 +1118,22 @@ func TestMockTypeQuerier_ConcurrentAccess(t *testing.T) {
 		FindMethodInfoFunc: func(_ context.Context, baseType goast.Expr, methodName, importerPackagePath, importerFilePath string) *inspector_dto.Method {
 			return &inspector_dto.Method{Name: methodName}
 		},
-		ResolvePackageAliasFunc: func(aliasToResolve, importerPackagePath, importerFilePath string) string {
+		ResolvePackageAliasFunc: func(_ context.Context, aliasToResolve, importerPackagePath, importerFilePath string) string {
 			return aliasToResolve
 		},
-		FindPackageVariableFunc: func(pkgAlias, varName, importerPackagePath, importerFilePath string) *inspector_dto.Variable {
+		FindPackageVariableFunc: func(_ context.Context, pkgAlias, varName, importerPackagePath, importerFilePath string) *inspector_dto.Variable {
 			return &inspector_dto.Variable{Name: varName}
 		},
-		FindPackageVariableTypeFunc: func(pkgAlias, varName, importerPackagePath, importerFilePath string) string {
+		FindPackageVariableTypeFunc: func(_ context.Context, pkgAlias, varName, importerPackagePath, importerFilePath string) string {
 			return "string"
 		},
 		GetAllPackagesFunc: func() map[string]*inspector_dto.Package {
 			return map[string]*inspector_dto.Package{"p": {Name: "p"}}
 		},
-		FindRenderReturnTypeFunc: func(componentPackagePath, componentFilePath string) goast.Expr {
+		FindRenderReturnTypeFunc: func(_ context.Context, componentPackagePath, componentFilePath string) goast.Expr {
 			return identifier
 		},
-		GetImportsForFileFunc: func(importerPackagePath, importerFilePath string) map[string]string {
+		GetImportsForFileFunc: func(_ context.Context, importerPackagePath, importerFilePath string) map[string]string {
 			return map[string]string{"fmt": "fmt"}
 		},
 		FindPropsTypeFunc: func(filePath string) goast.Expr {
@@ -1108,25 +1142,25 @@ func TestMockTypeQuerier_ConcurrentAccess(t *testing.T) {
 		GetAllFieldsAndMethodsFunc: func(_ context.Context, baseType goast.Expr, importerPackagePath, importerFilePath string) []string {
 			return []string{"field"}
 		},
-		FindFileWithImportAliasFunc: func(packagePath, alias, canonicalPath string) string {
+		FindFileWithImportAliasFunc: func(_ context.Context, packagePath, alias, canonicalPath string) string {
 			return "found.go"
 		},
 		FindPackagePathForTypeDTOFunc: func(target *inspector_dto.Type) string {
 			return "pkg/found"
 		},
-		DebugFunc: func(importerPackagePath, importerFilePath string) []string {
+		DebugFunc: func(_ context.Context, importerPackagePath, importerFilePath string) []string {
 			return []string{"dbg"}
 		},
 		PackagePathForFileFunc: func(filePath string) string {
 			return "pkg/file"
 		},
-		GetFilesForPackageFunc: func(packagePath string) []string {
+		GetFilesForPackageFunc: func(_ context.Context, packagePath string) []string {
 			return []string{"a.go"}
 		},
-		DebugDTOFunc: func() map[string][]string {
+		DebugDTOFunc: func(_ context.Context) map[string][]string {
 			return map[string][]string{"k": {"v"}}
 		},
-		DebugPackageDTOFunc: func(packagePath string) []string {
+		DebugPackageDTOFunc: func(_ context.Context, packagePath string) []string {
 			return []string{"info"}
 		},
 	}
@@ -1136,36 +1170,37 @@ func TestMockTypeQuerier_ConcurrentAccess(t *testing.T) {
 	for range goroutines {
 		wg.Go(func() {
 
-			m.ResolveExprToNamedType(identifier, "p", "f")
+			m.ResolveExprToNamedType(ctx, identifier, "p", "f")
 			m.ResolveExprToNamedTypeWithMemoization(context.Background(), identifier, "p", "f")
 			m.ResolveToUnderlyingAST(t.Context(), identifier, "f")
 			m.ResolveToUnderlyingASTWithContext(context.Background(), identifier, "f")
-			m.GetAllSymbols()
-			m.GetImplementationIndex()
-			m.GetTypeHierarchyIndex()
+			m.GetAllSymbols(ctx)
+			m.GetImplementationIndex(ctx)
+			m.GetTypeHierarchyIndex(ctx)
 			m.FindFieldInfo(context.Background(), identifier, "n", "p", "f")
 			m.FindFieldType(t.Context(), identifier, "n", "p", "f")
-			m.FindFuncSignature("a", "fn", "p", "f")
-			m.FindFuncReturnType("a", "fn", "p", "f")
-			m.FindFuncInfo("a", "fn", "p", "f")
+			m.FindFuncSignature(ctx, "a", "fn", "p", "f")
+			m.FindFuncReturnType(ctx, "a", "fn", "p", "f")
+			m.FindFuncInfo(ctx, "a", "fn", "p", "f")
 			m.FindMethodSignature(t.Context(), identifier, "m", "p", "f")
 			m.FindMethodReturnType(t.Context(), identifier, "m", "p", "f")
 			m.FindMethodInfo(t.Context(), identifier, "m", "p", "f")
-			m.ResolvePackageAlias("a", "p", "f")
-			m.FindPackageVariable("a", "v", "p", "f")
-			m.FindPackageVariableType("a", "v", "p", "f")
-			m.GetAllPackages()
-			m.FindRenderReturnType("p", "f")
-			m.GetImportsForFile("p", "f")
+			m.ResolvePackageAlias(ctx, "a", "p", "f")
+			m.FindPackageVariable(ctx, "a", "v", "p", "f")
+			m.FindPackageVariableType(ctx, "a", "v", "p", "f")
+			m.LookupPackage(ctx, "p")
+			m.FindPackageDefiningType(ctx, "a", "T")
+			m.FindRenderReturnType(ctx, "p", "f")
+			m.GetImportsForFile(ctx, "p", "f")
 			m.FindPropsType("f")
 			m.GetAllFieldsAndMethods(t.Context(), identifier, "p", "f")
-			m.FindFileWithImportAlias("p", "a", "c")
+			m.FindFileWithImportAlias(ctx, "p", "a", "c")
 			m.FindPackagePathForTypeDTO(typeDTO)
-			m.Debug("p", "f")
+			m.Debug(ctx, "p", "f")
 			m.PackagePathForFile("f")
-			m.GetFilesForPackage("p")
-			m.DebugDTO()
-			m.DebugPackageDTO("p")
+			m.GetFilesForPackage(ctx, "p")
+			m.DebugDTO(ctx)
+			m.DebugPackageDTO(ctx, "p")
 		})
 	}
 

@@ -97,23 +97,23 @@ type ReloadResult struct {
 // Reload updates the session's root packages, normally without running go list or
 // decoding export data.
 //
-// Reload rechecks edited roots and, when their APIs change, their transitive importers.
-// Changes to the file set or build constraints reapply Go file selection. Reload reuses
-// available imports. An incomplete dependency or an exceeded rebuild budget triggers a
-// reload from the saved listing. Only unseen import paths require a new listing.
+// The session rechecks edited roots and, when their APIs change, their transitive
+// importers. Changes to files or build constraints can trigger Go file selection. An
+// incomplete dependency or an exceeded rebuild budget triggers a rebuild from the saved
+// listing. Only unseen import paths require a new listing.
 //
-// Reload leaves previously returned packages untouched and does not retain the request
-// overlay. A failed reload preserves the session.
+// Previously returned packages stay unchanged. The session never retains the request
+// overlay and keeps its state on failure.
 //
-// Takes request (ReloadRequest) which carries the overlay, changed files, universe key
+// Takes request (ReloadRequest) which supplies the overlay, changed files, universe key
 // and settings.
 //
-// Returns []*packages.Package which holds the root packages in listing order.
-// Returns ReloadResult which reports the re-checks.
-// Returns error which wraps ErrSessionStale when the session cannot reload (the caller
-// must load in full and seed a new session), or the context's cause when cancelled.
+// Returns []*packages.Package which lists the root packages in listing order.
+// Returns ReloadResult which reports the packages rechecked.
+// Returns error which wraps ErrSessionStale when a full load and new session are needed,
+// or the cancellation cause when interrupted.
 //
-// Concurrency: Reloads of one session are serialised.
+// Concurrency: The session serialises updates.
 func (s *Session) Reload(ctx context.Context, request ReloadRequest) ([]*packages.Package, ReloadResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -139,6 +139,8 @@ func (s *Session) Reload(ctx context.Context, request ReloadRequest) ([]*package
 	st.readFile = s.readFile
 	st.statFile = s.statFile
 	st.clock = s.clock
+	st.exports = newExportEntryCodec(request.Load)
+	defer func() { _ = st.exports.close() }()
 	prepared, err := s.prepareRoots(ctx, st, request.Overlay, found)
 	if err != nil {
 		return nil, ReloadResult{}, err

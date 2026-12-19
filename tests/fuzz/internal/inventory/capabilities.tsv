@@ -1,6 +1,6 @@
 # kind	name	contract owner
 adapter-module	analytics_collector_ga4	public provider contract: analytics
-adapter-module	analytics_collector_grpcfb	public provider contract: analytics
+adapter-module	analytics_collector_grpcpwk	public provider contract: analytics
 adapter-module	analytics_collector_plausible	public provider contract: analytics
 adapter-module	cache_linguistics	public provider contract: cache
 adapter-module	cache_provider_redis	public provider contract: cache
@@ -30,7 +30,7 @@ adapter-module	db_engine_postgres	public provider contract: db
 adapter-module	db_engine_sqlite	public provider contract: db
 adapter-module	db_engine_timescaledb	public provider contract: db
 adapter-module	db_provider_seagull	public provider contract: db
-adapter-module	email_collector_grpcfb	public provider contract: email
+adapter-module	email_collector_grpcpwk	public provider contract: email
 adapter-module	email_provider_gmail	public provider contract: email
 adapter-module	email_provider_mailchimp_transactional	public provider contract: email
 adapter-module	email_provider_mailgun	public provider contract: email
@@ -101,29 +101,29 @@ adapter-module	llm_provider_mistral	public provider contract: llm
 adapter-module	llm_provider_ollama	public provider contract: llm
 adapter-module	llm_provider_openai	public provider contract: llm
 adapter-module	llm_provider_zoltai	public provider contract: llm
-adapter-module	log_collector_grpcfb	public provider contract: log
+adapter-module	log_collector_grpcpwk	public provider contract: log
 adapter-module	logger_integration_otel_grpc	public provider contract: logger
 adapter-module	logger_integration_otel_http	public provider contract: logger
 adapter-module	logger_integration_sentry	public provider contract: logger
 adapter-module	logger_otel_sdk	public provider contract: logger
 adapter-module	markdown_provider_goldmark	public provider contract: markdown
-adapter-module	metric_collector_grpcfb	public provider contract: metric
+adapter-module	metric_collector_grpcpwk	public provider contract: metric
 adapter-module	metrics_exporter_prometheus	public provider contract: metrics
 adapter-module	monitoring_api	public provider contract: monitoring
 adapter-module	monitoring_transport_grpc	public provider contract: monitoring
-adapter-module	query_collector_grpcfb	public provider contract: query
-adapter-module	readiness_collector_grpcfb	public provider contract: readiness
-adapter-module	span_collector_grpcfb	public provider contract: span
+adapter-module	query_collector_grpcpwk	public provider contract: query
+adapter-module	readiness_collector_grpcpwk	public provider contract: readiness
+adapter-module	span_collector_grpcpwk	public provider contract: span
 adapter-module	storage_provider_gcs	public provider contract: storage
 adapter-module	storage_provider_r2	public provider contract: storage
 adapter-module	storage_provider_s3	public provider contract: storage
 adapter-module	storage_transformer_gzip	public provider contract: storage
 adapter-module	storage_transformer_zstd	public provider contract: storage
 adapter-module	system_memlimit_automemlimit	public provider contract: system
-adapter-module	telemetry_grpcfb	public provider contract: telemetry
+adapter-module	telemetry_grpcpwk	public provider contract: telemetry
 adapter-module	validation_provider_playground	public provider contract: validation
 adapter-module	video_provider_astiav	public provider contract: video
-adapter-module	watchdog_grpcfb	public provider contract: watchdog
+adapter-module	watchdog_grpcpwk	public provider contract: watchdog
 app-target	browser-element-reuse	application execution and independent model
 app-target	browser-events	application execution and independent model
 app-target	browser-lifecycle	application execution and independent model
@@ -283,6 +283,7 @@ example	026_email_contact	documents: local email capture sink
 example	027_pdf_invoice	documents: ordered invoice rows and total
 example	028_analytics_ecommerce	analytics: local collector and exact event/revenue
 example	030_captcha	captcha: deterministic local verification provider
+example	031_periwinkle_schemas	schemas: generated Periwinkle package round-trips a value in a page and an action
 native-target	ast	coverage-guided property
 native-target	binder	coverage-guided property
 native-target	cache	coverage-guided property
@@ -364,6 +365,7 @@ suite	pdf	integration fixture comparison
 suite	persistence_sqlite	integration fixture comparison
 suite	pikotest_meta	integration fixture comparison
 suite	pkc_serving	integration fixture comparison
+suite	pwk_schemas	integration fixture comparison
 suite	registry	integration fixture comparison
 suite	release	integration fixture comparison
 suite	storage	integration fixture comparison
@@ -406,7 +408,6 @@ wdk	db	public WDK contract: db
 wdk	email	public WDK contract: email
 wdk	encoding	public WDK contract: encoding
 wdk	events	public WDK contract: events
-wdk	fbs	public WDK contract: fbs
 wdk	formatter	public WDK contract: formatter
 wdk	goroutine	public WDK contract: goroutine
 wdk	highlight	public WDK contract: highlight
@@ -426,6 +427,7 @@ wdk	monitoring	public WDK contract: monitoring
 wdk	notification	public WDK contract: notification
 wdk	pdf	public WDK contract: pdf
 wdk	runtime	public WDK contract: runtime
+wdk	schema	public WDK contract: schema
 wdk	spamdetect	public WDK contract: spamdetect
 wdk	storage	public WDK contract: storage
 wdk	system	public WDK contract: system

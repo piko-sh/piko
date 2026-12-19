@@ -45,9 +45,7 @@ func TestSortItems_SingleField(t *testing.T) {
 
 	expectedOrder := []string{"Apple", "Banana", "Zebra"}
 	for i, item := range items {
-		if item.Metadata["title"] != expectedOrder[i] {
-			t.Errorf("Expected %s at position %d, got %s", expectedOrder[i], i, item.Metadata["title"])
-		}
+		assert.Equal(t, expectedOrder[i], item.Metadata["title"], "position %d", i)
 	}
 }
 
@@ -66,9 +64,7 @@ func TestSortItems_Descending(t *testing.T) {
 
 	expectedOrder := []int{500, 250, 100}
 	for i, item := range items {
-		if item.Metadata["views"] != expectedOrder[i] {
-			t.Errorf("Expected %d at position %d, got %v", expectedOrder[i], i, item.Metadata["views"])
-		}
+		assert.Equal(t, expectedOrder[i], item.Metadata["views"], "position %d", i)
 	}
 }
 
@@ -99,18 +95,12 @@ func TestSortItems_MultipleFields(t *testing.T) {
 
 	for i, item := range items {
 		category, ok := item.Metadata["category"].(string)
-		if !ok {
-			t.Fatalf("Expected category to be string at position %d", i)
-		}
+		require.True(t, ok, "Expected category to be string at position %d", i)
 		title, ok := item.Metadata["title"].(string)
-		if !ok {
-			t.Fatalf("Expected title to be string at position %d", i)
-		}
+		require.True(t, ok, "Expected title to be string at position %d", i)
 
-		if category != expected[i].category || title != expected[i].title {
-			t.Errorf("Expected %s/%s at position %d, got %s/%s",
-				expected[i].category, expected[i].title, i, category, title)
-		}
+		assert.Equal(t, expected[i].category, category, "category at position %d", i)
+		assert.Equal(t, expected[i].title, title, "title at position %d", i)
 	}
 }
 
@@ -127,9 +117,7 @@ func TestSortItems_MissingFields(t *testing.T) {
 
 	SortItems(items, sortOptions)
 
-	if _, exists := items[0].Metadata["title"]; exists {
-		t.Error("Expected item without title to be first")
-	}
+	assert.NotContains(t, items[0].Metadata, "title", "Expected item without title to be first")
 }
 
 func TestSortItems_EmptyOptions(t *testing.T) {
@@ -146,9 +134,7 @@ func TestSortItems_EmptyOptions(t *testing.T) {
 	SortItems(items, []SortOption{})
 
 	for i, item := range items {
-		if item.Metadata["title"] != originalOrder[i] {
-			t.Error("Order should not change with empty sort options")
-		}
+		assert.Equal(t, originalOrder[i], item.Metadata["title"], "Order should not change with empty sort options")
 	}
 }
 
@@ -165,17 +151,9 @@ func TestPaginateItems_PageBased(t *testing.T) {
 
 	result := PaginateItems(items, pagination)
 
-	if len(result) != 10 {
-		t.Errorf("Expected 10 items, got %d", len(result))
-	}
-
-	if result[0].Metadata["index"] != 10 {
-		t.Errorf("Expected first item to have index 10, got %v", result[0].Metadata["index"])
-	}
-
-	if result[9].Metadata["index"] != 19 {
-		t.Errorf("Expected last item to have index 19, got %v", result[9].Metadata["index"])
-	}
+	require.Len(t, result, 10)
+	assert.Equal(t, 10, result[0].Metadata["index"], "first item index")
+	assert.Equal(t, 19, result[9].Metadata["index"], "last item index")
 }
 
 func TestPaginateItems_LastPage(t *testing.T) {
@@ -191,13 +169,8 @@ func TestPaginateItems_LastPage(t *testing.T) {
 
 	result := PaginateItems(items, pagination)
 
-	if len(result) != 5 {
-		t.Errorf("Expected 5 items, got %d", len(result))
-	}
-
-	if result[0].Metadata["index"] != 20 {
-		t.Errorf("Expected first item to have index 20, got %v", result[0].Metadata["index"])
-	}
+	require.Len(t, result, 5)
+	assert.Equal(t, 20, result[0].Metadata["index"], "first item index")
 }
 
 func TestPaginateItems_OffsetBased(t *testing.T) {
@@ -213,13 +186,8 @@ func TestPaginateItems_OffsetBased(t *testing.T) {
 
 	result := PaginateItems(items, pagination)
 
-	if len(result) != 10 {
-		t.Errorf("Expected 10 items, got %d", len(result))
-	}
-
-	if result[0].Metadata["index"] != 5 {
-		t.Errorf("Expected first item to have index 5, got %v", result[0].Metadata["index"])
-	}
+	require.Len(t, result, 10)
+	assert.Equal(t, 5, result[0].Metadata["index"], "first item index")
 }
 
 func TestPaginateItems_BeyondRange(t *testing.T) {
@@ -235,9 +203,7 @@ func TestPaginateItems_BeyondRange(t *testing.T) {
 
 	result := PaginateItems(items, pagination)
 
-	if len(result) != 0 {
-		t.Errorf("Expected 0 items, got %d", len(result))
-	}
+	assert.Empty(t, result)
 }
 
 func TestPaginateItems_NilPagination(t *testing.T) {
@@ -248,9 +214,7 @@ func TestPaginateItems_NilPagination(t *testing.T) {
 
 	result := PaginateItems(items, nil)
 
-	if len(result) != 10 {
-		t.Errorf("Expected 10 items, got %d", len(result))
-	}
+	assert.Len(t, result, 10)
 }
 
 func TestCalculatePaginationMeta(t *testing.T) {
@@ -261,29 +225,12 @@ func TestCalculatePaginationMeta(t *testing.T) {
 
 	meta := CalculatePaginationMeta(25, pagination)
 
-	if meta.CurrentPage != 2 {
-		t.Errorf("Expected CurrentPage 2, got %d", meta.CurrentPage)
-	}
-
-	if meta.PageSize != 10 {
-		t.Errorf("Expected PageSize 10, got %d", meta.PageSize)
-	}
-
-	if meta.TotalItems != 25 {
-		t.Errorf("Expected TotalItems 25, got %d", meta.TotalItems)
-	}
-
-	if meta.TotalPages != 3 {
-		t.Errorf("Expected TotalPages 3, got %d", meta.TotalPages)
-	}
-
-	if !meta.HasNextPage {
-		t.Error("Expected HasNextPage to be true")
-	}
-
-	if !meta.HasPrevPage {
-		t.Error("Expected HasPrevPage to be true")
-	}
+	assert.Equal(t, 2, meta.CurrentPage)
+	assert.Equal(t, 10, meta.PageSize)
+	assert.Equal(t, 25, meta.TotalItems)
+	assert.Equal(t, 3, meta.TotalPages)
+	assert.True(t, meta.HasNextPage, "Expected HasNextPage to be true")
+	assert.True(t, meta.HasPrevPage, "Expected HasPrevPage to be true")
 }
 
 func TestCalculatePaginationMeta_FirstPage(t *testing.T) {
@@ -294,13 +241,8 @@ func TestCalculatePaginationMeta_FirstPage(t *testing.T) {
 
 	meta := CalculatePaginationMeta(25, pagination)
 
-	if meta.HasPrevPage {
-		t.Error("Expected HasPrevPage to be false on first page")
-	}
-
-	if !meta.HasNextPage {
-		t.Error("Expected HasNextPage to be true")
-	}
+	assert.False(t, meta.HasPrevPage, "Expected HasPrevPage to be false on first page")
+	assert.True(t, meta.HasNextPage, "Expected HasNextPage to be true")
 }
 
 func TestCalculatePaginationMeta_LastPage(t *testing.T) {
@@ -311,13 +253,8 @@ func TestCalculatePaginationMeta_LastPage(t *testing.T) {
 
 	meta := CalculatePaginationMeta(25, pagination)
 
-	if !meta.HasPrevPage {
-		t.Error("Expected HasPrevPage to be true")
-	}
-
-	if meta.HasNextPage {
-		t.Error("Expected HasNextPage to be false on last page")
-	}
+	assert.True(t, meta.HasPrevPage, "Expected HasPrevPage to be true")
+	assert.False(t, meta.HasNextPage, "Expected HasNextPage to be false on last page")
 }
 
 func TestCompareStrings(t *testing.T) {
@@ -342,9 +279,7 @@ func TestCompareStrings(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			got := compareStrings(tc.a, tc.b)
-			if got != tc.want {
-				t.Errorf("compareStrings(%q, %q) = %d, want %d", tc.a, tc.b, got, tc.want)
-			}
+			assert.Equal(t, tc.want, got, "compareStrings(%q, %q)", tc.a, tc.b)
 		})
 	}
 }
@@ -370,9 +305,7 @@ func TestCompareNumbers(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			got := compareNumbers(tc.a, tc.b)
-			if got != tc.want {
-				t.Errorf("compareNumbers(%f, %f) = %d, want %d", tc.a, tc.b, got, tc.want)
-			}
+			assert.Equal(t, tc.want, got, "compareNumbers(%f, %f)", tc.a, tc.b)
 		})
 	}
 }
@@ -399,9 +332,7 @@ func TestCompareTimes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			got := compareTimes(tc.a, tc.b)
-			if got != tc.want {
-				t.Errorf("compareTimes() = %d, want %d", got, tc.want)
-			}
+			assert.Equal(t, tc.want, got, "compareTimes()")
 		})
 	}
 }
@@ -425,9 +356,7 @@ func TestCompareBools(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			got := compareBools(tc.a, tc.b)
-			if got != tc.want {
-				t.Errorf("compareBools(%v, %v) = %d, want %d", tc.a, tc.b, got, tc.want)
-			}
+			assert.Equal(t, tc.want, got, "compareBools(%v, %v)", tc.a, tc.b)
 		})
 	}
 }
@@ -452,9 +381,7 @@ func TestToString(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			got := toString(tc.value)
-			if got != tc.want {
-				t.Errorf("toString(%v) = %q, want %q", tc.value, got, tc.want)
-			}
+			assert.Equal(t, tc.want, got, "toString(%v)", tc.value)
 		})
 	}
 }
@@ -485,9 +412,7 @@ func TestCompareValues(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			got := compareValues(tc.a, tc.b)
-			if got != tc.want {
-				t.Errorf("compareValues(%v, %v) = %d, want %d", tc.a, tc.b, got, tc.want)
-			}
+			assert.Equal(t, tc.want, got, "compareValues(%v, %v)", tc.a, tc.b)
 		})
 	}
 }
@@ -531,9 +456,7 @@ func TestCompareField(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			got := compareField(tc.a, tc.b, "title")
-			if got != tc.want {
-				t.Errorf("compareField() = %d, want %d", got, tc.want)
-			}
+			assert.Equal(t, tc.want, got, "compareField()")
 		})
 	}
 }
@@ -548,9 +471,7 @@ func TestPaginateItems_LimitOnly(t *testing.T) {
 		Limit: 5,
 	})
 
-	if len(result) != 5 {
-		t.Errorf("Expected 5 items, got %d", len(result))
-	}
+	assert.Len(t, result, 5)
 }
 
 func TestPaginateItems_EmptySlice(t *testing.T) {
@@ -559,9 +480,7 @@ func TestPaginateItems_EmptySlice(t *testing.T) {
 		PageSize: 10,
 	})
 
-	if len(result) != 0 {
-		t.Errorf("Expected 0 items, got %d", len(result))
-	}
+	assert.Empty(t, result)
 }
 
 func TestPaginateItems_InvalidPagination(t *testing.T) {
@@ -572,29 +491,17 @@ func TestPaginateItems_InvalidPagination(t *testing.T) {
 
 	result := PaginateItems(items, &PaginationOptions{})
 
-	if len(result) != 10 {
-		t.Errorf("Expected original 10 items, got %d", len(result))
-	}
+	assert.Len(t, result, 10, "Expected original 10 items")
 }
 
 func TestCalculatePaginationMeta_NilPagination(t *testing.T) {
 	meta := CalculatePaginationMeta(25, nil)
 
-	if meta.CurrentPage != 1 {
-		t.Errorf("Expected CurrentPage 1, got %d", meta.CurrentPage)
-	}
-	if meta.TotalPages != 1 {
-		t.Errorf("Expected TotalPages 1, got %d", meta.TotalPages)
-	}
-	if meta.PageSize != 25 {
-		t.Errorf("Expected PageSize 25, got %d", meta.PageSize)
-	}
-	if meta.HasNextPage {
-		t.Error("Expected HasNextPage to be false")
-	}
-	if meta.HasPrevPage {
-		t.Error("Expected HasPrevPage to be false")
-	}
+	assert.Equal(t, 1, meta.CurrentPage)
+	assert.Equal(t, 1, meta.TotalPages)
+	assert.Equal(t, 25, meta.PageSize)
+	assert.False(t, meta.HasNextPage, "Expected HasNextPage to be false")
+	assert.False(t, meta.HasPrevPage, "Expected HasPrevPage to be false")
 }
 
 func TestCalculatePaginationMeta_ZeroPageDefaultsToOne(t *testing.T) {
@@ -603,9 +510,7 @@ func TestCalculatePaginationMeta_ZeroPageDefaultsToOne(t *testing.T) {
 		PageSize: 10,
 	})
 
-	if meta.CurrentPage != 1 {
-		t.Errorf("Expected CurrentPage 1, got %d", meta.CurrentPage)
-	}
+	assert.Equal(t, 1, meta.CurrentPage)
 }
 
 func TestSortItems_RandomOrder(t *testing.T) {
@@ -695,9 +600,7 @@ func TestPaginateItems_Page0WithPageSize(t *testing.T) {
 	}
 
 	result := PaginateItems(items, &PaginationOptions{Page: 0, PageSize: 10})
-	if len(result) != 10 {
-		t.Errorf("Expected all 10 items (Page=0 is invalid), got %d", len(result))
-	}
+	assert.Len(t, result, 10, "Expected all 10 items (Page=0 is invalid)")
 }
 
 func TestPaginateItems_OffsetExceedsTotal(t *testing.T) {
@@ -709,9 +612,7 @@ func TestPaginateItems_OffsetExceedsTotal(t *testing.T) {
 	}
 
 	result := PaginateItems(items, &PaginationOptions{Offset: 10, Limit: 5})
-	if len(result) != 0 {
-		t.Errorf("Expected 0 items when offset exceeds total, got %d", len(result))
-	}
+	assert.Empty(t, result, "Expected 0 items when offset exceeds total")
 }
 
 func TestPaginateItems_OffsetClipsEnd(t *testing.T) {
@@ -723,10 +624,6 @@ func TestPaginateItems_OffsetClipsEnd(t *testing.T) {
 	}
 
 	result := PaginateItems(items, &PaginationOptions{Offset: 7, Limit: 10})
-	if len(result) != 3 {
-		t.Errorf("Expected 3 items (10 - 7), got %d", len(result))
-	}
-	if result[0].Metadata["index"] != 7 {
-		t.Errorf("Expected first item index 7, got %v", result[0].Metadata["index"])
-	}
+	require.Len(t, result, 3, "Expected 3 items (10 - 7)")
+	assert.Equal(t, 7, result[0].Metadata["index"], "first item index")
 }

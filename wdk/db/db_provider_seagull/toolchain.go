@@ -187,9 +187,9 @@ func (t *Toolchain) Generate(ctx context.Context, request sqldb_dto.GenerateRequ
 // Takes directory (string) which is the migration directory within files.
 // Takes config (sqldb_dto.MigrationServiceConfig) which holds hooks and locking.
 //
-// Returns sqldb_domain.MigrationService which is ready to use. On the built-in backend its
-// first writing call adds any history columns a table created by an older Piko lacks, so
-// an existing database upgrades itself in place.
+// Returns sqldb_domain.MigrationService which is ready to use. On the built-in backend
+// its first writing call adds any history columns a table created by an older Piko lacks,
+// so an existing database upgrades itself in place.
 // Returns error when the dialect has no migration backend, the executor cannot be built
 // or its factory panics, or Seagull refuses the database or the executor.
 func (t *Toolchain) NewMigrationService(

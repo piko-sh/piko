@@ -20,6 +20,7 @@ package i18n_adapters
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -110,7 +111,7 @@ func TestNewFSServiceFromDir_EmptyDirPath(t *testing.T) {
 	sandbox, _ := safedisk.NewNoOpSandbox(t.TempDir(), safedisk.ModeReadWrite)
 	defer func() { _ = sandbox.Close() }()
 
-	service, err := newFSServiceFromDir(context.Background(), sandbox, "", "en")
+	service, err := newFSServiceFromDir(context.Background(), sandbox, "", "en", resolveServiceOptions(nil))
 	require.NoError(t, err)
 	require.NotNil(t, service)
 	assert.Equal(t, "en", service.DefaultLocale())
@@ -122,7 +123,7 @@ func TestNewFSServiceFromDir_NonexistentDir(t *testing.T) {
 	sandbox, _ := safedisk.NewNoOpSandbox(t.TempDir(), safedisk.ModeReadWrite)
 	defer func() { _ = sandbox.Close() }()
 
-	service, err := newFSServiceFromDir(context.Background(), sandbox, "nonexistent", "en")
+	service, err := newFSServiceFromDir(context.Background(), sandbox, "nonexistent", "en", resolveServiceOptions(nil))
 	require.NoError(t, err)
 	require.NotNil(t, service)
 }
@@ -143,18 +144,18 @@ func TestNewFSServiceFromDir_ValidDir(t *testing.T) {
 	sandbox, _ := safedisk.NewNoOpSandbox(tempDir, safedisk.ModeReadWrite)
 	defer func() { _ = sandbox.Close() }()
 
-	service, err := newFSServiceFromDir(context.Background(), sandbox, "i18n", "en")
+	service, err := newFSServiceFromDir(context.Background(), sandbox, "i18n", "en", resolveServiceOptions(nil))
 	require.NoError(t, err)
 	require.NotNil(t, service)
 
 	store := service.GetStore()
 	require.NotNil(t, store)
 
-	entry, found := store.Get("en", "greeting")
+	entry, found := store.Get(t.Context(), "en", "greeting")
 	require.True(t, found)
 	assert.Equal(t, "Hello", entry.Template)
 
-	entry, found = store.Get("fr", "greeting")
+	entry, found = store.Get(t.Context(), "fr", "greeting")
 	require.True(t, found)
 	assert.Equal(t, "Bonjour", entry.Template)
 }
@@ -173,7 +174,7 @@ func TestNewFSServiceFromDir_SkipsNonJSON(t *testing.T) {
 	sandbox, _ := safedisk.NewNoOpSandbox(tempDir, safedisk.ModeReadWrite)
 	defer func() { _ = sandbox.Close() }()
 
-	service, err := newFSServiceFromDir(context.Background(), sandbox, "i18n", "en")
+	service, err := newFSServiceFromDir(context.Background(), sandbox, "i18n", "en", resolveServiceOptions(nil))
 	require.NoError(t, err)
 	require.NotNil(t, service)
 
@@ -183,169 +184,16 @@ func TestNewFSServiceFromDir_SkipsNonJSON(t *testing.T) {
 	assert.Contains(t, store.Locales(), "en")
 }
 
-func TestNewFlatBufferProvider(t *testing.T) {
+func TestNewManifestProvider(t *testing.T) {
 	t.Parallel()
 
 	sandbox, _ := safedisk.NewNoOpSandbox(t.TempDir(), safedisk.ModeReadWrite)
 	defer func() { _ = sandbox.Close() }()
 
-	provider := newFlatBufferProvider(sandbox, "i18n.bin")
+	provider := newManifestProvider(sandbox, "i18n.bin", ManifestMaxBytes)
 	require.NotNil(t, provider)
 	assert.Equal(t, "i18n.bin", provider.filePath)
-	assert.Nil(t, provider.data)
-}
-
-func TestFlatBufferProvider_RawData_BeforeLoad(t *testing.T) {
-	t.Parallel()
-
-	sandbox, _ := safedisk.NewNoOpSandbox(t.TempDir(), safedisk.ModeReadWrite)
-	defer func() { _ = sandbox.Close() }()
-
-	provider := newFlatBufferProvider(sandbox, "i18n.bin")
-	assert.Nil(t, provider.rawData())
-}
-
-func TestFlatBufferProvider_RawData_AfterLoad(t *testing.T) {
-	t.Parallel()
-
-	tempDir := t.TempDir()
-	sandbox, _ := safedisk.NewNoOpSandbox(tempDir, safedisk.ModeReadWrite)
-	defer func() { _ = sandbox.Close() }()
-
-	store := i18n_domain.NewStore("en")
-	store.AddTranslations(t.Context(), "en", map[string]string{"test": "value"})
-	emitter := NewFlatBufferEmitter(sandbox)
-	require.NoError(t, emitter.Emit(context.Background(), store, "en", "i18n.bin"))
-
-	provider := newFlatBufferProvider(sandbox, "i18n.bin")
-	_, err := provider.load(context.Background())
-	require.NoError(t, err)
-	assert.NotNil(t, provider.rawData())
-	assert.NotEmpty(t, provider.rawData())
-}
-
-func TestNewJSONProvider(t *testing.T) {
-	t.Parallel()
-
-	sandbox, _ := safedisk.NewNoOpSandbox(t.TempDir(), safedisk.ModeReadWrite)
-	defer func() { _ = sandbox.Close() }()
-
-	provider := newJSONProvider(sandbox, "i18n")
-	require.NotNil(t, provider)
-	assert.Equal(t, "i18n", provider.directory)
-}
-
-func TestJSONProvider_Load_EmptyDirectory(t *testing.T) {
-	t.Parallel()
-
-	sandbox, _ := safedisk.NewNoOpSandbox(t.TempDir(), safedisk.ModeReadWrite)
-	defer func() { _ = sandbox.Close() }()
-
-	provider := newJSONProvider(sandbox, "")
-	_, err := provider.load(context.Background(), "en")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "requires a valid directory path")
-}
-
-func TestJSONProvider_Load_NonexistentDir(t *testing.T) {
-	t.Parallel()
-
-	sandbox, _ := safedisk.NewNoOpSandbox(t.TempDir(), safedisk.ModeReadWrite)
-	defer func() { _ = sandbox.Close() }()
-
-	provider := newJSONProvider(sandbox, "nonexistent")
-	_, err := provider.load(context.Background(), "en")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to read i18n directory")
-}
-
-func TestJSONProvider_Load_Success(t *testing.T) {
-	t.Parallel()
-
-	tempDir := t.TempDir()
-	i18nDir := filepath.Join(tempDir, "i18n")
-	require.NoError(t, os.MkdirAll(i18nDir, 0o750))
-
-	require.NoError(t, os.WriteFile(
-		filepath.Join(i18nDir, "en.json"),
-		[]byte(`{"hello": "world", "test": "value"}`),
-		0o600,
-	))
-
-	sandbox, _ := safedisk.NewNoOpSandbox(tempDir, safedisk.ModeReadWrite)
-	defer func() { _ = sandbox.Close() }()
-
-	provider := newJSONProvider(sandbox, "i18n")
-	store, err := provider.load(context.Background(), "en")
-	require.NoError(t, err)
-	require.NotNil(t, store)
-
-	entry, found := store.Get("en", "hello")
-	require.True(t, found)
-	assert.Equal(t, "world", entry.Template)
-}
-
-func TestJSONProvider_Load_InvalidJSON(t *testing.T) {
-	t.Parallel()
-
-	tempDir := t.TempDir()
-	i18nDir := filepath.Join(tempDir, "i18n")
-	require.NoError(t, os.MkdirAll(i18nDir, 0o750))
-
-	require.NoError(t, os.WriteFile(
-		filepath.Join(i18nDir, "en.json"),
-		[]byte(`{invalid json}`),
-		0o600,
-	))
-
-	sandbox, _ := safedisk.NewNoOpSandbox(tempDir, safedisk.ModeReadWrite)
-	defer func() { _ = sandbox.Close() }()
-
-	provider := newJSONProvider(sandbox, "i18n")
-	_, err := provider.load(context.Background(), "en")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to load")
-}
-
-func TestPartKindToSchema(t *testing.T) {
-	t.Parallel()
-
-	t.Run("literal", func(t *testing.T) {
-		t.Parallel()
-
-		result := partKindToSchema(i18n_domain.PartLiteral)
-		assert.NotNil(t, result)
-	})
-
-	t.Run("expression", func(t *testing.T) {
-		t.Parallel()
-
-		result := partKindToSchema(i18n_domain.PartExpression)
-		assert.NotNil(t, result)
-	})
-
-	t.Run("linked message", func(t *testing.T) {
-		t.Parallel()
-
-		result := partKindToSchema(i18n_domain.PartLinkedMessage)
-		assert.NotNil(t, result)
-	})
-}
-
-func TestSchemaToPartKind_RoundTrip(t *testing.T) {
-	t.Parallel()
-
-	schemaLit := partKindToSchema(i18n_domain.PartLiteral)
-	domainLit := schemaToPartKind(schemaLit)
-	assert.Equal(t, i18n_domain.PartLiteral, domainLit)
-
-	schemaExpr := partKindToSchema(i18n_domain.PartExpression)
-	domainExpr := schemaToPartKind(schemaExpr)
-	assert.Equal(t, i18n_domain.PartExpression, domainExpr)
-
-	schemaLinked := partKindToSchema(i18n_domain.PartLinkedMessage)
-	domainLinked := schemaToPartKind(schemaLinked)
-	assert.Equal(t, i18n_domain.PartLinkedMessage, domainLinked)
+	assert.Equal(t, int64(ManifestMaxBytes), provider.maxBytes)
 }
 
 func TestEncodeTranslations(t *testing.T) {
@@ -360,44 +208,24 @@ func TestEncodeTranslations(t *testing.T) {
 		"fr": {"hello": "Bonjour le monde!"},
 	}
 
-	encoded := EncodeTranslations(t.Context(), translations, "en", "test_output.bin")
+	encoded, err := EncodeTranslations(t.Context(), translations, "en", "test_output.bin")
+	require.NoError(t, err)
 	require.NoError(t, sandbox.WriteFile("test_output.bin", encoded, 0o600))
 
-	provider := newFlatBufferProvider(sandbox, "test_output.bin")
+	provider := newManifestProvider(sandbox, "test_output.bin", ManifestMaxBytes)
 	store, err := provider.load(context.Background())
 	require.NoError(t, err)
 
-	entry, found := store.Get("en", "hello")
+	entry, found := store.Get(t.Context(), "en", "hello")
 	require.True(t, found)
 	assert.Equal(t, "Hello, World!", entry.Template)
 
-	entry, found = store.Get("fr", "hello")
+	entry, found = store.Get(t.Context(), "fr", "hello")
 	require.True(t, found)
 	assert.Equal(t, "Bonjour le monde!", entry.Template)
 }
 
-func TestNewFlatBufferEmitter(t *testing.T) {
-	t.Parallel()
-
-	sandbox, _ := safedisk.NewNoOpSandbox(t.TempDir(), safedisk.ModeReadWrite)
-	defer func() { _ = sandbox.Close() }()
-
-	emitter := NewFlatBufferEmitter(sandbox)
-	require.NotNil(t, emitter)
-	assert.Equal(t, sandbox, emitter.sandbox)
-}
-
-func TestNewJSONEmitter(t *testing.T) {
-	t.Parallel()
-
-	sandbox, _ := safedisk.NewNoOpSandbox(t.TempDir(), safedisk.ModeReadWrite)
-	defer func() { _ = sandbox.Close() }()
-
-	emitter := newJSONEmitter(sandbox)
-	require.NotNil(t, emitter)
-}
-
-func TestJSONEmitter_Emit(t *testing.T) {
+func TestEmitter_EmptyStore(t *testing.T) {
 	t.Parallel()
 
 	tempDir := t.TempDir()
@@ -405,89 +233,17 @@ func TestJSONEmitter_Emit(t *testing.T) {
 	defer func() { _ = sandbox.Close() }()
 
 	store := i18n_domain.NewStore("en")
-	store.AddTranslations(t.Context(), "en", map[string]string{
-		"greeting": "Hello",
-		"farewell": "Goodbye",
-	})
-	store.AddTranslations(t.Context(), "fr", map[string]string{
-		"greeting": "Bonjour",
-	})
-
-	emitter := newJSONEmitter(sandbox)
-	err := emitter.emit(store, "output")
-	require.NoError(t, err)
-
-	enData, err := os.ReadFile(filepath.Join(tempDir, "output", "en.json"))
-	require.NoError(t, err)
-	assert.Contains(t, string(enData), "Hello")
-
-	frData, err := os.ReadFile(filepath.Join(tempDir, "output", "fr.json"))
-	require.NoError(t, err)
-	assert.Contains(t, string(frData), "Bonjour")
-}
-
-func TestJSONEmitter_EmitSingle(t *testing.T) {
-	t.Parallel()
-
-	tempDir := t.TempDir()
-	sandbox, _ := safedisk.NewNoOpSandbox(tempDir, safedisk.ModeReadWrite)
-	defer func() { _ = sandbox.Close() }()
-
-	store := i18n_domain.NewStore("en")
-	store.AddTranslations(t.Context(), "en", map[string]string{
-		"greeting": "Hello",
-	})
-	store.AddTranslations(t.Context(), "fr", map[string]string{
-		"greeting": "Bonjour",
-	})
-
-	emitter := newJSONEmitter(sandbox)
-	err := emitter.emitSingle(store, "output/all.json")
-	require.NoError(t, err)
-
-	data, err := os.ReadFile(filepath.Join(tempDir, "output", "all.json"))
-	require.NoError(t, err)
-	assert.Contains(t, string(data), "Hello")
-	assert.Contains(t, string(data), "Bonjour")
-}
-
-func TestJSONEmitter_EmitSingle_EmptyStore(t *testing.T) {
-	t.Parallel()
-
-	tempDir := t.TempDir()
-	sandbox, _ := safedisk.NewNoOpSandbox(tempDir, safedisk.ModeReadWrite)
-	defer func() { _ = sandbox.Close() }()
-
-	store := i18n_domain.NewStore("en")
-
-	emitter := newJSONEmitter(sandbox)
-	err := emitter.emitSingle(store, "output/empty.json")
-	require.NoError(t, err)
-
-	data, err := os.ReadFile(filepath.Join(tempDir, "output", "empty.json"))
-	require.NoError(t, err)
-	assert.Contains(t, string(data), "{}")
-}
-
-func TestFlatBufferEmitter_EmptyStore(t *testing.T) {
-	t.Parallel()
-
-	tempDir := t.TempDir()
-	sandbox, _ := safedisk.NewNoOpSandbox(tempDir, safedisk.ModeReadWrite)
-	defer func() { _ = sandbox.Close() }()
-
-	store := i18n_domain.NewStore("en")
-	emitter := NewFlatBufferEmitter(sandbox)
+	emitter := newTestEmitter(sandbox)
 	err := emitter.Emit(context.Background(), store, "en", "empty.bin")
 	require.NoError(t, err)
 
-	provider := newFlatBufferProvider(sandbox, "empty.bin")
+	provider := newManifestProvider(sandbox, "empty.bin", ManifestMaxBytes)
 	loadedStore, err := provider.load(context.Background())
 	require.NoError(t, err)
 	assert.Empty(t, loadedStore.Locales())
 }
 
-func TestFlatBufferRoundTrip_LinkedMessages(t *testing.T) {
+func TestManifestRoundTrip_LinkedMessages(t *testing.T) {
 	store := i18n_domain.NewStore("en")
 	store.AddTranslations(t.Context(), "en", map[string]string{
 		"greeting": "Hello",
@@ -498,15 +254,15 @@ func TestFlatBufferRoundTrip_LinkedMessages(t *testing.T) {
 	sandbox, _ := safedisk.NewNoOpSandbox(tempDir, safedisk.ModeReadWrite)
 	defer func() { _ = sandbox.Close() }()
 
-	emitter := NewFlatBufferEmitter(sandbox)
+	emitter := newTestEmitter(sandbox)
 	err := emitter.Emit(context.Background(), store, "en", "linked.bin")
 	require.NoError(t, err)
 
-	provider := newFlatBufferProvider(sandbox, "linked.bin")
+	provider := newManifestProvider(sandbox, "linked.bin", ManifestMaxBytes)
 	loadedStore, err := provider.load(context.Background())
 	require.NoError(t, err)
 
-	entry, found := loadedStore.Get("en", "welcome")
+	entry, found := loadedStore.Get(t.Context(), "en", "welcome")
 	require.True(t, found)
 	assert.Equal(t, "@:greeting, welcome!", entry.Template)
 }
@@ -521,7 +277,7 @@ func TestLoadJSONFile_Success(t *testing.T) {
 	sandbox, _ := safedisk.NewNoOpSandbox(tempDir, safedisk.ModeReadWrite)
 	defer func() { _ = sandbox.Close() }()
 
-	translations, err := loadJSONFile(sandbox, "en.json")
+	translations, err := loadJSONFile(sandbox, "en.json", defaultJSONFileMaxBytes)
 	require.NoError(t, err)
 	assert.Equal(t, "value1", translations["key1"])
 	assert.Equal(t, "value2", translations["key2"])
@@ -533,7 +289,7 @@ func TestLoadJSONFile_FileNotFound(t *testing.T) {
 	sandbox, _ := safedisk.NewNoOpSandbox(t.TempDir(), safedisk.ModeReadWrite)
 	defer func() { _ = sandbox.Close() }()
 
-	_, err := loadJSONFile(sandbox, "nonexistent.json")
+	_, err := loadJSONFile(sandbox, "nonexistent.json", defaultJSONFileMaxBytes)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "reading i18n JSON file")
 }
@@ -547,7 +303,7 @@ func TestLoadJSONFile_InvalidJSON(t *testing.T) {
 	sandbox, _ := safedisk.NewNoOpSandbox(tempDir, safedisk.ModeReadWrite)
 	defer func() { _ = sandbox.Close() }()
 
-	_, err := loadJSONFile(sandbox, "bad.json")
+	_, err := loadJSONFile(sandbox, "bad.json", defaultJSONFileMaxBytes)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "parsing and flattening")
 }
@@ -556,8 +312,102 @@ func TestI18nAdapterConstants(t *testing.T) {
 	t.Parallel()
 
 	assert.Equal(t, 512, defaultStrBufPoolCapacity)
-	assert.Equal(t, "i18n.bin", flatBufferFileName)
-	assert.Equal(t, 4096, initialBuilderSize)
-	assert.Equal(t, 4, uOffsetTSize)
-	assert.Equal(t, "1.0.0", schemaVersion)
+	assert.Equal(t, "i18n.bin", manifestFileName)
+	assert.Equal(t, 64<<20, ManifestMaxBytes)
+}
+
+type failingStatSandbox struct {
+	safedisk.Sandbox
+	statErr error
+}
+
+func (s *failingStatSandbox) Stat(_ string) (fs.FileInfo, error) {
+	return nil, s.statErr
+}
+
+func TestNewService_PropagatesStatErrors(t *testing.T) {
+	t.Parallel()
+
+	base := safedisk.NewMockSandbox(t.TempDir(), safedisk.ModeReadOnly)
+	sandbox := &failingStatSandbox{Sandbox: base, statErr: fs.ErrPermission}
+
+	service, err := NewService(t.Context(), sandbox, "en", "i18n")
+	require.ErrorIs(t, err, fs.ErrPermission)
+	assert.Nil(t, service)
+}
+
+func TestFSService_ReportsTemplateProblems(t *testing.T) {
+	t.Parallel()
+
+	sandbox, err := safedisk.NewNoOpSandbox(t.TempDir(), safedisk.ModeReadWrite)
+	require.NoError(t, err)
+	defer func() { _ = sandbox.Close() }()
+	require.NoError(t, sandbox.MkdirAll("i18n", 0o750))
+	require.NoError(t, sandbox.WriteFile("i18n/en-GB.json", []byte(`{"ok": "Hello ${name}", "broken": "Hello ${name"}`), 0o600))
+
+	ctx, logOutput := captureLogs()
+
+	service, err := NewFSService(ctx, sandbox, "en-GB", "i18n")
+	require.NoError(t, err)
+	store := service.GetStore()
+
+	entry, found := store.Get(t.Context(), "en-GB", "broken")
+	require.True(t, found)
+	require.Len(t, entry.Parts, 1)
+	assert.Equal(t, "Hello ${name", entry.Parts[0].Literal)
+	assert.Contains(t, logOutput.String(), "en-GB:broken: Unterminated expression")
+	assert.NotContains(t, logOutput.String(), "en-GB:ok")
+}
+
+func TestResolveServiceOptionsAppliesOverrides(t *testing.T) {
+	t.Parallel()
+
+	defaults := resolveServiceOptions(nil)
+	assert.Equal(t, int64(ManifestMaxBytes), defaults.manifestMaxBytes)
+	assert.Equal(t, int64(defaultJSONFileMaxBytes), defaults.jsonFileMaxBytes)
+
+	custom := resolveServiceOptions([]ServiceOption{nil, WithManifestMaxBytes(2048), WithJSONFileMaxBytes(1024)})
+	assert.Equal(t, int64(2048), custom.manifestMaxBytes)
+	assert.Equal(t, int64(1024), custom.jsonFileMaxBytes)
+
+	ignored := resolveServiceOptions([]ServiceOption{WithManifestMaxBytes(0), WithJSONFileMaxBytes(-1)})
+	assert.Equal(t, defaults, ignored)
+}
+
+func TestNewFSServiceSkipsJSONFilesOverTheLimit(t *testing.T) {
+	t.Parallel()
+
+	sandbox, err := safedisk.NewNoOpSandbox(t.TempDir(), safedisk.ModeReadWrite)
+	require.NoError(t, err)
+	defer func() { _ = sandbox.Close() }()
+	require.NoError(t, sandbox.MkdirAll("i18n", 0o750))
+	require.NoError(t, sandbox.WriteFile("i18n/en.json", []byte(`{"hello": "Hello there, this file is too large"}`), 0o600))
+
+	service, err := NewFSService(t.Context(), sandbox, "en", "i18n", WithJSONFileMaxBytes(8))
+	require.NoError(t, err)
+	_, found := service.GetStore().Get(t.Context(), "en", "hello")
+	assert.False(t, found)
+
+	_, err = loadJSONFile(sandbox, "i18n/en.json", 8)
+	assert.ErrorIs(t, err, safedisk.ErrFileExceedsLimit)
+}
+
+func TestNewServiceAppliesTheManifestLimit(t *testing.T) {
+	t.Parallel()
+
+	sandbox, err := safedisk.NewNoOpSandbox(t.TempDir(), safedisk.ModeReadWrite)
+	require.NoError(t, err)
+	defer func() { _ = sandbox.Close() }()
+
+	store := i18n_domain.NewStore("en")
+	store.AddTranslations(t.Context(), "en", map[string]string{"hello": "Hello"})
+	require.NoError(t, newTestEmitter(sandbox).Emit(t.Context(), store, "en", "dist/i18n.bin"))
+
+	_, err = NewService(t.Context(), sandbox, "en", "", WithManifestMaxBytes(16))
+	require.ErrorIs(t, err, errI18nManifestTooLarge)
+
+	service, err := NewService(t.Context(), sandbox, "en", "")
+	require.NoError(t, err)
+	_, found := service.GetStore().Get(t.Context(), "en", "hello")
+	assert.True(t, found)
 }

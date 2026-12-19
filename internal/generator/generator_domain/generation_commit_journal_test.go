@@ -19,7 +19,6 @@
 package generator_domain
 
 import (
-	"encoding/binary"
 	"fmt"
 	"maps"
 	"strings"
@@ -241,13 +240,18 @@ func TestDecodeCommitJournal(t *testing.T) {
 		entries:    []commitJournalEntry{{target: "dist/pages/a/generated.go", hadPrevious: true}, {target: "dist/manifest.bin", hadPrevious: false}},
 		generation: 7,
 	}
-	encoded := encodeCommitJournal(valid)
+	encode := func(journal commitJournal) []byte {
+		t.Helper()
+		data, err := encodeCommitJournal(journal, 10, DefaultMaxJournalBytes)
+		require.NoError(t, err)
+		return data
+	}
+	encoded := encode(valid)
 	flipped := func(index int) []byte {
 		data := append([]byte{}, encoded...)
 		data[index] ^= 0xff
 		return data
 	}
-	resealed := func(journal commitJournal) []byte { return encodeCommitJournal(journal) }
 
 	tests := []struct {
 		name    string
@@ -256,35 +260,32 @@ func TestDecodeCommitJournal(t *testing.T) {
 		wantErr bool
 	}{
 		{name: "a valid journal round-trips", data: encoded, want: valid},
-		{name: "a flipped byte fails the checksum", data: flipped(len(encoded) / 2), wantErr: true},
+		{name: "a flipped byte fails the checksum", data: flipped(len(encoded) - 2), wantErr: true},
 		{name: "another magic is refused", data: flipped(0), wantErr: true},
 		{name: "a truncated journal is refused", data: encoded[:len(encoded)-3], wantErr: true},
-		{name: "another version is refused", data: func() []byte {
-			record := binaryRecordHeader(commitJournalMagic, commitJournalVersion+1)
-			return sealBinaryRecord(append(record, encoded[len(commitJournalMagic)+binaryRecordVersionSize:len(encoded)-binaryRecordChecksumSize]...))
+		{name: "a journal in the previous format is refused", data: []byte("PKGENJNL\x01\x00\x00\x00\x07\x00\x00"), wantErr: true},
+		{name: "another frame is refused", data: func() []byte {
+			record, err := encodeGenerationRecord(7)
+			require.NoError(t, err)
+			return record
 		}(), wantErr: true},
-		{name: "generation zero is refused", data: resealed(commitJournal{token: "a", entries: nil, generation: 0}), wantErr: true},
-		{name: "a token that could leave the directory is refused", data: resealed(commitJournal{token: "../x", entries: nil, generation: 1}), wantErr: true},
-		{name: "a target outside dist is refused", data: resealed(commitJournal{
+		{name: "generation zero is refused", data: encode(commitJournal{token: "a", entries: nil, generation: 0}), wantErr: true},
+		{name: "a token that could leave the directory is refused", data: encode(commitJournal{token: "../x", entries: nil, generation: 1}), wantErr: true},
+		{name: "an overlong token is refused", data: encode(commitJournal{token: strings.Repeat("a", maxJournalTokenLength+1), entries: nil, generation: 1}), wantErr: true},
+		{name: "a target outside dist is refused", data: encode(commitJournal{
 			token: "a", entries: []commitJournalEntry{{target: "go.mod", hadPrevious: true}}, generation: 1,
 		}), wantErr: true},
-		{name: "a repeated target is refused", data: resealed(commitJournal{
+		{name: "a repeated target is refused", data: encode(commitJournal{
 			token: "a", entries: []commitJournalEntry{{target: "dist/a", hadPrevious: true}, {target: "dist/a", hadPrevious: false}}, generation: 1,
 		}), wantErr: true},
-		{name: "more entries than the limit are refused", data: resealed(commitJournal{
+		{name: "more entries than the limit are refused", data: encode(commitJournal{
 			token: "a", entries: []commitJournalEntry{{target: "dist/a"}, {target: "dist/b"}, {target: "dist/c"}}, generation: 1,
 		}), wantErr: true},
-		{name: "more entries than the bytes left hold are refused", data: func() []byte {
-			record := binaryRecordHeader(commitJournalMagic, commitJournalVersion)
-			record = binary.AppendUvarint(record, 1)
-			record = appendBinaryString(record, "a")
-			return sealBinaryRecord(binary.AppendUvarint(record, 2))
-		}(), wantErr: true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			journal, err := decodeCommitJournal(tc.data, 2)
+			journal, err := decodeCommitJournal(tc.data, 2, DefaultMaxJournalBytes)
 			if tc.wantErr {
 				require.ErrorIs(t, err, errCommitJournalInvalid)
 				return
@@ -293,6 +294,25 @@ func TestDecodeCommitJournal(t *testing.T) {
 			assert.Equal(t, tc.want, journal)
 		})
 	}
+}
+
+func TestEncodeCommitJournalLimits(t *testing.T) {
+	t.Parallel()
+
+	journal := commitJournal{
+		token:      "a",
+		entries:    []commitJournalEntry{{target: "dist/a"}, {target: "dist/b"}},
+		generation: 1,
+	}
+	_, err := encodeCommitJournal(journal, 1, DefaultMaxJournalBytes)
+	require.ErrorIs(t, err, errCommitJournalTooLarge)
+
+	_, err = encodeCommitJournal(journal, 10, 64)
+	require.ErrorIs(t, err, errCommitJournalTooLarge)
+
+	_, err = encodeCommitJournal(commitJournal{token: "a", entries: []commitJournalEntry{{target: "dist/\xff"}}, generation: 1}, 10, DefaultMaxJournalBytes)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, errCommitJournalTooLarge)
 }
 
 func TestDecideRecovery(t *testing.T) {

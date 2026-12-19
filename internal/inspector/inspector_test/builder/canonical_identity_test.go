@@ -58,6 +58,7 @@ func TestCanonicalIdentity_SameNamePackagesDoNotCollide(t *testing.T) {
 }
 
 func TestCanonicalIdentity_ReturnTypePathsAgreeWithAliasResolution(t *testing.T) {
+	ctx := t.Context()
 	if testing.Short() {
 		t.Skip("skipping the canonical identity cross-check in short mode")
 	}
@@ -76,7 +77,7 @@ func TestCanonicalIdentity_ReturnTypePathsAgreeWithAliasResolution(t *testing.T)
 		}
 		querier := inspector_domain.NewTypeQuerier(nil, typeData, inspector_dto.Config{})
 		for _, check := range returnTypeChecks(typeData) {
-			legacy := querier.ResolvePackageAlias(check.alias, check.packagePath, check.filePath)
+			legacy := querier.ResolvePackageAlias(ctx, check.alias, check.packagePath, check.filePath)
 			paths, ok := typefacts.QualifierPaths(check.plain, check.canonical)
 			require.True(t, ok, "%s: %s and %s do not align", entry.Name(), check.plain, check.canonical)
 			canonical := paths[check.alias]

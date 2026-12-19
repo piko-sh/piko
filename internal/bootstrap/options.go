@@ -40,8 +40,6 @@ import (
 	"piko.sh/piko/internal/email/email_domain"
 	"piko.sh/piko/internal/i18n/i18n_domain"
 	"piko.sh/piko/internal/image/image_domain"
-	"piko.sh/piko/internal/inspector/inspector_adapters"
-	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/markdown/markdown_domain"
 	"piko.sh/piko/internal/midend/midend_domain"
@@ -55,7 +53,6 @@ import (
 	"piko.sh/piko/internal/resolver/resolver_domain"
 	"piko.sh/piko/internal/seo/seo_domain"
 	"piko.sh/piko/internal/seo/seo_dto"
-	"piko.sh/safedisk"
 )
 
 const (
@@ -277,20 +274,6 @@ func WithMemoryRegistryCache() Option {
 			MaxWeight:    defaultRegistryCacheSizeMB * megabyte,
 			TTL:          defaultRegistryCacheTTLMinutes * time.Minute,
 			StatsEnabled: true,
-		}
-	}
-}
-
-// WithJSONTypeInspectorCache configures the TypeInspectorManager to use a JSON file-based
-// cache for storing type inspection data.
-//
-// Returns Option which applies the JSON cache configuration to a Container.
-func WithJSONTypeInspectorCache() Option {
-	return func(c *Container) {
-		c.typeDataProvider = func(sandbox safedisk.Sandbox) inspector_domain.TypeDataProvider {
-			ctx, l := logger_domain.From(c.GetAppContext(), log)
-			l.Internal(ctx, "Using JSONTypeInspectorCache provider (configured by option)")
-			return inspector_adapters.NewJSONCache(sandbox, inspector_adapters.WithJSONCacheMaxFileBytes(c.typeCacheMaxFileBytes()))
 		}
 	}
 }
@@ -2100,13 +2083,12 @@ func WithEmbeddedPikoFolder(fsys fs.FS) Option {
 	}
 }
 
-// WithEmbeddedManifest configures the container to load the compiled manifest from
-// in-memory bytes (typically an //go:embed of dist/manifest.bin) instead of reading
-// dist/manifest.bin from disk. Pair it with WithEmbeddedPikoFolder for a fully
-// single-binary deployment, since the manifest lives in dist/, outside the embedded .piko
-// tree.
+// WithEmbeddedManifest loads the compiled manifest from memory.
 //
-// Takes data ([]byte) which is the raw FlatBuffers manifest content.
+// Use WithEmbeddedPikoFolder as well for a single binary because dist/manifest.bin lives
+// outside .piko.
+//
+// Takes data ([]byte) which is the encoded dist/manifest.bin content.
 //
 // Returns Option which configures the container to serve the embedded manifest.
 func WithEmbeddedManifest(data []byte) Option {
@@ -2187,6 +2169,22 @@ func WithModuleName(name string) Option {
 func WithReleaseID(id string) Option {
 	return func(c *Container) {
 		c.releaseIDOverride = id
+	}
+}
+
+// WithRegistryBlobGCHoldGrace sets how long a recorded hold pauses registry blob garbage
+// collection.
+//
+// A destructive registry migration records a hold so running releases can republish
+// before unreferenced blobs are deleted.
+//
+// Takes grace (time.Duration) which is the pause, or the default of 24 hours when not
+// positive.
+//
+// Returns Option which sets the grace period.
+func WithRegistryBlobGCHoldGrace(grace time.Duration) Option {
+	return func(c *Container) {
+		c.registryBlobGCHoldGrace = grace
 	}
 }
 

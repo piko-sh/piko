@@ -173,6 +173,7 @@ func (s *lspServices) sessionDependencies(ctx context.Context, parsed *options, 
 		MaxMessageBytes:     parsed.maxMessageBytes,
 		MaxPendingMessages:  parsed.maxPendingMessages,
 		MaxEditAnalysisWait: parsed.editMaxWait,
+		SchemaLimits:        parsed.schemaLimits,
 		FormattingEnabled:   parsed.formatting,
 		GoplsBridgeEnabled:  goplsBridgeEnabled,
 	}, nil

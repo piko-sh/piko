@@ -48,9 +48,10 @@ func newCanonicalResolutionQuerier() *TypeQuerier {
 }
 
 func TestResolveCanonicalNamedType(t *testing.T) {
+	ctx := t.Context()
 	querier := newCanonicalResolutionQuerier()
-	user := querier.LookupNamed("example.org/models", "User")
-	otherUser := querier.LookupNamed("example.org/other/models", "User")
+	user := querier.LookupNamed(ctx, "example.org/models", "User")
+	otherUser := querier.LookupNamed(ctx, "example.org/other/models", "User")
 
 	testCases := []struct {
 		name              string
@@ -73,7 +74,7 @@ func TestResolveCanonicalNamedType(t *testing.T) {
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
-			named, qualifier, ok := querier.ResolveCanonicalNamedType(goastutil.TypeStringToAST(testCase.expression), testCase.canonical)
+			named, qualifier, ok := querier.ResolveCanonicalNamedType(ctx, goastutil.TypeStringToAST(testCase.expression), testCase.canonical)
 			require.Equal(t, testCase.expectedOK, ok)
 			if !testCase.expectedOK {
 				return
@@ -85,6 +86,7 @@ func TestResolveCanonicalNamedType(t *testing.T) {
 }
 
 func TestResolveCanonicalUnderlyingAST(t *testing.T) {
+	ctx := t.Context()
 	querier := newCanonicalResolutionQuerier()
 
 	testCases := []struct {
@@ -105,7 +107,7 @@ func TestResolveCanonicalUnderlyingAST(t *testing.T) {
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
 			expression := goastutil.TypeStringToAST(testCase.expression)
-			resolved, ok := querier.ResolveCanonicalUnderlyingAST(expression, testCase.canonical)
+			resolved, ok := querier.ResolveCanonicalUnderlyingAST(ctx, expression, testCase.canonical)
 			require.Equal(t, testCase.expectedOK, ok)
 			if !ok {
 				return
@@ -120,13 +122,14 @@ func TestResolveCanonicalUnderlyingAST(t *testing.T) {
 }
 
 func TestResolveCanonicalUnderlyingASTWithContext(t *testing.T) {
+	ctx := t.Context()
 	querier := newCanonicalResolutionQuerier()
 
-	_, filePath, ok := querier.ResolveCanonicalUnderlyingASTWithContext(goastutil.TypeStringToAST("models.User"), "example.org/models.User", "/src/main.go")
+	_, filePath, ok := querier.ResolveCanonicalUnderlyingASTWithContext(ctx, goastutil.TypeStringToAST("models.User"), "example.org/models.User", "/src/main.go")
 	require.True(t, ok)
 	assert.Equal(t, "/src/main.go", filePath)
 
-	_, filePath, ok = querier.ResolveCanonicalUnderlyingASTWithContext(goastutil.TypeStringToAST("*models.User"), "*example.org/models.User", "/src/main.go")
+	_, filePath, ok = querier.ResolveCanonicalUnderlyingASTWithContext(ctx, goastutil.TypeStringToAST("*models.User"), "*example.org/models.User", "/src/main.go")
 	require.True(t, ok)
 	assert.Equal(t, "/src/models/user.go", filePath)
 }
@@ -183,6 +186,7 @@ func TestFindFieldInfoCanonical_ImportAliasedDTOType(t *testing.T) {
 }
 
 func TestCanonicalTypeStringOf(t *testing.T) {
+	ctx := t.Context()
 	querier := NewTypeQuerier(nil, &inspector_dto.TypeData{Packages: map[string]*inspector_dto.Package{
 		"example.org/page": {
 			Name:        "page",
@@ -209,7 +213,7 @@ func TestCanonicalTypeStringOf(t *testing.T) {
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.expression, func(t *testing.T) {
-			assert.Equal(t, testCase.expected, querier.CanonicalTypeStringOf(goastutil.TypeStringToAST(testCase.expression), "example.org/page", "/src/page.go"))
+			assert.Equal(t, testCase.expected, querier.CanonicalTypeStringOf(ctx, goastutil.TypeStringToAST(testCase.expression), "example.org/page", "/src/page.go"))
 		})
 	}
 }

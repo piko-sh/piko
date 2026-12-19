@@ -19,19 +19,17 @@
 package inspector_adapters
 
 import (
-	"bytes"
 	"cmp"
-	"crypto/rand"
-	"encoding/hex"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
 
+	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/wdk/clock"
 	"piko.sh/safedisk"
 )
@@ -53,14 +51,6 @@ const (
 	// defaultTypeCacheMinPruneInterval limits how often saving store segments triggers
 	// pruning.
 	defaultTypeCacheMinPruneInterval = 30 * time.Second
-
-	// typeCacheLockStaleAfter sets the age at which another process may take over a prune
-	// lock.
-	typeCacheLockStaleAfter = 2 * time.Minute
-
-	// typeCacheLockTokenBytes sets the number of random bytes identifying a prune lock
-	// holder.
-	typeCacheLockTokenBytes = 16
 )
 
 // TypeCacheRetentionPolicy bounds a persisted type cache directory.
@@ -74,18 +64,6 @@ type TypeCacheRetentionPolicy struct {
 	// MinPruneInterval limits how often segment saves trigger pruning. Zero prunes after
 	// each segment save, and whole-build saves always prune.
 	MinPruneInterval time.Duration
-}
-
-// DefaultTypeCacheRetentionPolicy retains up to 16 entries per module within 1 GiB total,
-// with at least 30 seconds between segment-triggered prunes.
-//
-// Returns TypeCacheRetentionPolicy which holds the default bounds.
-func DefaultTypeCacheRetentionPolicy() TypeCacheRetentionPolicy {
-	return TypeCacheRetentionPolicy{
-		MaxEntriesPerModule: defaultTypeCacheEntriesPerModule,
-		MaxTotalBytes:       defaultTypeCacheMaxBytes,
-		MinPruneInterval:    defaultTypeCacheMinPruneInterval,
-	}
 }
 
 // moduleRootReader reads the module root recorded in one cache file.
@@ -102,9 +80,6 @@ type typeCacheRetention struct {
 
 	// clock supplies the current time for pruning.
 	clock clock.Clock
-
-	// suffix is the file extension of the cache's entries.
-	suffix string
 
 	// policy holds the bounds to prune to.
 	policy TypeCacheRetentionPolicy
@@ -133,54 +108,31 @@ type typeCacheFile struct {
 	storeSegment bool
 }
 
-// newTypeCacheRetention creates the pruner for one cache directory.
-//
-// Takes sandbox (safedisk.Sandbox) which provides access to the cache directory.
-// Takes suffix (string) which is the file extension of the cache's entries.
-// Takes readModuleRoot (moduleRootReader) which reads an entry's module root.
-// Takes policy (TypeCacheRetentionPolicy) which bounds the directory.
-// Takes pruneClock (clock.Clock) which supplies the current time.
-//
-// Returns *typeCacheRetention which is ready to prune.
-func newTypeCacheRetention(
-	sandbox safedisk.Sandbox,
-	suffix string,
-	readModuleRoot moduleRootReader,
-	policy TypeCacheRetentionPolicy,
-	pruneClock clock.Clock,
-) *typeCacheRetention {
-	return &typeCacheRetention{
-		sandbox:        sandbox,
-		readModuleRoot: readModuleRoot,
-		clock:          pruneClock,
-		suffix:         suffix,
-		policy:         policy,
-		lastPrune:      atomic.Int64{},
-	}
-}
-
 // prune removes entries beyond the retention policy. It skips pruning when another
 // process holds the directory lock or the receiver is nil.
 //
 // Returns int which is the number of entries removed.
 // Returns error when the directory cannot be listed or an entry cannot be removed.
-func (r *typeCacheRetention) prune() (int, error) {
+func (r *typeCacheRetention) prune() (removed int, pruneErr error) {
 	if r == nil {
 		return 0, nil
 	}
-	release, acquired, err := r.acquireLock()
+	release, acquired, err := newDirectoryLock(r.sandbox, r.clock, typeCacheLockName).tryAcquire()
 	if err != nil || !acquired {
 		return 0, err
 	}
-	defer release()
+	var errs []error
+	defer func() {
+		if releaseErr := release(); releaseErr != nil {
+			pruneErr = errors.Join(pruneErr, releaseErr)
+		}
+	}()
 	r.lastPrune.Store(r.clock.Now().UnixNano())
 
 	files, err := r.list()
 	if err != nil {
 		return 0, err
 	}
-	var errs []error
-	removed := 0
 	for _, name := range selectTypeCacheFilesToRemove(files, r.policy) {
 		if err := r.sandbox.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, fmt.Errorf("removing %s: %w", name, err))
@@ -212,92 +164,29 @@ func (r *typeCacheRetention) pruneIfDue() (int, error) {
 	return r.prune()
 }
 
+// touchAndLog marks an entry as used now and logs a failure, which only shortens how long
+// retention keeps the entry.
+//
+// Takes fileName (string) which is the entry that was read.
+func (r *typeCacheRetention) touchAndLog(ctx context.Context, fileName string) {
+	ctx, l := logger_domain.From(ctx, log)
+	if err := r.touch(fileName); err != nil {
+		l.Debug(ctx, "Failed to mark a type cache entry as used.", logger_domain.String("entry", fileName), logger_domain.Error(err))
+	}
+}
+
 // touch marks an entry as used now, so pruning by last use keeps it longer. A nil
 // retention does nothing.
 //
 // Takes fileName (string) which is the entry that was read.
-func (r *typeCacheRetention) touch(fileName string) {
+//
+// Returns error when the entry's times cannot be updated.
+func (r *typeCacheRetention) touch(fileName string) error {
 	if r == nil {
-		return
+		return nil
 	}
 	now := r.clock.Now()
-	_ = r.sandbox.Chtimes(fileName, now, now)
-}
-
-// acquireLock tries to take the directory's prune lock, reclaiming a stale lock when
-// possible.
-//
-// Two processes can both reclaim a stale lock, so pruning must tolerate files already
-// removed by another process.
-//
-// Returns func() which releases the lock, or nil if no lock was acquired.
-// Returns bool which reports whether the lock was acquired.
-// Returns error when token generation or lock creation fails for a reason other than
-// contention.
-func (r *typeCacheRetention) acquireLock() (func(), bool, error) {
-	token := make([]byte, typeCacheLockTokenBytes)
-	if _, err := rand.Read(token); err != nil {
-		return nil, false, fmt.Errorf("generating type cache lock token: %w", err)
-	}
-	encodedToken := []byte(hex.EncodeToString(token))
-	for range 2 {
-		err := r.createLock(encodedToken)
-		if err == nil {
-			return func() { r.releaseLock(encodedToken) }, true, nil
-		}
-		if !errors.Is(err, fs.ErrExist) {
-			return nil, false, err
-		}
-		if !r.lockIsStale() {
-			return nil, false, nil
-		}
-		_ = r.sandbox.Remove(typeCacheLockName)
-	}
-	return nil, false, nil
-}
-
-// createLock creates the directory's prune lock holding a token.
-//
-// Takes token ([]byte) which identifies the holder.
-//
-// Returns error which wraps fs.ErrExist when another process holds the lock, or reports a
-// lock that could not be created or written.
-func (r *typeCacheRetention) createLock(token []byte) error {
-	lock, err := r.sandbox.OpenFile(typeCacheLockName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, defaultFilePerm)
-	if err != nil {
-		return fmt.Errorf("creating type cache lock: %w", err)
-	}
-	_, writeErr := lock.Write(token)
-	if err := errors.Join(writeErr, lock.Close()); err != nil {
-		_ = r.sandbox.Remove(typeCacheLockName)
-		return fmt.Errorf("writing type cache lock: %w", err)
-	}
-	return nil
-}
-
-// releaseLock checks the holder's token before removing the prune lock.
-//
-// The check and removal are separate operations. A concurrent stale-lock takeover can
-// replace the file between them.
-//
-// Takes token ([]byte) which is the token the holder wrote into the lock file.
-func (r *typeCacheRetention) releaseLock(token []byte) {
-	held, err := r.sandbox.ReadFile(typeCacheLockName)
-	if err != nil || !bytes.Equal(held, token) {
-		return
-	}
-	_ = r.sandbox.Remove(typeCacheLockName)
-}
-
-// lockIsStale reports whether the existing lock file is old enough to take over.
-//
-// Returns bool which is true when the lock is stale or already gone.
-func (r *typeCacheRetention) lockIsStale() bool {
-	info, err := r.sandbox.Stat(typeCacheLockName)
-	if err != nil {
-		return errors.Is(err, fs.ErrNotExist)
-	}
-	return r.clock.Now().Sub(info.ModTime()) > typeCacheLockStaleAfter
+	return r.sandbox.Chtimes(fileName, now, now)
 }
 
 // list returns the cache's entries with their size, last use and module root.
@@ -316,7 +205,7 @@ func (r *typeCacheRetention) list() ([]typeCacheFile, error) {
 	for _, entry := range entries {
 		name := entry.Name()
 		storeSegment := strings.HasPrefix(name, typeStoreFilePrefix)
-		if entry.IsDir() || (!storeSegment && !strings.HasPrefix(name, typeCacheFilePrefix)) || !strings.HasSuffix(name, r.suffix) {
+		if entry.IsDir() || (!storeSegment && !strings.HasPrefix(name, typeCacheFilePrefix)) || !strings.HasSuffix(name, typeCacheFileSuffix) {
 			continue
 		}
 		info, err := entry.Info()
@@ -327,6 +216,41 @@ func (r *typeCacheRetention) list() ([]typeCacheFile, error) {
 		files = append(files, typeCacheFile{modified: info.ModTime(), name: name, moduleRoot: moduleRoot, size: info.Size(), storeSegment: storeSegment})
 	}
 	return files, nil
+}
+
+// DefaultTypeCacheRetentionPolicy retains up to 16 entries per module within 1 GiB total,
+// with at least 30 seconds between segment-triggered prunes.
+//
+// Returns TypeCacheRetentionPolicy which holds the default bounds.
+func DefaultTypeCacheRetentionPolicy() TypeCacheRetentionPolicy {
+	return TypeCacheRetentionPolicy{
+		MaxEntriesPerModule: defaultTypeCacheEntriesPerModule,
+		MaxTotalBytes:       defaultTypeCacheMaxBytes,
+		MinPruneInterval:    defaultTypeCacheMinPruneInterval,
+	}
+}
+
+// newTypeCacheRetention creates the pruner for one cache directory.
+//
+// Takes sandbox (safedisk.Sandbox) which provides access to the cache directory.
+// Takes readModuleRoot (moduleRootReader) which reads an entry's module root.
+// Takes policy (TypeCacheRetentionPolicy) which bounds the directory.
+// Takes pruneClock (clock.Clock) which supplies the current time.
+//
+// Returns *typeCacheRetention which is ready to prune.
+func newTypeCacheRetention(
+	sandbox safedisk.Sandbox,
+	readModuleRoot moduleRootReader,
+	policy TypeCacheRetentionPolicy,
+	pruneClock clock.Clock,
+) *typeCacheRetention {
+	return &typeCacheRetention{
+		sandbox:        sandbox,
+		readModuleRoot: readModuleRoot,
+		clock:          pruneClock,
+		policy:         policy,
+		lastPrune:      atomic.Int64{},
+	}
 }
 
 // selectTypeCacheFilesToRemove selects the oldest entries exceeding each module's count

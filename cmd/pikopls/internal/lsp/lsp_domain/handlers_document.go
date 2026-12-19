@@ -169,6 +169,10 @@ func (s *Server) Formatting(ctx context.Context, params *protocol.DocumentFormat
 		return []protocol.TextEdit{}, nil
 	}
 
+	if IsSchemaDocument(params.TextDocument.URI) {
+		return s.formatSchemaDocument(ctx, params.TextDocument.URI), nil
+	}
+
 	content, found := s.docCache.Get(params.TextDocument.URI)
 	if !found {
 		l.Warn(ctx, "Document not found in cache for formatting", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
@@ -306,16 +310,21 @@ func (s *Server) OnTypeFormatting(ctx context.Context, params *protocol.Document
 	return []protocol.TextEdit{textEdit}, nil
 }
 
-// DidOpenTextDocument handles the notification when a document is opened.
+// DidOpenTextDocument records the opened document and schedules analysis.
 //
-// Takes params (*protocol.DidOpenTextDocumentParams) which contains the document URI and
-// text content.
+// Takes params (*protocol.DidOpenTextDocumentParams) which supplies the URI, text and
+// version.
 //
-// Returns error when the operation fails.
+// Returns error which is always nil.
 func (s *Server) DidOpenTextDocument(ctx context.Context, params *protocol.DidOpenTextDocumentParams) error {
-	_, l := logger_domain.From(ctx, log)
+	ctx, l := logger_domain.From(ctx, log)
 
 	l.Debug(ctx, "DidOpen", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
+
+	if IsSchemaDocument(params.TextDocument.URI) {
+		s.updateSchemaDocument(ctx, params.TextDocument.URI, []byte(params.TextDocument.Text), params.TextDocument.Version, 0, false, false)
+		return nil
+	}
 
 	gen := s.workspace.UpdateDocument(params.TextDocument.URI, []byte(params.TextDocument.Text), params.TextDocument.Version)
 	s.runDocumentAnalysisAfter(params.TextDocument.URI, "didOpen", gen, 0, s.syncGoplsOverlayForDocument)
@@ -323,16 +332,23 @@ func (s *Server) DidOpenTextDocument(ctx context.Context, params *protocol.DidOp
 	return nil
 }
 
-// DidChangeTextDocument handles the notification when a document's content changes.
+// DidChangeTextDocument schedules analysis of the first full-text change.
 //
-// Takes params (*protocol.DidChangeTextDocumentParams) which contains the document URI
-// and the content changes to apply.
+// Takes params (*protocol.DidChangeTextDocumentParams) which supplies the URI, version
+// and changes.
 //
-// Returns error when the document change cannot be processed.
+// Returns error which is always nil.
 func (s *Server) DidChangeTextDocument(ctx context.Context, params *protocol.DidChangeTextDocumentParams) error {
-	_, l := logger_domain.From(ctx, log)
+	ctx, l := logger_domain.From(ctx, log)
 
 	l.Debug(ctx, "DidChange", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
+
+	if IsSchemaDocument(params.TextDocument.URI) {
+		if len(params.ContentChanges) > 0 {
+			s.updateSchemaDocument(ctx, params.TextDocument.URI, []byte(params.ContentChanges[0].Text), params.TextDocument.Version, s.editAnalysisDelay, false, false)
+		}
+		return nil
+	}
 
 	if len(params.ContentChanges) > 0 {
 		content := []byte(params.ContentChanges[0].Text)
@@ -343,16 +359,28 @@ func (s *Server) DidChangeTextDocument(ctx context.Context, params *protocol.Did
 	return nil
 }
 
-// DidSaveTextDocument handles the notification when a document is saved.
+// DidSaveTextDocument checks the saved document and requests regeneration for schemas
+// that pass validation.
 //
-// Takes params (*protocol.DidSaveTextDocumentParams) which contains the saved document
-// URI and optionally the document text.
+// An empty text field keeps the last known contents.
 //
-// Returns error when the save notification cannot be processed.
+// Takes params (*protocol.DidSaveTextDocumentParams) which supplies the URI and optional
+// text.
+//
+// Returns error which is always nil.
 func (s *Server) DidSaveTextDocument(ctx context.Context, params *protocol.DidSaveTextDocumentParams) error {
-	_, l := logger_domain.From(ctx, log)
+	ctx, l := logger_domain.From(ctx, log)
 
 	l.Debug(ctx, "DidSave", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
+
+	if IsSchemaDocument(params.TextDocument.URI) {
+		var content []byte
+		if params.Text != "" {
+			content = []byte(params.Text)
+		}
+		s.updateSchemaDocument(ctx, params.TextDocument.URI, content, 0, 0, true, false)
+		return nil
+	}
 
 	if params.Text != "" {
 		s.workspace.UpdateDocument(params.TextDocument.URI, []byte(params.Text), 0)
@@ -363,18 +391,22 @@ func (s *Server) DidSaveTextDocument(ctx context.Context, params *protocol.DidSa
 	return nil
 }
 
-// DidCloseTextDocument handles the notification when a text document is closed.
+// DidCloseTextDocument stops tracking the document and clears schema diagnostics.
 //
-// Takes params (*protocol.DidCloseTextDocumentParams) which identifies the document that
-// was closed.
+// Takes params (*protocol.DidCloseTextDocumentParams) which identifies the closed
+// document.
 //
-// Returns error when the close notification cannot be processed.
+// Returns error which is always nil.
 func (s *Server) DidCloseTextDocument(ctx context.Context, params *protocol.DidCloseTextDocumentParams) error {
 	ctx, l := logger_domain.From(ctx, log)
 
 	l.Debug(ctx, "DidClose", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
 
 	uri := params.TextDocument.URI
+	if IsSchemaDocument(uri) {
+		s.closeSchemaDocument(ctx, uri)
+		return nil
+	}
 	s.workspace.RemoveDocument(ctx, uri)
 
 	s.goBackground(func(ctx context.Context) {

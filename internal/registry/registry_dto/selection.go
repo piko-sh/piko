@@ -299,20 +299,17 @@ func (a *ArtefactMeta) ServableVariantMatching(match func(*Variant) bool, prefer
 // SelectEncodedVariant returns the variant that carries base's bytes in the given content
 // encoding.
 //
-// A candidate carries the encoding in its contentEncoding tag, or, for variants written
-// before tags were used, is named after base with the encoding as a suffix (for example
-// "source_br"). The lineage rule is SelectDescendant's, so a compressed body always
-// belongs to the variant the request addressed and never to another chain of the same
-// artefact.
+// A candidate carries the encoding in its contentEncoding tag. The lineage rule is
+// SelectDescendant's, so a compressed body always belongs to the variant the request
+// addressed and never to another chain of the same artefact.
 //
 // Takes base (*Variant) which is the variant being served.
 // Takes encoding (string) which is the content encoding wanted, such as "br" or "gzip".
 //
 // Returns *Variant which is the encoded variant, or nil when base has none.
 func (a *ArtefactMeta) SelectEncodedVariant(base *Variant, encoding string) *Variant {
-	legacyID := base.VariantID + "_" + encoding
 	return a.SelectDescendant(base, func(candidate *Variant) bool {
-		return candidate.MetadataTags.Get(TagContentEncoding) == encoding || candidate.VariantID == legacyID
+		return candidate.MetadataTags.Get(TagContentEncoding) == encoding
 	})
 }
 

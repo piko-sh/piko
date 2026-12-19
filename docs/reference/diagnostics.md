@@ -14,8 +14,9 @@ nav:
 
 When Piko builds a project or renders a page, it reports problems as diagnostics. Each one
 has a severity and a stable code. Codes starting with T0 come from parsing template
-expressions, T1 from analysing templates, and R0 from rendering. A code keeps its meaning
-and its number is never reused, so editors, scripts and CI can rely on it.
+expressions, T1 from analysing templates, R0 from rendering, and S0 from generating Go from
+Periwinkle schemas. A code keeps its meaning and its number is never reused, so editors,
+scripts and CI can rely on it.
 
 Build output follows each coded diagnostic with a link to its explanation.
 
@@ -43,6 +44,9 @@ Some codes have more than one severity. Each explanation gives the conditions.
 
 SQL diagnostics, whose codes start with Q, come from the SQL generator. They are listed in
 the [querier reference](querier.md#diagnostics).
+
+Periwinkle reports schema problems with P codes. Run
+`piko explain P050` to find the Periwinkle diagnostic reference.
 
 ## All codes {#all-codes}
 
@@ -160,6 +164,22 @@ the [querier reference](querier.md#diagnostics).
 | [R005](#r005) | Warning | Index out of range |
 | [R006](#r006) | Error | `<piko:element>` has no tag |
 | [R007](#r007) | Error | `<piko:element>` tag not allowed |
+
+### Schemas {#schemas-codes}
+
+| Code | Severity | Meaning |
+|---|---|---|
+| [S001](#s001) | Error | Schema files do not form one package |
+| [S002](#s002) | Error | Two schemas generate into one directory |
+| [S003](#s003) | Error | Lineage revisions are not valid |
+| [S004](#s004) | Error or warning | Compatibility snapshot cannot be used |
+| [S005](#s005) | Error or warning | Schema change breaks the wire format |
+| [S006](#s006) | Error | Schema limit reached |
+| [S007](#s007) | Error | Schema cannot be read |
+| [S008](#s008) | Error | Go code could not be generated |
+| [S009](#s009) | Error or warning | Published revision was removed |
+| [S010](#s010) | Error | Schema path is not a Go import path |
+| [S011](#s011) | Error | Lineage revision imports a schema |
 
 ## Template expressions {#template-expressions}
 
@@ -1093,3 +1113,95 @@ Render diagnostics appear in the server log. A nil read or an out-of-range index
 **When it is reported.** `<piko:element>` cannot render piko:partial, piko:slot or piko:element, so the element is skipped.
 
 **How to fix it.** Use a plain HTML tag name, or use `<piko:partial>` for partials.
+
+## Schemas {#schemas}
+
+Piko reports these codes when it finds schemas, checks compatibility and generates Go packages.
+
+### S001 Schema files do not form one package {#s001}
+
+**Error.** Several schemas in one directory do not form a lineage.
+
+**When it is reported.** Each subdirectory of schemas/ generates one package. Piko skips a directory that mixes numbered revisions with other schemas or contains several unversioned schemas.
+
+**How to fix it.** Move unrelated schemas into separate directories or to the top of schemas/. For revisions of one schema, use names such as v1_initial.pwk and v2_title.pwk.
+
+### S002 Two schemas generate into one directory {#s002}
+
+**Error.** A top-level schema and a directory both define the same package.
+
+**When it is reported.** For example, schemas/order.pwk generates into schemas/order/. If that directory contains another schema, Piko skips both inputs.
+
+**How to fix it.** Rename the file or directory so each package has a distinct output path.
+
+### S003 Lineage revisions are not valid {#s003}
+
+**Error.** A lineage has a duplicate or missing revision number.
+
+**When it is reported.** Revision numbers must be consecutive. For example, v1_initial.pwk and v3_owner.pwk leave a gap at v2.
+
+**How to fix it.** Restore missing revisions and give each new revision the next unused number.
+
+### S004 Compatibility snapshot cannot be used {#s004}
+
+**Error or warning.** Piko cannot check the schema against .periwinkle-snapshot.pwk.
+
+**When it is reported.** The snapshot may be too large, malformed or unsuitable for comparison. By default, generation and builds fail. The development server warns and keeps the snapshot.
+
+**How to fix it.** Restore the snapshot from version control. If the schema has never been published, delete the invalid snapshot and generate again.
+
+### S005 Schema change breaks the wire format {#s005}
+
+**Error or warning.** Stored frames may no longer open with the changed schema.
+
+**When it is reported.** The preceding Periwinkle codes identify the breaking changes. For example, P087 reports a deleted field. By default, generation and builds stop. The development server warns and regenerates the package without updating the snapshot.
+
+**How to fix it.** Keep the published schema and add a new lineage revision. If no stored frames need the old format, run 'piko generate schemas --accept-breaking' to update the snapshot.
+
+### S006 Schema limit reached {#s006}
+
+**Error.** The project exceeds a schema generation limit.
+
+**When it is reported.** The message identifies the limit on input size, file count, packages, revisions or directory traversal.
+
+**How to fix it.** Reduce the input or raise the reported limit with piko.WithSchemaGeneration.
+
+### S007 Schema cannot be read {#s007}
+
+**Error.** Piko cannot read or resolve a schema.
+
+**When it is reported.** The file may be inaccessible or a symbolic link may point outside the schema directory.
+
+**How to fix it.** Check that the path leads to a readable, regular .pwk file inside the schema directory.
+
+### S008 Go code could not be generated {#s008}
+
+**Error.** Periwinkle failed to generate a Go package.
+
+**When it is reported.** The generated code may exceed the output limit or the selected options may conflict. The previous generated files remain in place.
+
+**How to fix it.** Check the reported cause and adjust the options or output limits in piko.WithSchemaGeneration.
+
+### S009 Published revision was removed {#s009}
+
+**Error or warning.** The lineage ends before the revision recorded in the snapshot.
+
+**When it is reported.** The generated package would lose support for frames written with the removed revision.
+
+**How to fix it.** Restore the revision file. If no stored frames need it, run 'piko generate schemas --accept-breaking'.
+
+### S010 Schema path is not a Go import path {#s010}
+
+**Error.** A file or directory name cannot appear in a Go import path.
+
+**When it is reported.** Each directory in the generated package path must be a valid Go import path element. Spaces and most punctuation are invalid.
+
+**How to fix it.** Rename the file or directory using letters, digits, '-', '.' or '_'.
+
+### S011 Lineage revision imports a schema {#s011}
+
+**Error.** A lineage revision uses an import declaration.
+
+**When it is reported.** A published revision must never change, but an import would let an edit to a shared file change it. Only single schemas can import shared files.
+
+**How to fix it.** Copy the imported declarations into the revision file and remove the import.

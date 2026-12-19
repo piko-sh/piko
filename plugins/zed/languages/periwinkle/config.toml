@@ -1,0 +1,13 @@
+name = "Periwinkle"
+path_suffixes = ["pwk"]
+line_comments = ["// "]
+autoclose_before = ";:.,=}])"
+tab_size = 4
+hard_tabs = true
+
+brackets = [
+  { start = "{", end = "}", close = true, newline = true },
+  { start = "[", end = "]", close = true, newline = false },
+  { start = "(", end = ")", close = true, newline = false },
+  { start = "\"", end = "\"", close = true, newline = false, not_in = ["comment", "string"] },
+]

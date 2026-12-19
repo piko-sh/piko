@@ -72,7 +72,7 @@ func (d *driver) SettleTask(ctx context.Context, params dalcore.TaskWriteParams)
 		Status:             params.Status,
 		ExecuteAt:          params.ExecuteAt,
 		LastError:          orchestrator_db.NullFrom(params.LastError),
-		Result:             orchestrator_db.NullFrom(params.Result),
+		Result:             params.Result,
 		IsFatal:            params.IsFatal,
 		ScheduledExecuteAt: params.ScheduledExecuteAt,
 		UpdatedAt:          params.UpdatedAt,
@@ -98,7 +98,7 @@ func (d *driver) TransitionTask(ctx context.Context, params dalcore.TaskWritePar
 		Status:             params.Status,
 		ExecuteAt:          params.ExecuteAt,
 		LastError:          orchestrator_db.NullFrom(params.LastError),
-		Result:             orchestrator_db.NullFrom(params.Result),
+		Result:             params.Result,
 		IsFatal:            params.IsFatal,
 		ScheduledExecuteAt: params.ScheduledExecuteAt,
 		UpdatedAt:          params.UpdatedAt,
@@ -131,8 +131,8 @@ func (d *driver) ClearRerun(ctx context.Context, id string) error {
 func (d *driver) RequestRerun(ctx context.Context, params dalcore.RerunParams) (int64, error) {
 	return d.queries.RequestRerun(ctx, orchestrator_db.RequestRerunParams{
 		RerunID:          orchestrator_db.NullOf(params.ID),
-		RerunPayload:     orchestrator_db.NullOf(params.Payload),
-		RerunConfig:      orchestrator_db.NullOf(params.Config),
+		RerunPayload:     params.Payload,
+		RerunConfig:      params.Config,
 		DeduplicationKey: orchestrator_db.NullOf(params.DeduplicationKey),
 	})
 }

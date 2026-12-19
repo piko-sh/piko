@@ -28,6 +28,7 @@ import (
 	"regexp"
 	"strings"
 
+	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/colour"
 	"piko.sh/piko/internal/diagnostic_docs"
 )
@@ -50,6 +51,24 @@ var (
 	// sqlCodePattern matches the codes reported by the SQL generator.
 	sqlCodePattern = regexp.MustCompile(`^[Qq][0-9]{3}$`)
 
+	// seagullDiagnosticSource describes the SQL generator's codes.
+	seagullDiagnosticSource = externalDiagnosticSource{
+		docsURL:   func(code string) string { return seagullDiagnosticsURL + code },
+		name:      "seagull",
+		summary:   "%s is a SQL diagnostic, reported by Piko's SQL generator, Seagull.",
+		docsLabel: "It is explained at",
+		note:      "Piko projects write the directives it mentions with the piko. prefix rather than sgl.",
+	}
+
+	// periwinkleDiagnosticSource describes the schema compiler's codes.
+	periwinkleDiagnosticSource = externalDiagnosticSource{
+		docsURL:   ast_domain.DiagnosticDocsURL,
+		name:      "periwinkle",
+		summary:   "%s is a schema diagnostic, reported by Piko's schema compiler, Periwinkle, for a .pwk file.",
+		docsLabel: "It is listed in the diagnostic code table at",
+		note:      "Codes starting with S, such as S005, come from Piko itself; run 'piko explain S005'.",
+	}
+
 	// noColourVariables turn colour off when any of them is set.
 	noColourVariables = []string{"NO_COLOUR", "NO_COLOR"}
 
@@ -57,15 +76,53 @@ var (
 	forceColourVariables = []string{"FORCE_COLOUR", "FORCE_COLOR"}
 )
 
-// RunExplain runs the explain subcommand, writing to os.Stdout and os.Stderr. Examples
-// are coloured only when os.Stdout is a terminal, so piped output stays plain.
+// externalDiagnosticExplanation is the JSON shape for diagnostic codes reported by
+// external tools such as Seagull or Periwinkle.
+type externalDiagnosticExplanation struct {
+	// ID is the normalised diagnostic code, such as "P050" or "Q028".
+	ID string `json:"id"`
+
+	// Source names the external tool that reports the code.
+	Source string `json:"source"`
+
+	// DocsURL points to the external documentation for the code.
+	DocsURL string `json:"docsURL"`
+
+	// Summary explains what the code is and where to read about it.
+	Summary string `json:"summary"`
+}
+
+// externalDiagnosticSource describes a tool whose diagnostic codes Piko links to.
+type externalDiagnosticSource struct {
+	// docsURL builds the documentation link for a code.
+	docsURL func(code string) string
+
+	// name identifies the tool in JSON output.
+	name string
+
+	// summary names the reporting tool and uses %s for the diagnostic code.
+	summary string
+
+	// docsLabel introduces the documentation link in prose output.
+	docsLabel string
+
+	// note adds guidance for Piko projects.
+	note string
+}
+
+// RunExplain explains diagnostic codes or lists the catalogue when no code is given.
 //
-// Takes arguments ([]string) which contains the command-line arguments to parse.
+// Piped output stays plain unless the environment forces colour.
 //
-// Returns int which is the exit code, zero for success or non-zero on error.
-func RunExplain(arguments []string) int {
-	colour.SetEnabled(explainColour(os.Stdout))
-	return RunExplainWithIO(arguments, os.Stdout, os.Stderr)
+// Takes arguments ([]string) which supplies the flags and diagnostic codes.
+// Takes stdout (*os.File) which receives the explanations or catalogue.
+// Takes stderr (io.Writer) which receives errors.
+//
+// Returns int which is 0 on success, 1 for unknown codes or JSON errors, or 2 for
+// invalid flags.
+func RunExplain(arguments []string, stdout *os.File, stderr io.Writer) int {
+	colour.SetEnabled(explainColour(stdout))
+	return RunExplainWithIO(arguments, stdout, stderr)
 }
 
 // explainColour reports whether output written to file should be coloured. NO_COLOUR and
@@ -146,32 +203,26 @@ func RunExplainWithIO(arguments []string, stdout, stderr io.Writer) int {
 	return exitCode
 }
 
-// explainOne explains a single code, a SQL code, or reports an unknown one.
+// explainOne explains a diagnostic or links to its external documentation.
 //
 // Takes id (string) which is the code or name to explain.
 // Takes asJSON (bool) which selects JSON output.
 // Takes stdout (io.Writer) which receives the explanation.
-// Takes stderr (io.Writer) which receives the error for an unknown code.
+// Takes stderr (io.Writer) which receives unknown code and JSON encoding errors.
 //
-// Returns int which is 0 when the code was explained and 1 when it is unknown.
+// Returns int which is 1 for an unknown code or JSON output failure and 0 on success.
 func explainOne(id string, asJSON bool, stdout, stderr io.Writer) int {
 	entry, found := diagnostic_docs.Lookup(id)
 	if found {
 		if asJSON {
-			return writeEntryJSON(entry, stdout, stderr)
+			return writeJSONValue(entry, stdout, stderr)
 		}
 		writeExplanation(entry, stdout)
 		return 0
 	}
 
-	trimmed := strings.ToUpper(strings.TrimSpace(id))
-	if sqlCodePattern.MatchString(trimmed) {
-		_, _ = fmt.Fprintf(stdout,
-			"%s is a SQL diagnostic, reported by Piko's SQL generator, Seagull.\n"+
-				"It is explained at %s%s\n"+
-				"Piko projects write the directives it mentions with the piko. prefix rather than sgl.\n",
-			trimmed, seagullDiagnosticsURL, trimmed)
-		return 0
+	if matched, exitCode := explainExternal(id, asJSON, stdout, stderr); matched {
+		return exitCode
 	}
 
 	_, _ = fmt.Fprintf(stderr, "piko explain: %q is not a Piko diagnostic code\n", id)
@@ -180,6 +231,51 @@ func explainOne(id string, asJSON bool, stdout, stderr io.Writer) int {
 	}
 	_, _ = fmt.Fprintln(stderr, "Run 'piko explain' to list every code.")
 	return 1
+}
+
+// explainExternal explains SQL or schema compiler codes as prose or structured JSON.
+//
+// Takes id (string) which is the code to explain.
+// Takes asJSON (bool) which selects structured JSON output.
+// Takes stdout (io.Writer) which receives the explanation.
+// Takes stderr (io.Writer) which receives JSON encoding errors.
+//
+// Returns bool which is true when the code matches either external format.
+// Returns int which is 0 on success and 1 when JSON encoding fails.
+func explainExternal(id string, asJSON bool, stdout, stderr io.Writer) (bool, int) {
+	code := strings.ToUpper(strings.TrimSpace(id))
+	source, found := externalSourceFor(code)
+	if !found {
+		return false, 0
+	}
+	summary := fmt.Sprintf(source.summary, code)
+	docsURL := source.docsURL(code)
+	if asJSON {
+		return true, writeJSONValue(externalDiagnosticExplanation{
+			ID:      code,
+			Source:  source.name,
+			DocsURL: docsURL,
+			Summary: summary + " " + source.note,
+		}, stdout, stderr)
+	}
+	_, _ = fmt.Fprintf(stdout, "%s\n%s %s\n%s\n", summary, source.docsLabel, docsURL, source.note)
+	return true, 0
+}
+
+// externalSourceFor finds the external tool that reports a code.
+//
+// Takes code (string) which is the upper-case diagnostic code.
+//
+// Returns externalDiagnosticSource which describes the tool.
+// Returns bool which reports whether the code matches a recognised external format.
+func externalSourceFor(code string) (externalDiagnosticSource, bool) {
+	if sqlCodePattern.MatchString(code) {
+		return seagullDiagnosticSource, true
+	}
+	if ast_domain.IsPeriwinkleDiagnosticCode(code) {
+		return periwinkleDiagnosticSource, true
+	}
+	return externalDiagnosticSource{}, false
 }
 
 // writeExplanation prints one entry's explanation.
@@ -231,17 +327,17 @@ func writeCodeList(w io.Writer) {
 	_, _ = fmt.Fprintf(w, "\nRun 'piko explain <code>' for details, or see %s\n", diagnosticsIndexURL)
 }
 
-// writeEntryJSON prints one entry as JSON.
+// writeJSONValue encodes value as indented JSON to stdout.
 //
-// Takes entry (diagnostic_docs.Entry) which is the code to print.
+// Takes value (any) which is the value to encode.
 // Takes stdout (io.Writer) which receives the JSON.
 // Takes stderr (io.Writer) which receives an encoding error.
 //
 // Returns int which is 0 on success and 1 when encoding fails.
-func writeEntryJSON(entry diagnostic_docs.Entry, stdout, stderr io.Writer) int {
+func writeJSONValue(value any, stdout, stderr io.Writer) int {
 	encoder := json.NewEncoder(stdout)
 	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(entry); err != nil {
+	if err := encoder.Encode(value); err != nil {
 		_, _ = fmt.Fprintf(stderr, "piko explain: %v\n", err)
 		return 1
 	}
@@ -298,13 +394,17 @@ Explain Piko's diagnostic codes, such as the T141 in "error [T141]".
 
 With no code, lists every code. A code can be given in any case (t141), or by
 its name (ComparisonError). Q-codes come from the SQL generator and are
-explained at https://seagull.sh/diagnostics/.
+explained at https://seagull.sh/diagnostics/. P-codes come from the Periwinkle
+schema compiler and are listed in its diagnostic code table. S-codes are Piko's
+own schema findings.
 
 Flags:
   --json   Print the explanation, or the list of codes, as JSON
 
 Examples:
   piko explain T141
+  piko explain S005
+  piko explain P050
   piko explain
   piko explain --json R003
 `)

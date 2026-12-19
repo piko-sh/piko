@@ -1,0 +1,9 @@
+package events
+
+schema events
+
+@root
+type Event record {
+    ID    string
+    Title string
+}

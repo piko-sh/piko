@@ -28,11 +28,11 @@ import (
 //
 // Requests with matching cache keys can share a build.
 //
-// Takes request (inspector_dto.TypeBuildRequest) which carries the configuration,
+// Takes request (*inspector_dto.TypeBuildRequest) which carries the configuration,
 // universe key and overlay.
 //
 // Returns *PreparedTypes which holds the request's immutable type facts.
 // Returns error when the build fails. The builder's visible state is then unchanged.
-func (m *TypeBuilder) PrepareForBuild(ctx context.Context, request inspector_dto.TypeBuildRequest) (*PreparedTypes, error) {
+func (m *TypeBuilder) PrepareForBuild(ctx context.Context, request *inspector_dto.TypeBuildRequest) (*PreparedTypes, error) {
 	return m.prepare(ctx, request, loadForOneShot)
 }

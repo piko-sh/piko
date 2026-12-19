@@ -19,6 +19,7 @@
 package annotator_domain
 
 import (
+	"context"
 	goast "go/ast"
 	"testing"
 
@@ -435,7 +436,7 @@ func TestUnmapVirtualLocationToOriginal(t *testing.T) {
 				ComponentsByGoPath: map[string]*annotator_dto.VirtualComponent{},
 			},
 			inspector: &inspector_domain.MockTypeQuerier{
-				GetImportsForFileFunc: func(_, _ string) map[string]string {
+				GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 					return map[string]string{}
 				},
 				GetAllPackagesFunc: func() map[string]*inspector_dto.Package {
@@ -464,7 +465,7 @@ func TestUnmapVirtualLocationToOriginal(t *testing.T) {
 				},
 			},
 			inspector: &inspector_domain.MockTypeQuerier{
-				GetImportsForFileFunc: func(_, _ string) map[string]string {
+				GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 					return map[string]string{}
 				},
 				GetAllPackagesFunc: func() map[string]*inspector_dto.Package {
@@ -493,7 +494,7 @@ func TestUnmapVirtualLocationToOriginal(t *testing.T) {
 				},
 			},
 			inspector: &inspector_domain.MockTypeQuerier{
-				GetImportsForFileFunc: func(_, _ string) map[string]string {
+				GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 					return map[string]string{}
 				},
 				GetAllPackagesFunc: func() map[string]*inspector_dto.Package {
@@ -529,7 +530,7 @@ func TestUnmapVirtualLocationToOriginal(t *testing.T) {
 				},
 			},
 			inspector: &inspector_domain.MockTypeQuerier{
-				GetImportsForFileFunc: func(_, _ string) map[string]string {
+				GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 					return map[string]string{}
 				},
 				GetAllPackagesFunc: func() map[string]*inspector_dto.Package {

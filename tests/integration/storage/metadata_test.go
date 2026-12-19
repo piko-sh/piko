@@ -28,6 +28,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/storage/storage_domain"
+	"piko.sh/piko/internal/storage/storage_schema"
 )
 
 func TestMetadata_SingleTransformer(t *testing.T) {
@@ -39,25 +40,25 @@ func TestMetadata_SingleTransformer(t *testing.T) {
 		name         string
 		transformers []storage_domain.StreamTransformerPort
 		enabled      []string
-		wantMeta     string
+		wantMeta     []string
 	}{
 		{
 			name:         "gzip",
 			transformers: singleTransformer(newGzipTransformer(t, gzip.DefaultCompression)),
 			enabled:      []string{"gzip"},
-			wantMeta:     `["gzip"]`,
+			wantMeta:     []string{"gzip"},
 		},
 		{
 			name:         "zstd",
 			transformers: singleTransformer(newZstdTransformer(t)),
 			enabled:      []string{"zstd"},
-			wantMeta:     `["zstd"]`,
+			wantMeta:     []string{"zstd"},
 		},
 		{
 			name:         "crypto",
 			transformers: singleTransformer(crypto.transformer),
 			enabled:      []string{"crypto-service"},
-			wantMeta:     `["crypto-service"]`,
+			wantMeta:     []string{"crypto-service"},
 		},
 	}
 
@@ -72,8 +73,9 @@ func TestMetadata_SingleTransformer(t *testing.T) {
 			metadata := getObjectMetadataFromS3(ctx, t, testBucketPrimary, key)
 			value, ok := metadata["x-piko-transformers"]
 			require.True(t, ok, "metadata should contain x-piko-transformers key")
-			assert.JSONEq(t, tc.wantMeta, value,
-				"transformer metadata should match expected JSON")
+			names, err := storage_schema.DecodeTransformerChain(value, 64)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantMeta, names, "transformer metadata should match")
 		})
 	}
 }
@@ -87,19 +89,19 @@ func TestMetadata_ChainedTransformers(t *testing.T) {
 		name         string
 		transformers []storage_domain.StreamTransformerPort
 		enabled      []string
-		wantMeta     string
+		wantMeta     []string
 	}{
 		{
 			name:         "gzip_then_crypto",
 			transformers: []storage_domain.StreamTransformerPort{newGzipTransformer(t, gzip.DefaultCompression), crypto.transformer},
 			enabled:      []string{"gzip", "crypto-service"},
-			wantMeta:     `["gzip","crypto-service"]`,
+			wantMeta:     []string{"gzip", "crypto-service"},
 		},
 		{
 			name:         "zstd_then_crypto",
 			transformers: []storage_domain.StreamTransformerPort{newZstdTransformer(t), crypto.transformer},
 			enabled:      []string{"zstd", "crypto-service"},
-			wantMeta:     `["zstd","crypto-service"]`,
+			wantMeta:     []string{"zstd", "crypto-service"},
 		},
 	}
 
@@ -114,8 +116,9 @@ func TestMetadata_ChainedTransformers(t *testing.T) {
 			metadata := getObjectMetadataFromS3(ctx, t, testBucketPrimary, key)
 			value, ok := metadata["x-piko-transformers"]
 			require.True(t, ok, "metadata should contain x-piko-transformers key")
-			assert.JSONEq(t, tc.wantMeta, value,
-				"chained transformer metadata should be ordered by priority")
+			names, err := storage_schema.DecodeTransformerChain(value, 64)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantMeta, names, "chained transformer metadata should be ordered by priority")
 		})
 	}
 }

@@ -80,6 +80,7 @@ func Items() ([]item.Product,error) {
  return rows,nil
 }
 `
+
 	// catalogueCard holds the catalogue card component source.
 	catalogueCard = `<template><article>
 <a data-fuzz-element="buy" :href="props.Item.Code.Path()" :aria-label="state.BuyName" :data-sku="props.Item.Code">Buy</a>
@@ -95,31 +96,42 @@ func Render(r *piko.RequestData,props Props)(Response,piko.Metadata,error){
  return Response{BuyName:"Buy "+props.Item.Label},piko.Metadata{},nil
 }
 </script>`
+
 	// catalogueRebuild names the catalogue rebuild target.
 	catalogueRebuild = "catalog-rebuild"
+
 	// catalogueNarrow is the item count of a narrow catalogue.
 	catalogueNarrow = 4
+
 	// catalogueWide is the item count of a wide catalogue.
 	catalogueWide = 8
+
 	// catalogueFixedLandmarks is the number of catalogue landmarks before the item cards.
 	catalogueFixedLandmarks = 5
+
 	// headingTag is the HTML tag of a page's top-level heading.
 	headingTag = "h1"
+
 	// catalogueUnavailable is the catalogue not-found page's heading and title.
 	catalogueUnavailable = "Catalog item unavailable"
+
 	// catalogueLayoutTemplate holds the catalogue layout partial's template.
 	catalogueLayoutTemplate = `<section><header data-fuzz-element="layout" :data-theme="props.Theme" p-text="props.Featured.Label"></header><piko:slot></piko:slot></section>`
+
 	// catalogueLayoutScript holds the catalogue layout partial's script.
 	catalogueLayoutScript = `type Props struct{ Featured item.Product; Theme string }
 func Render(r *piko.RequestData,props Props)(piko.NoResponse,piko.Metadata,error){return piko.NoResponse{},piko.Metadata{},nil}`
+
 	// catalogueBranchScript holds each branch panel's script.
 	catalogueBranchScript = `type Props struct {Item item.Product}
 func Render(r *piko.RequestData,props Props)(piko.NoResponse,piko.Metadata,error){return piko.NoResponse{},piko.Metadata{},nil}`
+
 	// catalogueListingOpen opens the catalogue page's layout, heading and search form.
 	catalogueListingOpen = `<piko:partial is="layout" :server.featured="state.Items[0]" :server.theme="state.Theme"><main>` +
 		`<h1 data-fuzz-element="heading" :data-theme="state.Theme" p-text="state.Heading"></h1>` +
 		`<form data-fuzz-element="search" action="/catalog" method="get" aria-label="Find items"><label for="filter">Search catalog</label>` +
 		`<input data-fuzz-element="filter" id="filter" name="q" type="search"><button data-fuzz-element="submit" type="submit">Search</button></form>`
+
 	// catalogueListingScript holds the catalogue page's script.
 	catalogueListingScript = `type Response struct{ Items []item.Product; Heading string; Theme string }
 func Render(r *piko.RequestData,props piko.NoProps)(Response,piko.Metadata,error){
@@ -130,18 +142,22 @@ func Render(r *piko.RequestData,props piko.NoProps)(Response,piko.Metadata,error
 		`CanonicalURL:"https://catalog.example/catalog",OGTags:[]piko.OGTag{{Property:"og:title",Content:title}},` +
 		`TwitterCards:[]piko.MetaTag{{Name:"twitter:card",Content:"summary"}}},nil
 }`
+
 	// catalogueSummaryTemplate holds the catalogue summary page's template.
 	catalogueSummaryTemplate = `<a data-fuzz-element="summary" :href="state.Item.Code.Path()" p-text="state.Item.Label"></a>`
+
 	// catalogueSummaryScript holds the catalogue summary page's script.
 	catalogueSummaryScript = `type Response struct{Item item.Product}
 func Render(r *piko.RequestData,props piko.NoProps)(Response,piko.Metadata,error){
  rows,err:=records.Items();if err!=nil{return Response{},piko.Metadata{},err}
  return Response{Item:rows[0]},piko.Metadata{Title:"Catalog summary"},nil
 }`
+
 	// catalogueDraftScript holds the draft page's development-only script.
 	catalogueDraftScript = `func Render(r *piko.RequestData,props piko.NoProps)(piko.NoResponse,piko.Metadata,error){` +
 		`if !piko.IsDevelopmentMode(r){return piko.NoResponse{},piko.Metadata{},piko.NotFound("product","draft")};` +
 		`return piko.NoResponse{},piko.Metadata{Title:"Draft preview"},nil}`
+
 	// catalogueMissingScript holds the catalogue not-found page's script.
 	catalogueMissingScript = `func Render(r *piko.RequestData,props piko.NoProps)(piko.NoResponse,piko.Metadata,error){` +
 		`return piko.NoResponse{},piko.Metadata{Title:"Catalog item unavailable"},nil}`

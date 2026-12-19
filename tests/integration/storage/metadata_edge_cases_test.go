@@ -65,7 +65,7 @@ func TestMetadataEdge_UnknownTransformerInMetadata(t *testing.T) {
 
 	raw := getRawBytesFromS3(ctx, t, testBucketPrimary, uploadKey)
 	corruptedKey := uniqueKey(t, "meta-edge-unknown-reupload")
-	metadata := map[string]string{"x-piko-transformers": `["gzip","nonexistent"]`}
+	metadata := map[string]string{"x-piko-transformers": encodeChain(t, "gzip", "nonexistent")}
 	putRawBytesToS3(ctx, t, testBucketPrimary, corruptedKey, raw, metadata)
 
 	registry := storage_domain.NewTransformerRegistry()
@@ -73,7 +73,7 @@ func TestMetadataEdge_UnknownTransformerInMetadata(t *testing.T) {
 	wrapper := storage_domain.NewTransformerWrapper(provider, registry, nil, "s3-test")
 
 	err := getObjectExpectError(ctx, t, wrapper, corruptedKey)
-	assert.Error(t, err, "unknown transformer name in metadata should cause chain creation failure")
+	require.Error(t, err, "unknown transformer name in metadata should cause chain creation failure")
 	assert.Contains(t, err.Error(), "nonexistent",
 		"error message should reference the unknown transformer name")
 }
@@ -85,7 +85,7 @@ func TestMetadataEdge_EmptyArray(t *testing.T) {
 	original := generateRepeatableText(256)
 	key := uniqueKey(t, "meta-edge-empty-array")
 
-	metadata := map[string]string{"x-piko-transformers": "[]"}
+	metadata := map[string]string{"x-piko-transformers": encodeChain(t)}
 	putRawBytesToS3(ctx, t, testBucketPrimary, key, original, metadata)
 
 	gzipT := newGzipTransformer(t, gzip.DefaultCompression)
@@ -137,7 +137,7 @@ func TestMetadataEdge_MislabelledOrderFails(t *testing.T) {
 
 	raw := getRawBytesFromS3(ctx, t, testBucketPrimary, uploadKey)
 	swappedKey := uniqueKey(t, "meta-edge-ordering-swapped")
-	metadata := map[string]string{"x-piko-transformers": `["crypto-service","gzip"]`}
+	metadata := map[string]string{"x-piko-transformers": encodeChain(t, "crypto-service", "gzip")}
 	putRawBytesToS3(ctx, t, testBucketPrimary, swappedKey, raw, metadata)
 
 	registry := storage_domain.NewTransformerRegistry()

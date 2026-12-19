@@ -21,12 +21,17 @@ package bootstrap
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"piko.sh/periwinkle/wire"
 	"piko.sh/piko/internal/orchestrator/orchestrator_adapters"
+	"piko.sh/piko/internal/orchestrator/orchestrator_dal"
+	orchestrator_querier_postgres "piko.sh/piko/internal/orchestrator/orchestrator_dal/querier_postgres"
+	orchestrator_querier_sqlite "piko.sh/piko/internal/orchestrator/orchestrator_dal/querier_sqlite"
 	"piko.sh/piko/internal/orchestrator/orchestrator_domain"
 )
 
@@ -65,4 +70,31 @@ func TestScheduleGCTasks_WithoutOrchestrator(t *testing.T) {
 	container := NewContainer()
 
 	assert.NotPanics(t, container.ScheduleGCTasks)
+}
+
+func TestOrchestratorDALOptions_ApplyTheConfiguredTaskDataLimits(t *testing.T) {
+	t.Parallel()
+
+	payload := map[string]any{"body": strings.Repeat("x", 1024)}
+	_, err := orchestrator_domain.TaskDataCodec{}.EncodeData(payload)
+	require.NoError(t, err, "the payload fits the default limits")
+
+	c := NewContainer()
+	c.serverConfig.Build.TaskDataMaxBytes = new(int64(64))
+
+	testCases := []struct {
+		dal  orchestrator_dal.OrchestratorDALWithTx
+		name string
+	}{
+		{name: "sqlite", dal: orchestrator_querier_sqlite.NewObserved(nil, nil, c.orchestratorDALOptions()...)},
+		{name: "postgres", dal: orchestrator_querier_postgres.NewObserved(nil, nil, c.orchestratorDALOptions()...)},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := testCase.dal.CreateTask(t.Context(), &orchestrator_domain.Task{ID: "oversized", Payload: payload})
+			require.ErrorIs(t, err, wire.ErrLimitExceeded, "the DAL uses the configured payload limit")
+		})
+	}
 }

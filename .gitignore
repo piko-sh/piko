@@ -41,6 +41,9 @@ gc-flags
 # Generated benchmark caches
 internal/generator/generator_test_bench/testdata/*/cache/*.bin
 
+# Local Claude Code worktrees and settings
+.claude/
+
 # Other
 tmp
 .tmp_*

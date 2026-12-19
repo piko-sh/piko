@@ -37,110 +37,148 @@ const (
 	// embedBuildTag is the build tag `piko build` sets so the generated dist/embed_gen.go
 	// (and its embedded runtime payload) compiles into the binary, making it self-contained.
 	embedBuildTag = "piko_embed"
+
+	// acceptBreakingFlag names the flag that accepts breaking schema changes.
+	acceptBreakingFlag = "accept-breaking"
+
+	// schemasCompatibilityEnvironment names the variable that sets the default schema
+	// compatibility mode.
+	schemasCompatibilityEnvironment = "PIKO_SCHEMAS_COMPATIBILITY"
+
+	// schemasCompatibilityOverrideEnvironment names the variable that gives the CLI
+	// compatibility flag precedence over project settings.
+	schemasCompatibilityOverrideEnvironment = "PIKO_SCHEMAS_COMPATIBILITY_OVERRIDE"
+
+	// schemasAcceptBreaking accepts breaking changes and updates the snapshot.
+	schemasAcceptBreaking = "accept-breaking"
+
+	// schemasWarn warns about breaking changes without updating the snapshot.
+	schemasWarn = "warn"
 )
 
-// goRunner runs the Go toolchain and returns the process exit code. It exists so tests
-// can substitute a fake that records the argument vector instead of invoking the real
-// toolchain.
+// goInvocation describes one run of the Go toolchain.
+type goInvocation struct {
+	// stdout receives the toolchain standard output.
+	stdout io.Writer
+
+	// stderr receives the toolchain error output.
+	stderr io.Writer
+
+	// arguments lists the Go subcommand and its arguments.
+	arguments []string
+
+	// environment holds extra KEY=value variables added to the inherited environment.
+	environment []string
+}
+
+// goRunner runs a Go command.
 //
-// Takes stdout (io.Writer) which receives the toolchain standard output.
-// Takes stderr (io.Writer) which receives the toolchain error output.
-// Takes args (...string) which are the arguments passed to the go command.
+// Takes invocation (goInvocation) which holds the streams, arguments and environment.
 //
 // Returns int which is the process exit code.
-type goRunner func(ctx context.Context, stdout, stderr io.Writer, args ...string) int
+type goRunner func(ctx context.Context, invocation goInvocation) int
 
 var (
+	// errUnknownGenerateArgument reports an argument the generate command does not take.
+	errUnknownGenerateArgument = errors.New("unknown argument")
+
+	// errUnknownGenerateMode reports a generate mode the project generator does not accept.
+	errUnknownGenerateMode = errors.New("unknown mode")
+
+	// errAcceptBreakingMode reports --accept-breaking given for a mode that does not
+	// generate schemas.
+	errAcceptBreakingMode = errors.New("--" + acceptBreakingFlag + " does not apply to mode")
+
 	// runGoCommand is the goRunner used by the build, generate, and dev commands; tests
 	// replace it to capture the invoked argument vector without running the real toolchain.
 	runGoCommand goRunner = runGo
 
-	// generateModes are the modes the project generator accepts.
-	generateModes = []string{"all", "manifest", "assets", "sql"}
+	// generateModes lists the modes the project generator accepts.
+	generateModes = []string{"all", "manifest", "assets", "sql", "schemas"}
+
+	// schemaGenerateModes lists the modes that accept --accept-breaking.
+	schemaGenerateModes = []string{"all", "schemas"}
 
 	// requiredProjectDirs are the scaffold entry points a build/generate/dev command needs.
 	// Their presence is the signal that the cwd is a Piko project.
 	requiredProjectDirs = []string{"cmd/generator", "cmd/main"}
 )
 
-// RunGenerate runs the project's asset and manifest generator.
+// RunGenerateWithIO validates the arguments and runs the project generator.
 //
-// Equivalent to `go run ./cmd/generator <mode>` (default mode "all"), but with a clear
-// error when run outside a Piko project.
+// Only the all and schemas modes accept --accept-breaking. The flag allows a breaking
+// schema change to replace the compatibility snapshot.
 //
-// Takes arguments ([]string) which supply the optional generate mode as the first
-// element.
-//
-// Returns int which is the process exit code.
-func RunGenerate(arguments []string) int {
-	return RunGenerateWithIO(arguments, os.Stdout, os.Stderr)
-}
-
-// RunGenerateWithIO is RunGenerate with injectable IO for testing.
-//
-// It validates the requested mode against generateModes and rejects any extra arguments,
-// mirroring RunBuild, so a typo such as `piko generate mnaifest` fails fast rather than
-// running the generator with an unrecognised mode.
-//
-// Takes arguments ([]string) which supply the optional generate mode as the first
-// element.
+// Takes arguments ([]string) which may specify a mode and the --accept-breaking flag.
 // Takes stdout (io.Writer) which receives generator standard output.
 // Takes stderr (io.Writer) which receives generator error output.
 //
 // Returns int which is the process exit code.
-func RunGenerateWithIO(arguments []string, stdout, stderr io.Writer) int {
-	mode := "all"
-	if len(arguments) > 0 && arguments[0] != "" {
-		mode = arguments[0]
-	}
-	if !slices.Contains(generateModes, mode) {
-		fmt.Fprintf(stderr, "piko generate: unknown mode %q (want one of %v)\n", mode, generateModes)
-		return 1
-	}
-	if len(arguments) > 1 {
-		fmt.Fprintf(stderr, "piko generate: unknown argument %q\n", arguments[1])
+func RunGenerateWithIO(ctx context.Context, arguments []string, stdout, stderr io.Writer) int {
+	mode, acceptBreaking, err := parseGenerateArguments(arguments)
+	if err != nil {
+		fmt.Fprintf(stderr, "piko generate: %v\n", err)
 		return 1
 	}
 	if code := ensurePikoProject(stderr); code != 0 {
 		return code
 	}
-	return runGoCommand(context.Background(), stdout, stderr, goRunSubcommand, "./cmd/generator", mode)
+	return runGoCommand(ctx, goInvocation{
+		stdout:      stdout,
+		stderr:      stderr,
+		arguments:   []string{goRunSubcommand, "./cmd/generator", mode},
+		environment: acceptBreakingEnvironment(acceptBreaking),
+	})
 }
 
-// RunBuild compiles a production binary from the current Piko project.
+// parseGenerateArguments reads the generate mode and the --accept-breaking flag.
 //
-// It runs the generator first (cmd/main blank-imports ./dist, which the generator
-// produces) and then builds the server, removing the generate-then-compile ordering
-// footgun.
+// Takes arguments ([]string) which may list the mode and flag in either order.
 //
-// Takes arguments ([]string) which supply build flags such as --output and --mode.
-//
-// Returns int which is the process exit code.
-func RunBuild(arguments []string) int {
-	return RunBuildWithIO(arguments, os.Stdout, os.Stderr)
+// Returns mode (string) which is the requested mode or "all" by default.
+// Returns acceptBreaking (bool) which is true when --accept-breaking was given.
+// Returns err (error) when a mode is unknown, an argument is unexpected, or the flag is
+// given for a mode that does not generate schemas.
+func parseGenerateArguments(arguments []string) (mode string, acceptBreaking bool, err error) {
+	for _, argument := range arguments {
+		switch {
+		case argument == "--"+acceptBreakingFlag || argument == "-"+acceptBreakingFlag:
+			acceptBreaking = true
+		case argument == "":
+		case mode == "" && !strings.HasPrefix(argument, "-"):
+			mode = argument
+		default:
+			return "", false, fmt.Errorf("%w %q", errUnknownGenerateArgument, argument)
+		}
+	}
+	if mode == "" {
+		mode = "all"
+	}
+	if err := validateGenerateMode(mode, acceptBreaking); err != nil {
+		return "", false, err
+	}
+	return mode, acceptBreaking, nil
 }
 
-// RunBuildWithIO is RunBuild with injectable IO for testing.
+// RunBuildWithIO runs the project generator and builds the server binary.
 //
-// Flags are parsed before the project check so that `piko build --help` prints usage to
-// stdout and exits zero even outside a Piko project. Supported flags are --output/-o
-// (binary path, default "bin/app"), --mode (generate mode, default "all", one of
-// all/manifest/assets/sql), and --no-embed. By default the binary is self-contained:
-// generation emits the embedded runtime payload and the build compiles it in with the
-// piko_embed tag. With --no-embed the binary instead serves dist/ and .piko/ from disk.
+// The default build runs the all mode and writes a self-contained binary to bin/app. With
+// --no-embed, the server reads dist/ and .piko/ from disk. The --help flag works outside
+// a project and exits successfully.
 //
 // Takes arguments ([]string) which supply the build flags.
 // Takes stdout (io.Writer) which receives build standard output.
 // Takes stderr (io.Writer) which receives build error output.
 //
 // Returns int which is the process exit code.
-func RunBuildWithIO(arguments []string, stdout, stderr io.Writer) int {
+func RunBuildWithIO(ctx context.Context, arguments []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("piko build", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	output := flags.String("output", "bin/app", "path of the binary to produce")
 	flags.StringVar(output, "o", "bin/app", "path of the binary to produce (shorthand)")
-	mode := flags.String("mode", "all", "generate mode: all, manifest, assets, or sql")
+	mode := flags.String("mode", "all", "generate mode: all, manifest, assets, sql, or schemas")
 	noEmbed := flags.Bool("no-embed", false, "build without the embedded runtime payload")
+	acceptBreaking := flags.Bool(acceptBreakingFlag, false, "accept a schema change that breaks the compatibility snapshot")
 	flags.Usage = buildUsage(flags, stdout)
 
 	if err := flags.Parse(arguments); err != nil {
@@ -153,16 +191,21 @@ func RunBuildWithIO(arguments []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "piko build: unknown argument %q\n", extra[0])
 		return 1
 	}
-	if !slices.Contains(generateModes, *mode) {
-		fmt.Fprintf(stderr, "piko build: unknown --mode %q (want one of %v)\n", *mode, generateModes)
+	if err := validateGenerateMode(*mode, *acceptBreaking); err != nil {
+		fmt.Fprintf(stderr, "piko build: %v\n", err)
 		return 1
 	}
 	if code := ensurePikoProject(stderr); code != 0 {
 		return code
 	}
 
-	ctx := context.Background()
-	if code := runGoCommand(ctx, stdout, stderr, goRunSubcommand, "./cmd/generator", *mode); code != 0 {
+	generate := goInvocation{
+		stdout:      stdout,
+		stderr:      stderr,
+		arguments:   []string{goRunSubcommand, "./cmd/generator", *mode},
+		environment: acceptBreakingEnvironment(*acceptBreaking),
+	}
+	if code := runGoCommand(ctx, generate); code != 0 {
 		return code
 	}
 
@@ -171,64 +214,42 @@ func RunBuildWithIO(arguments []string, stdout, stderr io.Writer) int {
 		buildArgs = append(buildArgs, "-tags", embedBuildTag)
 	}
 	buildArgs = append(buildArgs, "-o", *output, "./cmd/main")
-	return runGoCommand(ctx, stdout, stderr, buildArgs...)
+	return runGoCommand(ctx, goInvocation{stdout: stdout, stderr: stderr, arguments: buildArgs, environment: nil})
 }
 
-// RunDev generates assets then starts the dev server.
+// RunDevWithIO generates the project and starts the compiled development server.
 //
-// Equivalent to `go run ./cmd/generator all && go run ./cmd/main dev`.
-//
-// Takes arguments ([]string) which must be empty; the command accepts no flags.
-//
-// Returns int which is the process exit code.
-func RunDev(arguments []string) int {
-	return RunDevWithIO(arguments, os.Stdout, os.Stderr)
-}
-
-// RunDevWithIO is RunDev with injectable IO for testing.
-//
-// Takes arguments ([]string) which must be empty; the command accepts no flags.
+// Takes arguments ([]string) which must be empty.
 // Takes stdout (io.Writer) which receives dev-server standard output.
 // Takes stderr (io.Writer) which receives dev-server error output.
 //
 // Returns int which is the process exit code.
-func RunDevWithIO(arguments []string, stdout, stderr io.Writer) int {
-	return runDevMode("dev", arguments, stdout, stderr)
+func RunDevWithIO(ctx context.Context, arguments []string, stdout, stderr io.Writer) int {
+	return runDevMode(ctx, "dev", arguments, stdout, stderr)
 }
 
-// RunDevInterpreted generates assets then starts the dev server in interpreted mode.
+// RunDevInterpretedWithIO generates the project and starts the interpreted server.
 //
-// Equivalent to `go run ./cmd/generator all && go run ./cmd/main dev-i`. Interpreted mode
-// needs the scaffold's interpreter wiring; a project scaffolded without it reports the
-// missing provider when the server starts.
-//
-// Takes arguments ([]string) which must be empty; the command accepts no flags.
-//
-// Returns int which is the process exit code.
-func RunDevInterpreted(arguments []string) int {
-	return RunDevInterpretedWithIO(arguments, os.Stdout, os.Stderr)
-}
-
-// RunDevInterpretedWithIO is RunDevInterpreted with injectable IO for testing.
-//
-// Takes arguments ([]string) which must be empty; the command accepts no flags.
+// Takes arguments ([]string) which must be empty.
 // Takes stdout (io.Writer) which receives dev-server standard output.
 // Takes stderr (io.Writer) which receives dev-server error output.
 //
 // Returns int which is the process exit code.
-func RunDevInterpretedWithIO(arguments []string, stdout, stderr io.Writer) int {
-	return runDevMode("dev-i", arguments, stdout, stderr)
+func RunDevInterpretedWithIO(ctx context.Context, arguments []string, stdout, stderr io.Writer) int {
+	return runDevMode(ctx, "dev-i", arguments, stdout, stderr)
 }
 
-// runDevMode generates assets then starts the dev server in the given run mode.
+// runDevMode runs the generator in all mode and starts the development server.
+//
+// The generator receives PIKO_SCHEMAS_COMPATIBILITY=warn only if the variable is unset.
 //
 // Takes mode (string) which is the run mode passed to the project binary.
-// Takes arguments ([]string) which must be empty; the dev commands accept no flags.
+// Takes arguments ([]string) which must be empty.
 // Takes stdout (io.Writer) which receives dev-server standard output.
 // Takes stderr (io.Writer) which receives dev-server error output.
 //
 // Returns int which is the process exit code.
-func runDevMode(mode string, arguments []string, stdout, stderr io.Writer) int {
+func runDevMode(ctx context.Context, mode string, arguments []string, stdout, stderr io.Writer) int {
 	if len(arguments) > 0 {
 		fmt.Fprintf(stderr, "piko %s: unknown argument %q\n", mode, arguments[0])
 		return 1
@@ -236,11 +257,25 @@ func runDevMode(mode string, arguments []string, stdout, stderr io.Writer) int {
 	if code := ensurePikoProject(stderr); code != 0 {
 		return code
 	}
-	ctx := context.Background()
-	if code := runGoCommand(ctx, stdout, stderr, goRunSubcommand, "./cmd/generator", "all"); code != 0 {
+	var environment []string
+	if _, set := os.LookupEnv(schemasCompatibilityEnvironment); !set {
+		environment = []string{schemasCompatibilityEnvironment + "=" + schemasWarn}
+	}
+	generate := goInvocation{
+		stdout:      stdout,
+		stderr:      stderr,
+		arguments:   []string{goRunSubcommand, "./cmd/generator", "all"},
+		environment: environment,
+	}
+	if code := runGoCommand(ctx, generate); code != 0 {
 		return code
 	}
-	return runGoCommand(ctx, stdout, stderr, goRunSubcommand, "./cmd/main", mode)
+	return runGoCommand(ctx, goInvocation{
+		stdout:      stdout,
+		stderr:      stderr,
+		arguments:   []string{goRunSubcommand, "./cmd/main", mode},
+		environment: nil,
+	})
 }
 
 // ensurePikoProject verifies the cwd looks like a Piko project.
@@ -288,22 +323,23 @@ Flags:
 
 // runGo runs the Go toolchain in the current directory, streaming output.
 //
-// The command is always "go"; only its arguments vary. On failure it reports the joined
-// argument vector and propagates the child's exit code when one is available, falling
-// back to 1 when the process was terminated without a numeric code.
+// The command inherits the environment plus the invocation's extra variables. Failures
+// include the command arguments in the message written to stderr.
 //
-// Takes stdout (io.Writer) which receives the toolchain standard output.
-// Takes stderr (io.Writer) which receives the toolchain error output.
-// Takes args (...string) which are the arguments passed to the go command.
+// Takes invocation (goInvocation) which holds the streams, arguments and environment.
 //
 // Returns int which is the child exit code, or 1 when no numeric code is available.
-func runGo(ctx context.Context, stdout, stderr io.Writer, args ...string) int {
-	cmd := exec.CommandContext(ctx, "go", args...) //nolint:gosec // go toolchain invocation: fixed argv, no shell, mode is allow-listed
-	cmd.Stdout = stdout
-	cmd.Stderr = stderr
+func runGo(ctx context.Context, invocation goInvocation) int {
+	//nolint:gosec // The command runs Go directly with a validated mode.
+	cmd := exec.CommandContext(ctx, "go", invocation.arguments...)
+	if len(invocation.environment) > 0 {
+		cmd.Env = append(os.Environ(), invocation.environment...)
+	}
+	cmd.Stdout = invocation.stdout
+	cmd.Stderr = invocation.stderr
 	cmd.Stdin = os.Stdin
 	if err := cmd.Run(); err != nil {
-		fmt.Fprintf(stderr, "piko: `go %s` failed: %v\n", strings.Join(args, " "), err)
+		fmt.Fprintf(invocation.stderr, "piko: `go %s` failed: %v\n", strings.Join(invocation.arguments, " "), err)
 		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 			if code := exitErr.ExitCode(); code >= 0 {
 				return code
@@ -312,4 +348,34 @@ func runGo(ctx context.Context, stdout, stderr io.Writer, args ...string) int {
 		return 1
 	}
 	return 0
+}
+
+// validateGenerateMode checks a generate mode and the --accept-breaking flag together.
+//
+// Takes mode (string) which is the generate mode.
+// Takes acceptBreaking (bool) which is true when --accept-breaking was given.
+//
+// Returns error which wraps errUnknownGenerateMode for an unknown mode or
+// errAcceptBreakingMode for a flag used with a mode that skips schemas.
+func validateGenerateMode(mode string, acceptBreaking bool) error {
+	if !slices.Contains(generateModes, mode) {
+		return fmt.Errorf("%w %q (want one of %v)", errUnknownGenerateMode, mode, generateModes)
+	}
+	if acceptBreaking && !slices.Contains(schemaGenerateModes, mode) {
+		return fmt.Errorf("%w %q (want one of %v)", errAcceptBreakingMode, mode, schemaGenerateModes)
+	}
+	return nil
+}
+
+// acceptBreakingEnvironment returns the extra variables that make the generator accept
+// breaking schema changes.
+//
+// Takes acceptBreaking (bool) which is true when --accept-breaking was given.
+//
+// Returns []string which holds the override variable, or nil when the flag is not given.
+func acceptBreakingEnvironment(acceptBreaking bool) []string {
+	if !acceptBreaking {
+		return nil
+	}
+	return []string{schemasCompatibilityOverrideEnvironment + "=" + schemasAcceptBreaking}
 }

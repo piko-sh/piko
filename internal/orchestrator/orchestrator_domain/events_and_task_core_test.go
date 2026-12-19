@@ -40,8 +40,9 @@ func TestEvent_Marshal_Success(t *testing.T) {
 
 	data, err := event.Marshal()
 	require.NoError(t, err)
-	assert.Contains(t, string(data), `"type":"test.event"`)
-	assert.Contains(t, string(data), `"key":"value"`)
+	var restored Event
+	require.NoError(t, restored.Unmarshal(data))
+	assert.Equal(t, *event, restored)
 }
 
 func TestEvent_Marshal_EmptyEvent(t *testing.T) {

@@ -68,10 +68,8 @@ var (
 	flagLatencyThresh   = flag.Float64("lsp.compare-latency-threshold", 10, "percentage rise in a latency or CPU metric that counts as a regression")
 	flagCompareFail     = flag.Bool("lsp.compare-fail", false, "fail TestLSPBenchCompare when a memory regression is flagged")
 	flagCompareFailLat  = flag.Bool("lsp.compare-fail-latency", false, "also fail TestLSPBenchCompare on latency and CPU regressions")
-
-	defaultSessions = "cold_open,typing_burst,typing_cycles,script_edit,shared_go_save,hover_definition_sweep,idle,many_instances"
-
-	modeTable = map[string]modeDefaults{
+	defaultSessions     = "cold_open,typing_burst,typing_cycles,script_edit,shared_go_save,hover_definition_sweep,idle,many_instances"
+	modeTable           = map[string]modeDefaults{
 		modeSmoke: {
 			projects: "small,medium",
 			sessions: defaultSessions,

@@ -28,7 +28,7 @@ import (
 
 func newQuerierWithFuncs() *TypeQuerier {
 	return &TypeQuerier{
-		typeData: &inspector_dto.TypeData{
+		packages: NewPackageSet(&inspector_dto.TypeData{
 			Packages: map[string]*inspector_dto.Package{
 				"my/pkg": {
 					Name: "pkg",
@@ -68,17 +68,18 @@ func newQuerierWithFuncs() *TypeQuerier {
 					},
 				},
 			},
-		},
+		}),
 	}
 }
 
 func TestFindFuncSignature(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	t.Run("should find function signature via alias resolution", func(t *testing.T) {
 		t.Parallel()
 		querier := newQuerierWithFuncs()
-		sig := querier.FindFuncSignature("pkg", "NewUser", "my/main", "/src/app.go")
+		sig := querier.FindFuncSignature(ctx, "pkg", "NewUser", "my/main", "/src/app.go")
 		require.NotNil(t, sig)
 		assert.Equal(t, []string{"string", "int"}, sig.Params)
 		assert.Equal(t, []string{"*User", "error"}, sig.Results)
@@ -88,7 +89,7 @@ func TestFindFuncSignature(t *testing.T) {
 		t.Parallel()
 
 		querier := newQuerierWithFuncs()
-		sig := querier.FindFuncSignature("pkg", "newUser", "my/main", "/src/app.go")
+		sig := querier.FindFuncSignature(ctx, "pkg", "newUser", "my/main", "/src/app.go")
 		require.NotNil(t, sig)
 		assert.Equal(t, []string{"*User", "error"}, sig.Results)
 	})
@@ -97,20 +98,20 @@ func TestFindFuncSignature(t *testing.T) {
 		t.Parallel()
 
 		querier := &TypeQuerier{}
-		assert.Nil(t, querier.FindFuncSignature("pkg", "NewUser", "my/main", "/src/app.go"))
+		assert.Nil(t, querier.FindFuncSignature(ctx, "pkg", "NewUser", "my/main", "/src/app.go"))
 	})
 
 	t.Run("should return nil when alias resolution fails", func(t *testing.T) {
 		t.Parallel()
 
 		querier := newQuerierWithFuncs()
-		assert.Nil(t, querier.FindFuncSignature("unknown", "NewUser", "my/main", "/src/app.go"))
+		assert.Nil(t, querier.FindFuncSignature(ctx, "unknown", "NewUser", "my/main", "/src/app.go"))
 	})
 
 	t.Run("should return nil when target package not found", func(t *testing.T) {
 		t.Parallel()
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				Packages: map[string]*inspector_dto.Package{
 					"my/main": {
 						Name: "main",
@@ -120,26 +121,27 @@ func TestFindFuncSignature(t *testing.T) {
 						},
 					},
 				},
-			},
+			}),
 		}
-		assert.Nil(t, querier.FindFuncSignature("missing", "Foo", "my/main", "/src/app.go"))
+		assert.Nil(t, querier.FindFuncSignature(ctx, "missing", "Foo", "my/main", "/src/app.go"))
 	})
 
 	t.Run("should return nil for missing function", func(t *testing.T) {
 		t.Parallel()
 
 		querier := newQuerierWithFuncs()
-		assert.Nil(t, querier.FindFuncSignature("pkg", "NonExistent", "my/main", "/src/app.go"))
+		assert.Nil(t, querier.FindFuncSignature(ctx, "pkg", "NonExistent", "my/main", "/src/app.go"))
 	})
 }
 
 func TestFindFuncReturnType(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	t.Run("should return AST for first return type", func(t *testing.T) {
 		t.Parallel()
 		querier := newQuerierWithFuncs()
-		result := querier.FindFuncReturnType("pkg", "NewUser", "my/main", "/src/app.go")
+		result := querier.FindFuncReturnType(ctx, "pkg", "NewUser", "my/main", "/src/app.go")
 		assert.NotNil(t, result)
 	})
 
@@ -147,7 +149,7 @@ func TestFindFuncReturnType(t *testing.T) {
 		t.Parallel()
 
 		querier := newQuerierWithFuncs()
-		result := querier.FindFuncReturnType("pkg", "NoReturn", "my/main", "/src/app.go")
+		result := querier.FindFuncReturnType(ctx, "pkg", "NoReturn", "my/main", "/src/app.go")
 		assert.Nil(t, result)
 	})
 
@@ -155,7 +157,7 @@ func TestFindFuncReturnType(t *testing.T) {
 		t.Parallel()
 
 		querier := newQuerierWithFuncs()
-		result := querier.FindFuncReturnType("pkg", "NonExistent", "my/main", "/src/app.go")
+		result := querier.FindFuncReturnType(ctx, "pkg", "NonExistent", "my/main", "/src/app.go")
 		assert.Nil(t, result)
 	})
 
@@ -163,17 +165,18 @@ func TestFindFuncReturnType(t *testing.T) {
 		t.Parallel()
 
 		querier := &TypeQuerier{}
-		assert.Nil(t, querier.FindFuncReturnType("pkg", "NewUser", "my/main", "/src/app.go"))
+		assert.Nil(t, querier.FindFuncReturnType(ctx, "pkg", "NewUser", "my/main", "/src/app.go"))
 	})
 }
 
 func TestFindFuncInfo(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	t.Run("should return full Function DTO with location", func(t *testing.T) {
 		t.Parallel()
 		querier := newQuerierWithFuncs()
-		inspectedFunction := querier.FindFuncInfo("pkg", "NewUser", "my/main", "/src/app.go")
+		inspectedFunction := querier.FindFuncInfo(ctx, "pkg", "NewUser", "my/main", "/src/app.go")
 		require.NotNil(t, inspectedFunction)
 		assert.Equal(t, "NewUser", inspectedFunction.Name)
 		assert.Equal(t, 10, inspectedFunction.DefinitionLine)
@@ -185,7 +188,7 @@ func TestFindFuncInfo(t *testing.T) {
 		t.Parallel()
 
 		querier := newQuerierWithFuncs()
-		inspectedFunction := querier.FindFuncInfo("pkg", "newUser", "my/main", "/src/app.go")
+		inspectedFunction := querier.FindFuncInfo(ctx, "pkg", "newUser", "my/main", "/src/app.go")
 		require.NotNil(t, inspectedFunction)
 		assert.Equal(t, "NewUser", inspectedFunction.Name)
 	})
@@ -194,20 +197,20 @@ func TestFindFuncInfo(t *testing.T) {
 		t.Parallel()
 
 		querier := &TypeQuerier{}
-		assert.Nil(t, querier.FindFuncInfo("pkg", "NewUser", "my/main", "/src/app.go"))
+		assert.Nil(t, querier.FindFuncInfo(ctx, "pkg", "NewUser", "my/main", "/src/app.go"))
 	})
 
 	t.Run("should return nil when alias resolution fails", func(t *testing.T) {
 		t.Parallel()
 
 		querier := newQuerierWithFuncs()
-		assert.Nil(t, querier.FindFuncInfo("unknown", "NewUser", "my/main", "/src/app.go"))
+		assert.Nil(t, querier.FindFuncInfo(ctx, "unknown", "NewUser", "my/main", "/src/app.go"))
 	})
 
 	t.Run("should return nil for missing function", func(t *testing.T) {
 		t.Parallel()
 
 		querier := newQuerierWithFuncs()
-		assert.Nil(t, querier.FindFuncInfo("pkg", "NonExistent", "my/main", "/src/app.go"))
+		assert.Nil(t, querier.FindFuncInfo(ctx, "pkg", "NonExistent", "my/main", "/src/app.go"))
 	})
 }

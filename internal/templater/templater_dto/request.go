@@ -953,7 +953,7 @@ func (r *RequestData) lookupInStore(store *i18n_domain.Store, key string) *i18n_
 		return nil
 	}
 	for _, locale := range r.getLocaleFallbackOrder() {
-		if entry, matchedLocale, found := store.GetWithLocale(locale, key); found {
+		if entry, matchedLocale, found := store.GetWithLocale(r.Context(), locale, key); found {
 			return i18n_domain.NewTranslationWithLocale(key, entry, r.strBufPool, r.translationLocale(matchedLocale))
 		}
 	}

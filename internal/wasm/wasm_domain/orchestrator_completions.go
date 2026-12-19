@@ -19,13 +19,13 @@
 package wasm_domain
 
 import (
+	"context"
 	"go/ast"
 	"go/token"
 	"regexp"
 	"strings"
 	"unicode"
 
-	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/wasm/wasm_dto"
 )
 
@@ -48,11 +48,13 @@ const (
 var (
 	// importSinglePattern matches single-line Go import statements.
 	importSinglePattern = regexp.MustCompile(`import\s+(?:(\w+)\s+)?"([^"]+)"`)
+
 	// importBlockPattern matches grouped Go import blocks.
 	importBlockPattern = regexp.MustCompile(`import\s*\(\s*([\s\S]*?)\s*\)`)
 
 	// importLinePattern matches individual import lines within a grouped block.
 	importLinePattern = regexp.MustCompile(`(?:(\w+)\s+)?"([^"]+)"`)
+
 	// goKeywords lists Go keywords for completions.
 	goKeywords = []string{
 		"func", "type", "struct", "interface", "map", "chan",
@@ -61,6 +63,7 @@ var (
 		"var", "const", "package", "import",
 		"defer", "go", "select",
 	}
+
 	// goBuiltinTypes lists Go builtin types for completions.
 	goBuiltinTypes = []string{
 		"bool", "byte", "complex64", "complex128",
@@ -70,6 +73,7 @@ var (
 		"uint", "uint8", "uint16", "uint32", "uint64", "uintptr",
 		"any", "comparable",
 	}
+
 	// goBuiltinFuncs lists Go builtin functions for completions.
 	goBuiltinFuncs = []string{
 		"append", "cap", "clear", "close", "complex", "copy", "delete",
@@ -99,11 +103,11 @@ type completionContext struct {
 // getBasicCompletions builds a completion response containing keywords, builtin types,
 // builtin functions, and standard library packages.
 //
-// Takes stdlibData (*inspector_dto.TypeData) which provides standard library type
-// information for package completions.
+// Takes stdlibData (StdlibTypes) which provides standard library type information for
+// package completions.
 //
 // Returns *wasm_dto.CompletionResponse which contains all basic completion items.
-func getBasicCompletions(stdlibData *inspector_dto.TypeData) *wasm_dto.CompletionResponse {
+func getBasicCompletions(stdlibData StdlibTypes) *wasm_dto.CompletionResponse {
 	items := make([]wasm_dto.CompletionItem, 0, defaultCompletionCapacity)
 	items = appendKeywordCompletions(items)
 	items = appendBuiltinTypeCompletions(items)
@@ -159,16 +163,15 @@ func appendBuiltinFuncCompletions(items []wasm_dto.CompletionItem) []wasm_dto.Co
 // list.
 //
 // Takes items ([]wasm_dto.CompletionItem) which is the existing completion list.
-// Takes stdlibData (*inspector_dto.TypeData) which provides standard library package
-// data.
+// Takes stdlibData (StdlibTypes) which provides standard library package data.
 //
 // Returns []wasm_dto.CompletionItem which contains the original items plus any standard
 // library package completions.
-func appendStdlibPackageCompletions(items []wasm_dto.CompletionItem, stdlibData *inspector_dto.TypeData) []wasm_dto.CompletionItem {
+func appendStdlibPackageCompletions(items []wasm_dto.CompletionItem, stdlibData StdlibTypes) []wasm_dto.CompletionItem {
 	if stdlibData == nil {
 		return items
 	}
-	for packagePath := range stdlibData.Packages {
+	for packagePath := range stdlibData.Paths() {
 		items = append(items, newCompletionItem(packagePath, "module", "import"))
 	}
 	return items
@@ -323,16 +326,16 @@ func buildCompletionContext(identifier, prefix string, imports map[string]string
 //
 // Takes packagePath (string) which specifies the package import path to search.
 // Takes prefix (string) which filters results to names starting with this text.
-// Takes stdlibData (*inspector_dto.TypeData) which holds the type data to search.
+// Takes stdlibData (StdlibTypes) which holds the type data to search.
 //
 // Returns []wasm_dto.CompletionItem which contains matching exported types and functions,
 // or nil when stdlibData is nil or the package is not found.
-func getPackageMemberCompletions(packagePath, prefix string, stdlibData *inspector_dto.TypeData) []wasm_dto.CompletionItem {
+func getPackageMemberCompletions(ctx context.Context, packagePath, prefix string, stdlibData StdlibTypes) []wasm_dto.CompletionItem {
 	if stdlibData == nil {
 		return nil
 	}
 
-	inspectedPackage, ok := stdlibData.Packages[packagePath]
+	inspectedPackage, ok := stdlibData.Lookup(ctx, packagePath)
 	if !ok {
 		return nil
 	}
@@ -385,12 +388,11 @@ func getPackageMemberCompletions(packagePath, prefix string, stdlibData *inspect
 // Takes source (string) which contains the raw source code.
 // Takes line (int) which specifies the cursor line position.
 // Takes column (int) which specifies the cursor column position.
-// Takes stdlibData (*inspector_dto.TypeData) which provides standard library type
-// information.
+// Takes stdlibData (StdlibTypes) which provides standard library type information.
 //
 // Returns []wasm_dto.CompletionItem which contains matching completion suggestions for
 // the context, or nil if none are found.
-func findCompletionsAtPosition(file *ast.File, source string, line, column int, stdlibData *inspector_dto.TypeData) []wasm_dto.CompletionItem {
+func findCompletionsAtPosition(ctx context.Context, file *ast.File, source string, line, column int, stdlibData StdlibTypes) []wasm_dto.CompletionItem {
 	var imports map[string]string
 	if file != nil {
 		imports = buildImportMap(file)
@@ -398,11 +400,11 @@ func findCompletionsAtPosition(file *ast.File, source string, line, column int, 
 		imports = extractImportsFromSource(source, stdlibData)
 	}
 
-	ctx := analyseCompletionContext(source, line, column, file, imports)
+	completion := analyseCompletionContext(source, line, column, file, imports)
 
-	switch ctx.kind {
+	switch completion.kind {
 	case completionKindPackageMember:
-		return getPackageMemberCompletions(ctx.packagePath, ctx.prefix, stdlibData)
+		return getPackageMemberCompletions(ctx, completion.packagePath, completion.prefix, stdlibData)
 
 	case completionKindFieldMethod:
 		return nil
@@ -412,16 +414,15 @@ func findCompletionsAtPosition(file *ast.File, source string, line, column int, 
 	}
 }
 
-// extractImportsFromSource extracts import statements from source text using regex. This
-// is used as a fallback when AST parsing fails.
+// extractImportsFromSource finds imports in the source text when AST parsing fails.
 //
 // Takes source (string) which is the Go source code to parse for imports.
-// Takes stdlibData (*inspector_dto.TypeData) which provides the standard library package
-// data for validation.
+// Takes stdlibData (StdlibTypes) which provides the standard library package data for
+// validation.
 //
 // Returns map[string]string which maps import aliases to package paths for all standard
 // library imports found in the source.
-func extractImportsFromSource(source string, stdlibData *inspector_dto.TypeData) map[string]string {
+func extractImportsFromSource(source string, stdlibData StdlibTypes) map[string]string {
 	imports := make(map[string]string)
 	if stdlibData == nil {
 		return imports
@@ -438,7 +439,7 @@ func extractImportsFromSource(source string, stdlibData *inspector_dto.TypeData)
 			alias = parts[len(parts)-1]
 		}
 
-		if _, ok := stdlibData.Packages[packagePath]; ok {
+		if stdlibData.Has(packagePath) {
 			imports[alias] = packagePath
 		}
 	}
@@ -456,7 +457,7 @@ func extractImportsFromSource(source string, stdlibData *inspector_dto.TypeData)
 				alias = parts[len(parts)-1]
 			}
 
-			if _, ok := stdlibData.Packages[packagePath]; ok {
+			if stdlibData.Has(packagePath) {
 				imports[alias] = packagePath
 			}
 		}

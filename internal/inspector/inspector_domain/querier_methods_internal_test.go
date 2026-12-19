@@ -92,7 +92,7 @@ func newQuerierWithMethods(t *testing.T) *TypeQuerier {
 	}
 
 	return &TypeQuerier{
-		typeData:           td,
+		packages:           NewPackageSet(td),
 		namedTypeCache:     sync.Map{},
 		underlyingASTCache: sync.Map{},
 	}
@@ -172,7 +172,7 @@ func TestIsSameType(t *testing.T) {
 		},
 	}
 	querier := &TypeQuerier{
-		typeData:           td,
+		packages:           NewPackageSet(td),
 		namedTypeCache:     sync.Map{},
 		underlyingASTCache: sync.Map{},
 	}

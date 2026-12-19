@@ -72,9 +72,6 @@ func TestRunModeConstants(t *testing.T) {
 
 func TestManifestConstants(t *testing.T) {
 
-	assert.Equal(t, "json", manifestFormatJSON)
-	assert.Equal(t, "flatbuffers", manifestFormatFlatbuffers)
-	assert.Equal(t, "manifest.json", manifestFilenameJSON)
 	assert.Equal(t, "manifest.bin", manifestFilenameBinary)
 }
 
@@ -121,7 +118,6 @@ func TestNewContainer(t *testing.T) {
 
 	assert.NotNil(t, container)
 	assert.NotNil(t, container.metadataCacheProvider)
-	assert.Nil(t, container.typeDataProvider)
 	assert.NotNil(t, container.csrfSecretKeyProvider)
 }
 

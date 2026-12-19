@@ -47,8 +47,7 @@ func (r *liteTypeResolver) declaresType(name string) bool {
 	if r.currentPackage == "" || r.registry == nil {
 		return false
 	}
-	_, found := r.registry.LookupType(r.currentPackage, name)
-	return found
+	return r.registry.HasType(r.currentPackage, name)
 }
 
 // collectDeclaredTypeNames collects the package's type names before resolving references

@@ -65,7 +65,7 @@ func newQuerierWithAlias(t *testing.T) (*TypeQuerier, string) {
 
 	querier := &TypeQuerier{
 		localFiles:         newEagerLocalFiles(map[string]*goast.File{filePath: file}),
-		typeData:           td,
+		packages:           NewPackageSet(td),
 		namedTypeCache:     sync.Map{},
 		underlyingASTCache: sync.Map{},
 	}

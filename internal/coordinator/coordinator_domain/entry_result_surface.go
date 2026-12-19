@@ -64,12 +64,15 @@ type packageSurfaceMemo struct {
 //
 // Returns map[string]inspector_domain.PackageSurface which maps import paths to their
 // surfaces. Callers must not modify it.
-func (m *packageSurfaceMemo) surfacesOf(prepared *inspector_domain.PreparedTypes, modulePath string) map[string]inspector_domain.PackageSurface {
+func (m *packageSurfaceMemo) surfacesOf(ctx context.Context, prepared *inspector_domain.PreparedTypes, modulePath string) map[string]inspector_domain.PackageSurface {
 	key := prepared.Key() + fingerprintFieldSeparator + modulePath
 	if surfaces, ok := m.surfaces.Get(key); ok {
 		return surfaces
 	}
-	surfaces := modulePackageSurfaces(prepared, modulePath)
+	surfaces := modulePackageSurfaces(ctx, prepared, modulePath)
+	if ctx.Err() != nil {
+		return surfaces
+	}
 	_ = m.surfaces.Put(key, surfaces)
 	return surfaces
 }
@@ -90,16 +93,18 @@ func newPackageSurfaceMemo() *packageSurfaceMemo {
 //
 // Returns map[string]inspector_domain.PackageSurface which maps import paths to their
 // surfaces.
-func modulePackageSurfaces(prepared *inspector_domain.PreparedTypes, modulePath string) map[string]inspector_domain.PackageSurface {
+func modulePackageSurfaces(ctx context.Context, prepared *inspector_domain.PreparedTypes, modulePath string) map[string]inspector_domain.PackageSurface {
 	surfaces := make(map[string]inspector_domain.PackageSurface)
-	typeData := prepared.TypeData()
-	if typeData == nil || modulePath == "" {
+	packages := prepared.Packages()
+	if packages == nil || modulePath == "" {
 		return surfaces
 	}
-	for path, pkg := range typeData.Packages {
-		if path == modulePath || strings.HasPrefix(path, modulePath+"/") {
-			surfaces[path] = inspector_domain.PackageSurfaceOf(pkg)
+	for path, handle := range packages.Handles() {
+		if path != modulePath && !strings.HasPrefix(path, modulePath+"/") {
+			continue
 		}
+		pkg, _ := handle.Package(ctx)
+		surfaces[path] = inspector_domain.PackageSurfaceOf(pkg)
 	}
 	return surfaces
 }
@@ -176,7 +181,7 @@ func (s *coordinatorService) entrySurfaceKey(
 	if err := s.writeEntryScriptFields(ctx, hasher, snapshot, resolver); err != nil {
 		return "", false, err
 	}
-	s.writeGoSurfaceFields(hasher, virtualModule, typeFacts, resolver.GetModuleName())
+	s.writeGoSurfaceFields(ctx, hasher, virtualModule, typeFacts, resolver.GetModuleName())
 	if err := writeActionManifestFields(hasher, virtualModule.ActionManifest); err != nil {
 		return "", false, err
 	}
@@ -253,6 +258,7 @@ func (s *coordinatorService) writeEntryScriptFields(
 // Takes typeFacts (annotator_dto.TypeFacts) which are the build's type facts.
 // Takes modulePath (string) which is the module's import path.
 func (s *coordinatorService) writeGoSurfaceFields(
+	ctx context.Context,
 	hasher io.StringWriter,
 	virtualModule *annotator_dto.VirtualModule,
 	typeFacts annotator_dto.TypeFacts,
@@ -263,7 +269,7 @@ func (s *coordinatorService) writeGoSurfaceFields(
 		writeKeyFields(hasher, "types", typeFactsKey(typeFacts))
 		return
 	}
-	surfaces := s.entryResults.surfaces.surfacesOf(prepared.Prepared(), modulePath)
+	surfaces := s.entryResults.surfaces.surfacesOf(ctx, prepared.Prepared(), modulePath)
 	writeKeyFields(hasher, "go-surfaces")
 	for _, path := range slices.Sorted(maps.Keys(surfaces)) {
 		if _, virtual := virtualModule.ComponentsByGoPath[path]; virtual {

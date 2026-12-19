@@ -51,18 +51,10 @@ func TestGenerateStaticAnnotation(t *testing.T) {
 
 		opts := &collection_dto.FetchOptions{}
 		annotation, err := service.generateStaticCollectionAnnotation(context.Background(), provider, "blog", makeTargetType(), opts)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if !annotation.IsStatic {
-			t.Error("expected IsStatic=true")
-		}
-		if !annotation.IsCollectionCall {
-			t.Error("expected IsCollectionCall=true")
-		}
-		if annotation.StaticCollectionLiteral == nil {
-			t.Error("expected non-nil StaticCollectionLiteral")
-		}
+		require.NoError(t, err)
+		assert.True(t, annotation.IsStatic, "expected IsStatic=true")
+		assert.True(t, annotation.IsCollectionCall, "expected IsCollectionCall=true")
+		assert.NotNil(t, annotation.StaticCollectionLiteral)
 	})
 
 	t.Run("FetchError", func(t *testing.T) {
@@ -80,9 +72,7 @@ func TestGenerateStaticAnnotation(t *testing.T) {
 
 		opts := &collection_dto.FetchOptions{}
 		_, err := service.generateStaticCollectionAnnotation(context.Background(), provider, "blog", makeTargetType(), opts)
-		if err == nil {
-			t.Error("expected error for fetch failure")
-		}
+		assert.Error(t, err, "expected error for fetch failure")
 	})
 
 	t.Run("CacheHit", func(t *testing.T) {
@@ -104,18 +94,12 @@ func TestGenerateStaticAnnotation(t *testing.T) {
 
 		opts := &collection_dto.FetchOptions{}
 		_, err := service.generateStaticCollectionAnnotation(context.Background(), provider, "blog", makeTargetType(), opts)
-		if err != nil {
-			t.Fatalf("first call: %v", err)
-		}
+		require.NoError(t, err, "first call")
 
 		_, err = service.generateStaticCollectionAnnotation(context.Background(), provider, "blog", makeTargetType(), opts)
-		if err != nil {
-			t.Fatalf("second call: %v", err)
-		}
+		require.NoError(t, err, "second call")
 
-		if callCount != 1 {
-			t.Errorf("expected fetch called once (cached), got %d", callCount)
-		}
+		assert.Equal(t, 1, callCount, "expected fetch called once (cached)")
 	})
 
 	t.Run("EmptyCollection", func(t *testing.T) {
@@ -133,12 +117,8 @@ func TestGenerateStaticAnnotation(t *testing.T) {
 
 		opts := &collection_dto.FetchOptions{}
 		annotation, err := service.generateStaticCollectionAnnotation(context.Background(), provider, "blog", makeTargetType(), opts)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if !annotation.IsStatic {
-			t.Error("expected IsStatic=true for empty collection")
-		}
+		require.NoError(t, err)
+		assert.True(t, annotation.IsStatic, "expected IsStatic=true for empty collection")
 	})
 
 	t.Run("WithQueryFiltering", func(t *testing.T) {
@@ -159,12 +139,8 @@ func TestGenerateStaticAnnotation(t *testing.T) {
 
 		opts := &collection_dto.FetchOptions{Locale: "en", Filters: map[string]any{}}
 		annotation, err := service.generateStaticCollectionAnnotation(context.Background(), provider, "blog", makeTargetType(), opts)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if len(annotation.StaticCollectionData) != 1 {
-			t.Errorf("expected 1 filtered item, got %d", len(annotation.StaticCollectionData))
-		}
+		require.NoError(t, err)
+		assert.Len(t, annotation.StaticCollectionData, 1, "expected 1 filtered item")
 	})
 }
 
@@ -182,12 +158,8 @@ func TestFetchOrCacheStaticContent(t *testing.T) {
 		service := mustCastToCollectionService(t, NewCollectionService(context.Background(), registry))
 
 		items, err := service.fetchOrCacheStaticContent(context.Background(), provider, "blog", collection_dto.ContentSource{})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if len(items) != 1 {
-			t.Errorf("expected 1 item, got %d", len(items))
-		}
+		require.NoError(t, err)
+		assert.Len(t, items, 1)
 	})
 
 	t.Run("CachedRetrieval", func(t *testing.T) {
@@ -207,9 +179,7 @@ func TestFetchOrCacheStaticContent(t *testing.T) {
 		_, _ = service.fetchOrCacheStaticContent(context.Background(), provider, "blog", collection_dto.ContentSource{})
 		_, _ = service.fetchOrCacheStaticContent(context.Background(), provider, "blog", collection_dto.ContentSource{})
 
-		if callCount != 1 {
-			t.Errorf("expected 1 fetch call, got %d", callCount)
-		}
+		assert.Equal(t, 1, callCount, "expected 1 fetch call")
 	})
 
 	t.Run("FetchError", func(t *testing.T) {
@@ -225,9 +195,7 @@ func TestFetchOrCacheStaticContent(t *testing.T) {
 		service := mustCastToCollectionService(t, NewCollectionService(context.Background(), registry))
 
 		_, err := service.fetchOrCacheStaticContent(context.Background(), provider, "blog", collection_dto.ContentSource{})
-		if err == nil {
-			t.Error("expected error")
-		}
+		assert.Error(t, err)
 	})
 }
 
@@ -251,18 +219,10 @@ func TestGenerateDynamicAnnotation(t *testing.T) {
 
 		opts := &collection_dto.FetchOptions{}
 		annotation, err := service.generateDynamicAnnotation(context.Background(), provider, "blog", makeTargetType(), opts)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if annotation.IsStatic {
-			t.Error("expected IsStatic=false")
-		}
-		if !annotation.IsCollectionCall {
-			t.Error("expected IsCollectionCall=true")
-		}
-		if annotation.DynamicCollectionInfo == nil {
-			t.Error("expected non-nil DynamicCollectionInfo")
-		}
+		require.NoError(t, err)
+		assert.False(t, annotation.IsStatic, "expected IsStatic=false")
+		assert.True(t, annotation.IsCollectionCall, "expected IsCollectionCall=true")
+		assert.NotNil(t, annotation.DynamicCollectionInfo)
 	})
 
 	t.Run("FetcherError", func(t *testing.T) {
@@ -280,9 +240,7 @@ func TestGenerateDynamicAnnotation(t *testing.T) {
 
 		opts := &collection_dto.FetchOptions{}
 		_, err := service.generateDynamicAnnotation(context.Background(), provider, "blog", makeTargetType(), opts)
-		if err == nil {
-			t.Error("expected error from fetcher generation failure")
-		}
+		assert.Error(t, err, "expected error from fetcher generation failure")
 	})
 }
 
@@ -294,24 +252,12 @@ func TestBuildStaticAnnotation(t *testing.T) {
 
 	annotation := service.buildStaticAnnotation(targetType, sliceLit, items)
 
-	if !annotation.IsStatic {
-		t.Error("expected IsStatic=true")
-	}
-	if !annotation.IsCollectionCall {
-		t.Error("expected IsCollectionCall=true")
-	}
-	if annotation.IsHybridCollection {
-		t.Error("expected IsHybridCollection=false")
-	}
-	if annotation.StaticCollectionLiteral != sliceLit {
-		t.Error("expected StaticCollectionLiteral to match")
-	}
-	if len(annotation.StaticCollectionData) != 2 {
-		t.Errorf("expected 2 items in StaticCollectionData, got %d", len(annotation.StaticCollectionData))
-	}
-	if annotation.ResolvedType == nil {
-		t.Error("expected non-nil ResolvedType")
-	}
+	assert.True(t, annotation.IsStatic, "expected IsStatic=true")
+	assert.True(t, annotation.IsCollectionCall, "expected IsCollectionCall=true")
+	assert.False(t, annotation.IsHybridCollection, "expected IsHybridCollection=false")
+	assert.Same(t, sliceLit, annotation.StaticCollectionLiteral, "expected StaticCollectionLiteral to match")
+	assert.Len(t, annotation.StaticCollectionData, 2)
+	assert.NotNil(t, annotation.ResolvedType)
 }
 
 func TestBuildDynamicAnnotation(t *testing.T) {
@@ -324,18 +270,10 @@ func TestBuildDynamicAnnotation(t *testing.T) {
 
 	annotation := service.buildDynamicAnnotation(targetType, dynamicInfo)
 
-	if annotation.IsStatic {
-		t.Error("expected IsStatic=false")
-	}
-	if !annotation.IsCollectionCall {
-		t.Error("expected IsCollectionCall=true")
-	}
-	if annotation.DynamicCollectionInfo != dynamicInfo {
-		t.Error("expected DynamicCollectionInfo to match")
-	}
-	if annotation.StaticCollectionLiteral != nil {
-		t.Error("expected nil StaticCollectionLiteral for dynamic")
-	}
+	assert.False(t, annotation.IsStatic, "expected IsStatic=false")
+	assert.True(t, annotation.IsCollectionCall, "expected IsCollectionCall=true")
+	assert.Same(t, dynamicInfo, annotation.DynamicCollectionInfo, "expected DynamicCollectionInfo to match")
+	assert.Nil(t, annotation.StaticCollectionLiteral, "expected nil StaticCollectionLiteral for dynamic")
 }
 
 func TestCollectionAnnotationConstructors(t *testing.T) {
@@ -401,21 +339,11 @@ func TestBuildDynamicCollectionInfo(t *testing.T) {
 
 	info := buildDynamicCollectionInfo(fetcherCode, targetType, "api", "blog")
 
-	if info.ProviderName != "api" {
-		t.Errorf("expected ProviderName 'api', got %q", info.ProviderName)
-	}
-	if info.CollectionName != "blog" {
-		t.Errorf("expected CollectionName 'blog', got %q", info.CollectionName)
-	}
-	if info.HybridMode {
-		t.Error("expected HybridMode=false for dynamic")
-	}
-	if info.FetcherCode != fetcherCode {
-		t.Error("expected FetcherCode to match")
-	}
-	if info.TargetType != targetType {
-		t.Error("expected TargetType to match")
-	}
+	assert.Equal(t, "api", info.ProviderName)
+	assert.Equal(t, "blog", info.CollectionName)
+	assert.False(t, info.HybridMode, "expected HybridMode=false for dynamic")
+	assert.Same(t, fetcherCode, info.FetcherCode, "expected FetcherCode to match")
+	assert.Same(t, targetType, info.TargetType, "expected TargetType to match")
 }
 
 func TestCreateSliceTypeInfo(t *testing.T) {
@@ -426,35 +354,23 @@ func TestCreateSliceTypeInfo(t *testing.T) {
 
 	require.NotNil(t, resolvedType, "expected non-nil ResolvedTypeInfo")
 	arrayType, ok := resolvedType.TypeExpression.(*ast.ArrayType)
-	if !ok {
-		t.Fatal("expected ArrayType expression")
-	}
-	if arrayType.Elt != targetType {
-		t.Error("expected element type to match target type")
-	}
+	require.True(t, ok, "expected ArrayType expression")
+	assert.Same(t, targetType, arrayType.Elt, "expected element type to match target type")
 }
 
 func TestConvertItemsToAny(t *testing.T) {
 	t.Run("Empty", func(t *testing.T) {
 		result := convertItemsToAny(nil)
-		if len(result) != 0 {
-			t.Errorf("expected empty slice, got %d", len(result))
-		}
+		assert.Empty(t, result)
 	})
 
 	t.Run("Multiple", func(t *testing.T) {
 		items := []collection_dto.ContentItem{{ID: "1"}, {ID: "2"}}
 		result := convertItemsToAny(items)
-		if len(result) != 2 {
-			t.Errorf("expected 2 items, got %d", len(result))
-		}
+		require.Len(t, result, 2)
 		first, ok := result[0].(collection_dto.ContentItem)
-		if !ok {
-			t.Fatal("expected ContentItem type")
-		}
-		if first.ID != "1" {
-			t.Errorf("expected ID '1', got %q", first.ID)
-		}
+		require.True(t, ok, "expected ContentItem type")
+		assert.Equal(t, "1", first.ID)
 	})
 }
 

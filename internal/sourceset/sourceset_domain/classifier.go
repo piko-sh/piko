@@ -40,6 +40,9 @@ type Classifier struct {
 	// i18nDir is the clean locale directory, or "" when there is none.
 	i18nDir string
 
+	// schemasDir is the clean schemas directory, or "" when there is none.
+	schemasDir string
+
 	// layout names the project's source directories.
 	layout sourceset_dto.Layout
 
@@ -62,6 +65,7 @@ func NewClassifier(layout sourceset_dto.Layout) *Classifier {
 		assetsDir:     cleanDir(layout.Assets, layout.BaseDir),
 		componentsDir: cleanDir(layout.Components, layout.BaseDir),
 		i18nDir:       cleanDir(layout.I18n, layout.BaseDir),
+		schemasDir:    cleanDir(layout.Schemas, layout.BaseDir),
 	}
 }
 

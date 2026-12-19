@@ -1,0 +1,269 @@
+// Copyright 2026 PolitePixels Limited
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// This project stands against fascism, authoritarianism, and all forms of
+// oppression. We built this to empower people, not to enable those who would
+// strip others of their rights and dignity.
+package manifest_pwk
+
+schema manifest
+
+import "internal/pwkschema/_shared/asset_ref.pwk"
+
+// Encoders check every frame against the limits registered for its root.
+emit {
+	partial                  false
+	accessors                none
+	verify_on_encode_default true
+}
+
+// I18nStrategy selects how localised routes are built for a page.
+type I18nStrategy enum uint8 {
+	// Unspecified is used when the page records no strategy.
+	Unspecified = 0
+
+	// Prefix puts the locale code in front of every route.
+	Prefix = 1
+
+	// PrefixExceptDefault puts the locale code in front of every route except the
+	// default locale's.
+	PrefixExceptDefault = 2
+
+	// QueryOnly selects the locale with a query parameter.
+	QueryOnly = 3
+
+	// Disabled serves the page without localised routes.
+	Disabled = 4
+}
+
+// ExactStatus matches one HTTP status code.
+type ExactStatus record {
+	// Code is the HTTP status code.
+	Code uint16
+}
+
+// StatusRange matches an inclusive range of HTTP status codes.
+type StatusRange record {
+	// Min is the lowest status code in the range.
+	Min uint16
+
+	// Max is the highest status code in the range.
+	Max uint16
+}
+
+// AnyStatus matches every HTTP status code.
+type AnyStatus record {
+}
+
+// ErrorPageStatus selects the status codes an error page handles.
+type ErrorPageStatus union {
+	// Exact handles one status code.
+	Exact ExactStatus = 1
+
+	// Range handles a range of status codes.
+	Range StatusRange = 2
+
+	// Any handles every status code.
+	Any AnyStatus = 3
+}
+
+// LocaleTranslations holds the local translations of one locale, keyed by translation
+// key.
+type LocaleTranslations record {
+	// Translations maps translation keys to their raw template text.
+	Translations map[string]string
+}
+
+// ManifestPageEntry describes one compiled page.
+type ManifestPageEntry record {
+	// PackagePath is the Go package path of the compiled page.
+	PackagePath string
+
+	// OriginalSourcePath is the path of the .pk source file.
+	OriginalSourcePath string
+
+	// RoutePatterns maps locale codes to the route pattern served in that locale.
+	RoutePatterns map[string]string
+
+	// I18nStrategy is the routing strategy for localised routes.
+	I18nStrategy I18nStrategy
+
+	// StyleBlock is the scoped CSS of the page.
+	StyleBlock string
+
+	// AssetReferences lists the assets the page depends on.
+	AssetReferences []AssetReference
+
+	// CustomTags lists the custom element tags the page uses.
+	CustomTags []string
+
+	// JavaScriptArtefactIDs lists the client script artefacts of the page.
+	JavaScriptArtefactIDs []string
+
+	// CachePolicyFunctionName names the cache policy function, or is absent when the page
+	// declares none.
+	CachePolicyFunctionName ?string @nullable
+
+	// MiddlewareFunctionName names the middleware function, or is absent when the page
+	// declares none.
+	MiddlewareFunctionName ?string @nullable
+
+	// SupportedLocalesFunctionName names the supported locales function, or is absent when the
+	// page declares none.
+	SupportedLocalesFunctionName ?string @nullable
+
+	// LocalTranslations maps locale codes to the translations declared in the page.
+	LocalTranslations map[string]LocaleTranslations
+
+	// IsE2EOnly reports whether the page is served only in end-to-end test builds.
+	IsE2EOnly bool
+
+	// HasPreview reports whether the page declares a preview function.
+	HasPreview bool
+
+	// UsesCaptcha reports whether the page renders a captcha.
+	UsesCaptcha bool
+
+	// AuthPolicyFunctionName names the auth policy function, or is absent when the page
+	// declares none.
+	AuthPolicyFunctionName ?string @nullable
+}
+
+// ManifestPartialEntry describes one compiled partial.
+type ManifestPartialEntry record {
+	// PackagePath is the Go package path of the compiled partial.
+	PackagePath string
+
+	// OriginalSourcePath is the path of the .pk source file.
+	OriginalSourcePath string
+
+	// PartialName is the name the partial is referenced by.
+	PartialName string
+
+	// PartialSource is the source path used to request the partial.
+	PartialSource string
+
+	// RoutePattern is the route pattern the partial is served on.
+	RoutePattern string
+
+	// StyleBlock is the scoped CSS of the partial.
+	StyleBlock string
+
+	// JavaScriptArtefactID is the client script artefact of the partial.
+	JavaScriptArtefactID string
+
+	// IsE2EOnly reports whether the partial is served only in end-to-end test builds.
+	IsE2EOnly bool
+
+	// HasPreview reports whether the partial declares a preview function.
+	HasPreview bool
+}
+
+// ManifestEmailEntry describes one compiled email template.
+type ManifestEmailEntry record {
+	// PackagePath is the Go package path of the compiled email.
+	PackagePath string
+
+	// OriginalSourcePath is the path of the .pk source file.
+	OriginalSourcePath string
+
+	// StyleBlock is the scoped CSS of the email.
+	StyleBlock string
+
+	// HasSupportedLocales reports whether the email declares a supported locales function.
+	HasSupportedLocales bool
+
+	// LocalTranslations maps locale codes to the translations declared in the email.
+	LocalTranslations map[string]LocaleTranslations
+
+	// HasPreview reports whether the email declares a preview function.
+	HasPreview bool
+}
+
+// ManifestErrorPageEntry describes one compiled error page.
+type ManifestErrorPageEntry record {
+	// PackagePath is the Go package path of the compiled error page.
+	PackagePath string
+
+	// OriginalSourcePath is the path of the .pk source file.
+	OriginalSourcePath string
+
+	// ScopePath is the route prefix the error page applies to.
+	ScopePath string
+
+	// StyleBlock is the scoped CSS of the error page.
+	StyleBlock string
+
+	// JavaScriptArtefactIDs lists the client script artefacts of the error page.
+	JavaScriptArtefactIDs []string
+
+	// CustomTags lists the custom element tags the error page uses.
+	CustomTags []string
+
+	// Status selects the HTTP status codes the error page handles.
+	Status ErrorPageStatus
+
+	// IsE2EOnly reports whether the error page is served only in end-to-end test builds.
+	IsE2EOnly bool
+}
+
+// ManifestPdfEntry describes one compiled PDF template.
+type ManifestPdfEntry record {
+	// PackagePath is the Go package path of the compiled PDF template.
+	PackagePath string
+
+	// OriginalSourcePath is the path of the .pk source file.
+	OriginalSourcePath string
+
+	// StyleBlock is the scoped CSS of the PDF template.
+	StyleBlock string
+
+	// HasSupportedLocales reports whether the template declares a supported locales
+	// function.
+	HasSupportedLocales bool
+
+	// LocalTranslations maps locale codes to the translations declared in the template.
+	LocalTranslations map[string]LocaleTranslations
+
+	// HasPreview reports whether the template declares a preview function.
+	HasPreview bool
+}
+
+// Manifest is the root of dist/manifest.bin, describing every compiled component of a
+// project.
+@root
+type Manifest record {
+	// Pages maps page keys to their entries.
+	Pages map[string]ManifestPageEntry
+
+	// Partials maps partial keys to their entries.
+	Partials map[string]ManifestPartialEntry
+
+	// Emails maps email keys to their entries.
+	Emails map[string]ManifestEmailEntry
+
+	// Pdfs maps PDF template keys to their entries.
+	Pdfs map[string]ManifestPdfEntry
+
+	// ErrorPages maps error page keys to their entries.
+	ErrorPages map[string]ManifestErrorPageEntry
+
+	// PartialScripts maps client script artefact IDs to the name of the partial that owns
+	// them.
+	PartialScripts map[string]string
+
+	// WebsiteConfigFingerprint identifies the website configuration the manifest was built
+	// with.
+	WebsiteConfigFingerprint string
+}

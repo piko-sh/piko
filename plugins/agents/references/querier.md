@@ -4,7 +4,7 @@ Piko generates type-safe Go from annotated `.sql` files. Authors write SQL; the 
 
 The analyser, generator and migration runner are [Seagull](https://seagull.sh), the standalone SQL-to-Go generator that began as Piko's querier. Piko reaches it only through `wdk/db` and its engines, so projects use `piko.` directives, `piko_` tables and `wdk/db` types, and never import Seagull. Seagull's own docs show `-- sgl.query(...)` and the `sgl` CLI: do not copy either into a Piko project.
 
-For full API surface and type catalogue see [`/docs/reference/querier.md`](../../../docs/reference/querier.md). For task recipes see [`/docs/how-to/database/migrations.md`](../../../docs/how-to/database/migrations.md), [`/docs/how-to/database/queries.md`](../../../docs/how-to/database/queries.md), and [`/docs/how-to/database/swapping-engines.md`](../../../docs/how-to/database/swapping-engines.md).
+For the full API surface and type catalogue, see the [querier reference](https://piko.sh/docs/reference/querier). For task recipes, see [migrations](https://piko.sh/docs/how-to/database/migrations), [queries](https://piko.sh/docs/how-to/database/queries) and [swapping engines](https://piko.sh/docs/how-to/database/swapping-engines).
 
 ## Project layout
 
@@ -114,7 +114,7 @@ WHERE id = $1 AND ($2 IS NULL OR email = $2);
 | `$1 as piko.param(<name>, default:, max:)` in a LIMIT/OFFSET clause | Pagination: non-negative int, optional default/max clamp. |
 | `piko.sortable(<name>, columns: [col, ...])` | Standalone validated dynamic ORDER BY (no `$N` anchor). |
 
-Same syntax works with `?1`/`?2` for SQLite/MySQL. See [`/docs/reference/querier.md`](../../../docs/reference/querier.md) for the full directive surface.
+Same syntax works with `?1`/`?2` for SQLite/MySQL. See the [querier reference](https://piko.sh/docs/reference/querier) for the full directive surface.
 
 ## Generated `Queries`
 

@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"piko.sh/json"
+	"piko.sh/periwinkle"
 	"piko.sh/piko/internal/bootstrap"
 	"piko.sh/piko/internal/cache/cache_domain"
 	"piko.sh/piko/internal/capabilities"
@@ -46,6 +47,7 @@ import (
 	"piko.sh/piko/internal/orchestrator/orchestrator_domain"
 	"piko.sh/piko/internal/pml/pml_domain"
 	"piko.sh/piko/internal/registry/registry_domain"
+	"piko.sh/piko/internal/schemagen/schemagen_dto"
 	"piko.sh/piko/internal/security/security_domain"
 	"piko.sh/piko/internal/spamdetect/spamdetect_domain"
 	"piko.sh/piko/internal/spamdetect/spamdetect_dto"
@@ -112,6 +114,37 @@ const (
 	// EmbedSourceOnly is reserved for embedding only source blobs. It is not yet
 	// implemented; generation fails loudly when it is selected.
 	EmbedSourceOnly = bootstrap.EmbedSourceOnly
+
+	// SchemaAccessorPinned selects string accessors that can borrow frame memory. Safe
+	// builds copy the strings.
+	SchemaAccessorPinned = periwinkle.AccessorPinned
+
+	// SchemaAccessorBytes selects accessors that expose string bytes borrowed from the
+	// frame.
+	SchemaAccessorBytes = periwinkle.AccessorBytes
+
+	// SchemaAccessorReference selects accessors for raw string and blob references.
+	SchemaAccessorReference = periwinkle.AccessorReference
+
+	// SchemaAccessorIter selects iterators over slices and maps.
+	SchemaAccessorIter = periwinkle.AccessorIter
+
+	// SchemaAccessorCounts selects record and element counts on root views.
+	SchemaAccessorCounts = periwinkle.AccessorCounts
+
+	// SchemaAccessorsAll selects every optional view accessor family.
+	SchemaAccessorsAll = periwinkle.AccessorsAll
+
+	// SchemaCompatibilityEnforce rejects breaking changes by default.
+	SchemaCompatibilityEnforce = schemagen_dto.CompatibilityEnforce
+
+	// SchemaCompatibilityWarn allows breaking schema changes with a warning and keeps the
+	// compatibility snapshot.
+	SchemaCompatibilityWarn = schemagen_dto.CompatibilityWarn
+
+	// SchemaCompatibilityAcceptBreaking warns about breaking schema changes and updates the
+	// compatibility snapshot.
+	SchemaCompatibilityAcceptBreaking = schemagen_dto.CompatibilityAcceptBreaking
 )
 
 // CSSResetOption is a functional option for configuring the CSS reset feature. It is used
@@ -159,6 +192,34 @@ type ProfilingOption = bootstrap.ProfilingOption
 // GeneratorProfilingOption configures profiling for short-lived generator builds that
 // capture profiles to disk.
 type GeneratorProfilingOption = bootstrap.GeneratorProfilingOption
+
+// SchemaAccessorSet selects optional families of generated Periwinkle view accessors.
+type SchemaAccessorSet = periwinkle.AccessorSet
+
+// SchemaGenerationOptions configures the Go APIs generated from Periwinkle schemas.
+//
+// Non-nil settings override each schema's emit block. Unspecified settings use
+// Periwinkle defaults when the schema omits them. JSON inspection helpers, tests and
+// digests are off by default.
+type SchemaGenerationOptions = schemagen_dto.Options
+
+// SchemaLimits bounds schema discovery and generation, using defaults for non-positive
+// fields.
+type SchemaLimits = schemagen_dto.Limits
+
+// TaskDataLimits sets the size and complexity limits for stored task data.
+//
+// Non-positive fields use the defaults of 64 MiB per payload or result, 4 KiB per
+// configuration, 128 levels of nesting and 1,048,576 values.
+type TaskDataLimits = bootstrap.TaskDataLimits
+
+// DevSchemaLimits bounds schema regeneration and browser diagnostics during
+// development.
+type DevSchemaLimits = bootstrap.DevSchemaLimits
+
+// SchemaCompatibilityMode selects how generation handles a schema change that breaks the
+// compatibility snapshot.
+type SchemaCompatibilityMode = schemagen_dto.CompatibilityMode
 
 // RegistryMetadataCacheConfig configures the metadata cache for the Registry service.
 // This cache stores artefact metadata to reduce database queries and improve performance.
@@ -436,14 +497,6 @@ func WithI18nService(service i18n_domain.Service) Option {
 // Returns Option which applies the memory cache configuration.
 func WithMemoryRegistryCache() Option {
 	return bootstrap.WithMemoryRegistryCache()
-}
-
-// WithJSONTypeInspectorCache configures the TypeInspectorManager to use a JSON file-based
-// cache.
-//
-// Returns Option which applies the JSON cache configuration.
-func WithJSONTypeInspectorCache() Option {
-	return bootstrap.WithJSONTypeInspectorCache()
 }
 
 // WithCSRFSecret configures the CSRF service with a specific secret key.
@@ -3106,15 +3159,13 @@ func WithEmbeddedPikoFolder(fsys fs.FS) Option {
 	return bootstrap.WithEmbeddedPikoFolder(fsys)
 }
 
-// WithEmbeddedManifest configures Piko to load the compiled manifest from in-memory bytes
-// (typically an //go:embed of dist/manifest.bin) instead of reading it from disk. Pair it
-// with WithEmbeddedPikoFolder for a single- binary deployment, since the manifest lives
-// in dist/, outside .piko.
+// WithEmbeddedManifest loads the compiled manifest from memory.
 //
-// //go:embed dist/manifest.bin var manifestBytes []byte app :=
-// piko.New(piko.WithEmbeddedPikoFolder(subFS), piko.WithEmbeddedManifest(manifestBytes))
+// Piko retains the supplied bytes. Leave them unchanged while the server uses the
+// manifest. Pair this option with WithEmbeddedPikoFolder to embed both dist/manifest.bin
+// and .piko/.
 //
-// Takes data ([]byte) which is the raw FlatBuffers manifest content.
+// Takes data ([]byte) which is the encoded dist/manifest.bin content.
 //
 // Returns Option which configures the embedded manifest.
 func WithEmbeddedManifest(data []byte) Option {
@@ -3170,6 +3221,19 @@ func WithModuleName(name string) Option {
 // Returns Option which sets the release identifier.
 func WithReleaseID(id string) Option {
 	return bootstrap.WithReleaseID(id)
+}
+
+// WithRegistryBlobGCHoldGrace sets how long a migration hold pauses blob collection.
+//
+// The delay lets running releases republish their assets before the registry deletes
+// unreferenced blobs.
+//
+// Takes grace (time.Duration) which sets the delay from the recorded hold time.
+// Non-positive values use 24 hours.
+//
+// Returns Option which sets the grace period.
+func WithRegistryBlobGCHoldGrace(grace time.Duration) Option {
+	return bootstrap.WithRegistryBlobGCHoldGrace(grace)
 }
 
 // WithInMemoryRuntimeStore enables a bounded in-memory registry blob overlay.
@@ -3763,6 +3827,276 @@ func WithSVGProjectRoots(roots ...string) Option {
 // Returns Option which configures the page body limit.
 func WithMaxPageBodyBytes(limit int) Option {
 	return bootstrap.WithMaxPageBodyBytes(limit)
+}
+
+// WithASTCacheMaxFrameBytes limits the size of a template AST frame before compression.
+//
+// Takes n (int64) which is the byte limit. Non-positive values use 256 MiB.
+//
+// Returns Option which sets the frame size limit.
+func WithASTCacheMaxFrameBytes(n int64) Option {
+	return bootstrap.WithASTCacheMaxFrameBytes(n)
+}
+
+// WithASTCacheMaxPruneEntries limits how many entries the AST cache checks for stale
+// temporary files at startup.
+//
+// Directories and current cache files do not count towards the limit.
+//
+// Takes n (int) which is the entry limit. Non-positive values use 100,000.
+//
+// Returns Option which sets the startup scan limit.
+func WithASTCacheMaxPruneEntries(n int) Option {
+	return bootstrap.WithASTCacheMaxPruneEntries(n)
+}
+
+// WithASTCacheCompression controls compression of persisted template ASTs.
+//
+// Takes enabled (bool) which defaults to true.
+//
+// Returns Option which selects compressed or plain cache files.
+func WithASTCacheCompression(enabled bool) Option {
+	return bootstrap.WithASTCacheCompression(enabled)
+}
+
+// WithI18nManifestMaxBytes limits the size of the compiled translation manifest.
+//
+// Takes n (int64) which is the byte limit. Non-positive values use 64 MiB.
+//
+// Returns Option which sets the manifest size limit.
+func WithI18nManifestMaxBytes(n int64) Option {
+	return bootstrap.WithI18nManifestMaxBytes(n)
+}
+
+// WithI18nJSONFileMaxBytes limits the size of each JSON translation file.
+//
+// Takes n (int64) which is the byte limit. Non-positive values use 16 MiB.
+//
+// Returns Option which sets the file size limit.
+func WithI18nJSONFileMaxBytes(n int64) Option {
+	return bootstrap.WithI18nJSONFileMaxBytes(n)
+}
+
+// WithDevSchemaLimits limits schema regeneration and diagnostics in the development
+// server.
+//
+// Takes limits (DevSchemaLimits) which overrides the defaults for positive fields.
+//
+// Returns Option which applies the development limits.
+func WithDevSchemaLimits(limits DevSchemaLimits) Option {
+	return bootstrap.WithDevSchemaLimits(limits)
+}
+
+// WithSearchIndexMaxBytes limits the encoded size of a search index.
+//
+// Takes n (int64) which is the byte limit. Non-positive values use 512 MiB.
+//
+// Returns Option which sets the index size limit.
+func WithSearchIndexMaxBytes(n int64) Option {
+	return bootstrap.WithSearchIndexMaxBytes(n)
+}
+
+// WithSearchIndexMaxRecords limits the combined number of records and posting entries
+// in a search index.
+//
+// Takes n (int64) which is the combined limit. Non-positive values use 64,000,000.
+//
+// Returns Option which sets the record limit.
+func WithSearchIndexMaxRecords(n int64) Option {
+	return bootstrap.WithSearchIndexMaxRecords(n)
+}
+
+// WithSearchIndexMaxStrings limits the number of strings in a search index.
+//
+// Takes n (int) which is the string count limit. Non-positive values use 16,000,000.
+//
+// Returns Option which sets the index string limit.
+func WithSearchIndexMaxStrings(n int) Option {
+	return bootstrap.WithSearchIndexMaxStrings(n)
+}
+
+// WithSearchMaxPrefixTerms limits how many terms one prefix lookup returns.
+//
+// Takes n (int) which is the term limit. Non-positive values use 1,000.
+//
+// Returns Option which sets the prefix lookup limit.
+func WithSearchMaxPrefixTerms(n int) Option {
+	return bootstrap.WithSearchMaxPrefixTerms(n)
+}
+
+// WithSearchMaxQueryBytes limits the size of a search query before analysis.
+//
+// Takes n (int) which is the byte limit. Non-positive values use 4,096.
+//
+// Returns Option which sets the query size limit.
+func WithSearchMaxQueryBytes(n int) Option {
+	return bootstrap.WithSearchMaxQueryBytes(n)
+}
+
+// WithSearchMaxQueryTerms limits the number of terms in an analysed search query.
+//
+// Takes n (int) which is the term limit. Non-positive values use 64.
+//
+// Returns Option which sets the query term limit.
+func WithSearchMaxQueryTerms(n int) Option {
+	return bootstrap.WithSearchMaxQueryTerms(n)
+}
+
+// WithCollectionMaxBytes limits the encoded size of a static collection.
+//
+// Takes n (int64) which is the byte limit. Non-positive values use 1 GiB.
+//
+// Returns Option which sets the collection size limit.
+func WithCollectionMaxBytes(n int64) Option {
+	return bootstrap.WithCollectionMaxBytes(n)
+}
+
+// WithCollectionMaxItems limits the number of items in a static collection.
+//
+// Takes n (int) which is the item limit. Non-positive values use 100,000.
+//
+// Returns Option which sets the collection item limit.
+func WithCollectionMaxItems(n int) Option {
+	return bootstrap.WithCollectionMaxItems(n)
+}
+
+// WithTypeCacheCompression controls compression of the Go type and package export
+// caches.
+//
+// Takes enabled (bool) which overrides PIKO_TYPE_CACHE_COMPRESSION and defaults to
+// true.
+//
+// Returns Option which configures both caches.
+func WithTypeCacheCompression(enabled bool) Option {
+	return bootstrap.WithTypeCacheCompression(enabled)
+}
+
+// WithAnnotationCacheCompression controls compression of persisted annotation results.
+//
+// Takes enabled (bool) which overrides PIKO_ANNOTATION_CACHE_COMPRESSION and defaults
+// to true.
+//
+// Returns Option which configures annotation cache writes.
+func WithAnnotationCacheCompression(enabled bool) Option {
+	return bootstrap.WithAnnotationCacheCompression(enabled)
+}
+
+// WithAnnotationCacheMaxStringBytes limits each string in a persisted annotation entry.
+//
+// Takes n (int) which overrides PIKO_ANNOTATION_CACHE_MAX_STRING_BYTES. Non-positive
+// values leave strings bounded only by the entry size.
+//
+// Returns Option which sets the per-string byte limit.
+func WithAnnotationCacheMaxStringBytes(n int) Option {
+	return bootstrap.WithAnnotationCacheMaxStringBytes(n)
+}
+
+// WithAnnotationCacheMaxDepth limits nesting in a persisted annotation entry.
+//
+// Takes n (int) which overrides PIKO_ANNOTATION_CACHE_MAX_DEPTH. Non-positive values
+// use the default depth of 65.
+//
+// Returns Option which sets the nesting limit.
+func WithAnnotationCacheMaxDepth(n int) Option {
+	return bootstrap.WithAnnotationCacheMaxDepth(n)
+}
+
+// WithTaskDataLimits limits stored task payloads, results and configurations.
+//
+// The database applies the byte limit to each payload and result separately.
+// In the embedded log, WithPersistenceMaxRecordBytes limits the entire task record,
+// including any rerun payload.
+//
+// Takes limits (TaskDataLimits) which overrides the defaults for positive fields.
+//
+// Returns Option which sets the task data limits.
+func WithTaskDataLimits(limits TaskDataLimits) Option {
+	return bootstrap.WithTaskDataLimits(limits)
+}
+
+// WithPersistenceMaxRecordBytes limits the size of each artefact or task record in the
+// embedded persistence log.
+//
+// Takes n (int64) which is the byte limit. Non-positive values use 64 MiB.
+//
+// Returns Option which sets the record size limit.
+func WithPersistenceMaxRecordBytes(n int64) Option {
+	return bootstrap.WithPersistenceMaxRecordBytes(n)
+}
+
+// WithRegistryMetadataMaxBytes limits the size of each artefact metadata or profile
+// settings frame in the registry.
+//
+// Takes n (int64) which is the byte limit. Non-positive values use 64 MiB.
+//
+// Returns Option which sets the registry metadata limit.
+func WithRegistryMetadataMaxBytes(n int64) Option {
+	return bootstrap.WithRegistryMetadataMaxBytes(n)
+}
+
+// WithStorageObjectMetadataMaxBytes limits the size of the metadata file stored
+// alongside each object.
+//
+// Takes n (int64) which is the byte limit. Non-positive values use 1 MiB.
+//
+// Returns Option which sets the metadata size limit.
+func WithStorageObjectMetadataMaxBytes(n int64) Option {
+	return bootstrap.WithStorageObjectMetadataMaxBytes(n)
+}
+
+// WithStorageTransformerChainMaxBytes limits the encoded size of the transformer list
+// for each stored object.
+//
+// Takes n (int64) which is the byte limit. Non-positive values use 16 KiB.
+//
+// Returns Option which sets the transformer list size limit.
+func WithStorageTransformerChainMaxBytes(n int64) Option {
+	return bootstrap.WithStorageTransformerChainMaxBytes(n)
+}
+
+// WithTypeLoadMaxExportEntryBytes limits the cached export data for one Go dependency
+// package.
+//
+// Takes n (int64) which is the byte limit. Non-positive values use 256 MiB.
+//
+// Returns Option which sets the size limit per package.
+func WithTypeLoadMaxExportEntryBytes(n int64) Option {
+	return bootstrap.WithTypeLoadMaxExportEntryBytes(n)
+}
+
+// WithSchemasSourceDir selects the project's Periwinkle schema directory.
+//
+// Takes directory (string) which is relative to the project root and defaults to
+// "schemas".
+//
+// Returns Option which sets the schema source directory.
+func WithSchemasSourceDir(directory string) Option {
+	return bootstrap.WithSchemasSourceDir(directory)
+}
+
+// WithSchemaCompatibilityMode sets how generation handles a breaking schema change.
+//
+// The option overrides PIKO_SCHEMAS_COMPATIBILITY. The --accept-breaking flag takes
+// precedence for a single run.
+//
+// Takes mode (SchemaCompatibilityMode) which rejects the change, warns and keeps the
+// snapshot, or warns and updates the snapshot.
+//
+// Returns Option which sets the compatibility mode.
+func WithSchemaCompatibilityMode(mode SchemaCompatibilityMode) Option {
+	return bootstrap.WithSchemaCompatibilityMode(mode)
+}
+
+// WithSchemaGeneration sets project-wide schema generation options.
+//
+// Piko copies the settings, so later changes by the caller have no effect.
+//
+// Takes options (*SchemaGenerationOptions) which provides the overrides. A nil pointer
+// leaves the settings unchanged.
+//
+// Returns Option which configures the generated Go APIs and resource limits.
+func WithSchemaGeneration(options *SchemaGenerationOptions) Option {
+	return bootstrap.WithSchemaGeneration(options)
 }
 
 // WithI18nSourceDir sets the directory containing locale and translation JSON files.

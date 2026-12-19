@@ -20,16 +20,18 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"strings"
 
+	"piko.sh/periwinkle"
+	"piko.sh/piko/internal/schemagen/schemagen_dto"
 	"piko.sh/piko/wdk/formatter"
 	"piko.sh/safedisk"
 )
@@ -39,6 +41,17 @@ const (
 	// It allows the owner to read and write, the group to read, and others to have no
 	// access.
 	formattedFilePermission = 0o640
+
+	// templateFileExtension is the extension of Piko template files.
+	templateFileExtension = ".pk"
+)
+
+var (
+	// errNoFormatter reports a file whose formatter is not configured.
+	errNoFormatter = errors.New("no formatter is configured for the file")
+
+	// errInvalidMaxSchemaBytes reports a -max-schema-bytes value that is not positive.
+	errInvalidMaxSchemaBytes = errors.New("-max-schema-bytes must be positive")
 )
 
 // sandboxOpener creates a sandboxed filesystem view rooted at the given path.
@@ -53,6 +66,12 @@ type fileFormatter interface {
 	// Returns []byte which is the formatted code.
 	// Returns error when formatting fails.
 	Format(ctx context.Context, source []byte) ([]byte, error)
+}
+
+// schemaFormatter applies Periwinkle's canonical layout to schemas.
+type schemaFormatter struct {
+	// maxSchemaBytes caps the schema size in bytes, or uses the default when zero.
+	maxSchemaBytes int
 }
 
 // formatFlags holds the settings for the format subcommand.
@@ -72,12 +91,18 @@ type formatFlags struct {
 
 	// list enables list mode, which prints files that need formatting.
 	list bool
+
+	// maxSchemaBytes caps the size of one schema file.
+	maxSchemaBytes int
 }
 
-// Statistics tracks formatting results across multiple files during processing.
+// Statistics tracks formatting results across files.
 type Statistics struct {
-	// formatter is the service used to format file content.
+	// formatter formats Piko templates.
 	formatter fileFormatter
+
+	// schemaFormatter formats Periwinkle schemas.
+	schemaFormatter fileFormatter
 
 	// newSandbox creates sandboxed filesystem views.
 	newSandbox sandboxOpener
@@ -101,23 +126,42 @@ type Statistics struct {
 	errors int
 }
 
-// RunFmt runs the format subcommand, writing to os.Stdout and os.Stderr.
+// Format applies Periwinkle's canonical layout to a schema.
 //
-// Takes arguments ([]string) which contains the command-line arguments to parse.
+// Takes source ([]byte) which is the schema text.
 //
-// Returns int which is the exit code, zero for success or non-zero on error.
-func RunFmt(arguments []string) int {
-	return RunFmtWithIO(arguments, os.Stdout, os.Stderr)
+// Returns []byte which is the formatted schema.
+// Returns error when parsing fails, a limit is exceeded or formatting is cancelled.
+func (f schemaFormatter) Format(ctx context.Context, source []byte) ([]byte, error) {
+	maxSchemaBytes := cmp.Or(f.maxSchemaBytes, schemagen_dto.DefaultMaxSchemaBytes)
+	return periwinkle.FormatContext(ctx, source, periwinkle.WithMaxSchemaBytes(maxSchemaBytes))
 }
 
-// RunFmtWithIO runs the format subcommand with explicit output writers.
+// formatterFor picks the formatter for a file by its extension.
 //
-// Takes arguments ([]string) which contains the command-line arguments to parse.
+// Takes path (string) which is the file to format.
+//
+// Returns fileFormatter which formats schemas for .pwk files and templates otherwise.
+// Returns error when the file needs a formatter that is not configured.
+func (s *Statistics) formatterFor(path string) (fileFormatter, error) {
+	chosen := s.formatter
+	if strings.EqualFold(filepath.Ext(path), schemagen_dto.SchemaFileExtension) {
+		chosen = s.schemaFormatter
+	}
+	if chosen == nil {
+		return nil, fmt.Errorf("%w: %s", errNoFormatter, path)
+	}
+	return chosen, nil
+}
+
+// RunFmtWithIO formats templates and Periwinkle schemas at the requested paths.
+//
+// Takes arguments ([]string) which supplies formatting flags and paths.
 // Takes stdout (io.Writer) which receives normal output messages.
 // Takes stderr (io.Writer) which receives error and diagnostic messages.
 //
 // Returns int which is the exit code, zero for success or non-zero on error.
-func RunFmtWithIO(arguments []string, stdout, stderr io.Writer) int {
+func RunFmtWithIO(ctx context.Context, arguments []string, stdout, stderr io.Writer) int {
 	flagSet := flag.NewFlagSet("fmt", flag.ExitOnError)
 
 	flags := &formatFlags{}
@@ -126,6 +170,8 @@ func RunFmtWithIO(arguments []string, stdout, stderr io.Writer) int {
 	flagSet.BoolVar(&flags.check, "check", false, "Check mode: exit with code 1 if any files need formatting")
 	flagSet.BoolVar(&flags.write, "w", true, "Write result to file (default true)")
 	flagSet.BoolVar(&flags.list, "l", false, "List files whose formatting differs from piko-fmt's")
+	flagSet.IntVar(&flags.maxSchemaBytes, "max-schema-bytes", schemagen_dto.DefaultMaxSchemaBytes,
+		"Largest schema (.pwk) file accepted, in bytes; match the project's schema generation limit")
 
 	flagSet.Usage = func() { fmtUsage(stderr) }
 	if err := flagSet.Parse(arguments); err != nil {
@@ -137,13 +183,15 @@ func RunFmtWithIO(arguments []string, stdout, stderr io.Writer) int {
 		fmtUsage(stderr)
 		return 1
 	}
-
-	fmtService := formatter.NewFormatterService()
-	ctx := context.Background()
+	if flags.maxSchemaBytes <= 0 {
+		_, _ = fmt.Fprintf(stderr, "Error parsing flags: %v\n", errInvalidMaxSchemaBytes)
+		return 1
+	}
 
 	stats := &Statistics{
-		formatter:       fmtService,
-		newSandbox:      safedisk.NewNoOpSandbox,
+		formatter:       formatter.NewFormatterService(),
+		schemaFormatter: schemaFormatter{maxSchemaBytes: flags.maxSchemaBytes},
+		newSandbox:      safedisk.NewSandbox,
 		stdout:          stdout,
 		stderr:          stderr,
 		total:           0,
@@ -266,12 +314,13 @@ func processPath(ctx context.Context, stats *Statistics, path string, flags *for
 	return processFile(ctx, stats, path, flags)
 }
 
-// processDirectory handles all .pk files in a directory.
+// processDirectory formats templates and visible schemas in a directory.
+//
+// File errors are counted in stats and do not interrupt directory traversal.
 //
 // Takes stats (*Statistics) which tracks formatting results.
-// Takes directory (string) which specifies the directory path to process.
-// Takes flags (*formatFlags) which controls formatting behaviour including recursive
-// mode.
+// Takes directory (string) which names the directory to format.
+// Takes flags (*formatFlags) which selects recursion and the output mode.
 //
 // Returns error when the directory cannot be read or walked.
 func processDirectory(ctx context.Context, stats *Statistics, directory string, flags *formatFlags) error {
@@ -281,7 +330,7 @@ func processDirectory(ctx context.Context, stats *Statistics, directory string, 
 	return processDirectoryFlat(ctx, stats, directory, flags)
 }
 
-// processDirectoryRecursive walks a directory tree and processes all .pk files.
+// processDirectoryRecursive formats templates and visible schemas in a directory tree.
 //
 // Takes stats (*Statistics) which tracks processing counts and errors.
 // Takes directory (string) which is the root directory to walk.
@@ -293,7 +342,7 @@ func processDirectoryRecursive(ctx context.Context, stats *Statistics, directory
 		if err != nil {
 			return err
 		}
-		if d.IsDir() || !strings.HasSuffix(path, ".pk") {
+		if d.IsDir() || !isFormattableFile(d.Name()) {
 			return nil
 		}
 		if err := processFile(ctx, stats, path, flags); err != nil {
@@ -304,7 +353,7 @@ func processDirectoryRecursive(ctx context.Context, stats *Statistics, directory
 	})
 }
 
-// processDirectoryFlat processes .pk files in a single directory without recursion.
+// processDirectoryFlat formats templates and visible schemas in one directory.
 //
 // Takes stats (*Statistics) which tracks processing metrics.
 // Takes directory (string) which specifies the directory path to process.
@@ -323,7 +372,7 @@ func processDirectoryFlat(ctx context.Context, stats *Statistics, directory stri
 	}
 
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".pk") {
+		if entry.IsDir() || !isFormattableFile(entry.Name()) {
 			continue
 		}
 		path := filepath.Join(directory, entry.Name())
@@ -336,7 +385,7 @@ func processDirectoryFlat(ctx context.Context, stats *Statistics, directory stri
 	return nil
 }
 
-// processFile formats a single .pk file and updates statistics.
+// processFile formats a single template or schema file and updates statistics.
 //
 // Takes stats (*Statistics) which tracks formatting progress and results.
 // Takes path (string) which specifies the file path to format.
@@ -351,7 +400,11 @@ func processFile(ctx context.Context, stats *Statistics, path string, flags *for
 		return err
 	}
 
-	formatted, err := stats.formatter.Format(ctx, original)
+	fileFormatter, err := stats.formatterFor(path)
+	if err != nil {
+		return err
+	}
+	formatted, err := fileFormatter.Format(ctx, original)
 	if err != nil {
 		return fmt.Errorf("formatting: %w", err)
 	}
@@ -491,11 +544,20 @@ func outputWriteMode(stats *Statistics, path string, formatted []byte, changed b
 	return nil
 }
 
+// isFormattableFile selects templates and visible schema files for formatting.
+//
+// Takes name (string) which is the base name of the file.
+//
+// Returns bool which is true for .pk files and visible .pwk files.
+func isFormattableFile(name string) bool {
+	return strings.HasSuffix(name, templateFileExtension) || schemagen_dto.IsSchemaFile(name)
+}
+
 // fmtUsage prints the command-line help text to the given writer.
 //
 // Takes w (io.Writer) which receives the usage text.
 func fmtUsage(w io.Writer) {
-	_, _ = fmt.Fprint(w, `piko fmt formats Piko template files (.pk).
+	_, _ = fmt.Fprint(w, `piko fmt formats Piko template files (.pk) and Periwinkle schema files (.pwk).
 
 Usage:
   piko fmt [flags] [path ...]
@@ -508,8 +570,10 @@ The flags are:
   -l        List files whose formatting differs from piko fmt's
 
 Examples:
-  piko fmt -w myfile.pk           # Format a single file
+  piko fmt -w myfile.pk             # Format a single file
+  piko fmt -w schemas/order.pwk     # Format a single schema
   piko fmt -w -r ./components       # Format all .pk files in directory recursively
+  piko fmt -w -r ./schemas          # Format all .pwk files in directory recursively
   piko fmt -check -r .              # Check if any files need formatting (for CI)
   piko fmt -n -r .                  # Dry run to see what would be formatted
   piko fmt -l -r .                  # List files that need formatting

@@ -43,13 +43,8 @@ const (
 	collectionPackageHashFormat = "%s_%s"
 )
 
-// DrivenCollectionEmitter implements CollectionEmitterPort.
-//
-// This adapter produces static collection files. It turns collection items into
-// FlatBuffer binary format and creates a Go wrapper file with an embed directive, staging
-// both for dist/collections/{package}/. It writes nothing. The generation commit does. It
-// uses a port for serialisation to keep the generator separate from the FlatBuffers
-// details.
+// DrivenCollectionEmitter stages the binary collection and its Go embed wrapper for
+// dist/collections/{package}/.
 type DrivenCollectionEmitter struct {
 	// encoder converts collection items to binary format.
 	encoder collection_domain.CollectionEncoderPort

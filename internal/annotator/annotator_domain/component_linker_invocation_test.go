@@ -40,7 +40,7 @@ func TestNewInvocationLinker(t *testing.T) {
 		pInfo := createTestPartialInvocationInfo()
 		resolver := &TypeResolver{
 			inspector: &inspector_domain.MockTypeQuerier{
-				GetImportsForFileFunc: func(_, _ string) map[string]string {
+				GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 					return map[string]string{}
 				},
 			},
@@ -75,7 +75,7 @@ func TestNewInvocationLinker(t *testing.T) {
 		}
 		resolver := &TypeResolver{
 			inspector: &inspector_domain.MockTypeQuerier{
-				GetImportsForFileFunc: func(_, _ string) map[string]string {
+				GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 					return map[string]string{}
 				},
 			},
@@ -104,7 +104,7 @@ func TestNewInvocationLinker(t *testing.T) {
 		}
 		resolver := &TypeResolver{
 			inspector: &inspector_domain.MockTypeQuerier{
-				GetImportsForFileFunc: func(_, _ string) map[string]string {
+				GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 					return map[string]string{}
 				},
 			},
@@ -409,7 +409,7 @@ func createTestInvocationLinker() *invocationLinker {
 		},
 		typeResolver: &TypeResolver{
 			inspector: &inspector_domain.MockTypeQuerier{
-				GetImportsForFileFunc: func(_, _ string) map[string]string {
+				GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 					return map[string]string{}
 				},
 			},
@@ -1030,7 +1030,7 @@ func TestInvocationLinkerPool(t *testing.T) {
 		pInfo := createTestPartialInvocationInfo()
 		resolver := &TypeResolver{
 			inspector: &inspector_domain.MockTypeQuerier{
-				GetImportsForFileFunc: func(_, _ string) map[string]string {
+				GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 					return map[string]string{}
 				},
 			},
@@ -1058,7 +1058,7 @@ func TestInvocationLinkerPool(t *testing.T) {
 		pInfo := createTestPartialInvocationInfo()
 		resolver := &TypeResolver{
 			inspector: &inspector_domain.MockTypeQuerier{
-				GetImportsForFileFunc: func(_, _ string) map[string]string {
+				GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 					return map[string]string{}
 				},
 			},
@@ -1087,7 +1087,7 @@ func TestInvocationLinkerPool(t *testing.T) {
 		}
 		resolver := &TypeResolver{
 			inspector: &inspector_domain.MockTypeQuerier{
-				GetImportsForFileFunc: func(_, _ string) map[string]string {
+				GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 					return map[string]string{}
 				},
 			},
@@ -1562,6 +1562,7 @@ func TestInvocationLinker_HandleLiteralDefault_AdditionalCases(t *testing.T) {
 }
 
 func TestInvocationLinker_TryDirectAssignment(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	t.Run("returns false when source annotation is not type checkable", func(t *testing.T) {
@@ -1576,7 +1577,7 @@ func TestInvocationLinker_TryDirectAssignment(t *testing.T) {
 			PropInfo:         validPropInfo{GoFieldName: "Title"},
 		}
 
-		result := linker.tryDirectAssignment(params)
+		result := linker.tryDirectAssignment(ctx, params)
 
 		assert.False(t, result)
 	})
@@ -1599,7 +1600,7 @@ func TestInvocationLinker_TryDirectAssignment(t *testing.T) {
 			PropInfo: validPropInfo{GoFieldName: "Title"},
 		}
 
-		result := linker.tryDirectAssignment(params)
+		result := linker.tryDirectAssignment(ctx, params)
 
 		assert.True(t, result)
 		assert.Contains(t, linker.canonicalProps, "title")
@@ -1623,7 +1624,7 @@ func TestInvocationLinker_TryDirectAssignment(t *testing.T) {
 			PropInfo: validPropInfo{GoFieldName: "Title"},
 		}
 
-		result := linker.tryDirectAssignment(params)
+		result := linker.tryDirectAssignment(ctx, params)
 
 		assert.True(t, result)
 		assert.Contains(t, linker.canonicalProps, "title")
@@ -1647,7 +1648,7 @@ func TestInvocationLinker_TryDirectAssignment(t *testing.T) {
 			PropInfo: validPropInfo{GoFieldName: "Count"},
 		}
 
-		result := linker.tryDirectAssignment(params)
+		result := linker.tryDirectAssignment(ctx, params)
 
 		assert.False(t, result)
 	})
@@ -2701,7 +2702,7 @@ func createTestInvocationLinkerWithResolvedType(typeName string) *invocationLink
 	}
 
 	mockInspector := &inspector_domain.MockTypeQuerier{
-		GetImportsForFileFunc: func(_, _ string) map[string]string {
+		GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 			return map[string]string{}
 		},
 		GetAllPackagesFunc: func() map[string]*inspector_dto.Package {
@@ -2780,7 +2781,7 @@ func createTestInvocationLinkerWithVirtualModule() *invocationLinker {
 	}
 
 	mockInspector := &inspector_domain.MockTypeQuerier{
-		GetImportsForFileFunc: func(_, _ string) map[string]string {
+		GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 			return map[string]string{}
 		},
 		GetAllPackagesFunc: func() map[string]*inspector_dto.Package {
@@ -2851,7 +2852,7 @@ func createTestInvocationLinkerWithNilResolve() *invocationLinker {
 	}
 
 	mockInspector := &inspector_domain.MockTypeQuerier{
-		GetImportsForFileFunc: func(_, _ string) map[string]string {
+		GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 			return map[string]string{}
 		},
 		GetAllPackagesFunc: func() map[string]*inspector_dto.Package {
@@ -2957,6 +2958,7 @@ func TestIsAssignableToProp_FollowsTypeAliases(t *testing.T) {
 }
 
 func TestInvocationLinker_ResolveTypeAlias(t *testing.T) {
+	ctx := t.Context()
 	packages := map[string]*inspector_dto.Package{
 		"example.org/listing": {NamedTypes: map[string]*inspector_dto.Type{
 			"Product": {Name: "Product", PackagePath: "example.org/listing", TypeString: "catalogue.Product", CanonicalTypeString: "example.org/catalogue.Product", IsAlias: true, DefinedInFilePath: "/src/listing/types.go"},
@@ -2970,22 +2972,22 @@ func TestInvocationLinker_ResolveTypeAlias(t *testing.T) {
 		GetAllPackagesFunc: func() map[string]*inspector_dto.Package { return packages },
 	}}}
 
-	targetPackage, targetName, ok := linker.resolveTypeAlias("example.org/listing", "Product")
+	targetPackage, targetName, ok := linker.resolveTypeAlias(ctx, "example.org/listing", "Product")
 	require.True(t, ok)
 	assert.Equal(t, "example.org/catalogue", targetPackage)
 	assert.Equal(t, "Product", targetName)
 
-	targetPackage, targetName, ok = linker.resolveTypeAlias("example.org/listing", "Local")
+	targetPackage, targetName, ok = linker.resolveTypeAlias(ctx, "example.org/listing", "Local")
 	require.True(t, ok, "an unqualified alias stays in its package")
 	assert.Equal(t, "example.org/listing", targetPackage)
 	assert.Equal(t, "Product", targetName)
 
 	for _, typeName := range []string{"Plain", "Missing", "Pointer", "Boxed"} {
-		_, _, ok = linker.resolveTypeAlias("example.org/listing", typeName)
+		_, _, ok = linker.resolveTypeAlias(ctx, "example.org/listing", typeName)
 		assert.False(t, ok, typeName)
 	}
-	_, _, ok = linker.resolveTypeAlias("example.org/unknown", "Product")
+	_, _, ok = linker.resolveTypeAlias(ctx, "example.org/unknown", "Product")
 	assert.False(t, ok)
-	_, _, ok = (&invocationLinker{}).resolveTypeAlias("example.org/listing", "Product")
+	_, _, ok = (&invocationLinker{}).resolveTypeAlias(ctx, "example.org/listing", "Product")
 	assert.False(t, ok, "a linker without an inspector resolves nothing")
 }

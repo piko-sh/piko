@@ -37,7 +37,7 @@ func newProjectManager(config inspector_dto.Config, options ...inspector_domain.
 }
 
 func (m *projectManager) Build(ctx context.Context, sources map[string][]byte, _ map[string]string) error {
-	prepared, err := m.builder.PrepareForBuild(ctx, inspector_dto.TypeBuildRequest{Config: m.config, Overlay: sources})
+	prepared, err := m.builder.PrepareForBuild(ctx, &inspector_dto.TypeBuildRequest{Config: m.config, Overlay: sources})
 	if err == nil {
 		m.last = prepared
 	}
@@ -52,7 +52,7 @@ func (m *projectManager) GetQuerier() (*inspector_domain.TypeQuerier, bool) {
 }
 
 func (m *projectManager) GenerateCacheKeyForTest(ctx context.Context, sources map[string][]byte, _ map[string]string) (string, error) {
-	prepared, err := m.builder.PrepareForBuild(ctx, inspector_dto.TypeBuildRequest{Config: m.config, Overlay: sources})
+	prepared, err := m.builder.PrepareForBuild(ctx, &inspector_dto.TypeBuildRequest{Config: m.config, Overlay: sources})
 	if err != nil {
 		return "", errors.Join(errors.New("preparing types for the cache key"), err)
 	}

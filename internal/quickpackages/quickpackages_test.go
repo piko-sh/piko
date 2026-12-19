@@ -19,6 +19,7 @@
 package quickpackages
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -39,6 +40,7 @@ import (
 	"github.com/cespare/xxhash/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/tools/go/gcexportdata"
 	"golang.org/x/tools/go/packages"
 	"piko.sh/piko/wdk/clock"
 	"piko.sh/safedisk"
@@ -502,6 +504,7 @@ func TestLoadFromExportData(t *testing.T) {
 		st := &typeCheckState{
 			fileSet:       fileSet,
 			exportImports: make(map[string]*types.Package),
+			exports:       testExportEntryCodec(t),
 			openFile: func(name string) (io.ReadCloser, error) {
 				return nil, errors.New("file not found")
 			},
@@ -542,6 +545,7 @@ func TestLoadFromExportData(t *testing.T) {
 		st := &typeCheckState{
 			fileSet:       fileSet,
 			exportImports: make(map[string]*types.Package),
+			exports:       testExportEntryCodec(t),
 			openFile: func(name string) (io.ReadCloser, error) {
 				return io.NopCloser(strings.NewReader("not valid export data")), nil
 			},
@@ -553,6 +557,64 @@ func TestLoadFromExportData(t *testing.T) {
 
 		result := st.loadFromExportData(context.Background(), loader)
 		assert.False(t, result)
+	})
+
+	t.Run("no export codec returns false", func(t *testing.T) {
+		t.Parallel()
+		st := &typeCheckState{
+			openFile: func(name string) (io.ReadCloser, error) {
+				t.Fatal("openFile should not be called without an export codec")
+				return nil, nil
+			},
+		}
+		loader := &loaderPkg{
+			Package:    &packages.Package{PkgPath: "test/pkg"},
+			exportFile: "/cache/test/pkg.a",
+		}
+		assert.False(t, st.loadFromExportData(context.Background(), loader))
+	})
+
+	t.Run("oversized entry returns false", func(t *testing.T) {
+		t.Parallel()
+		exports := newExportEntryCodec(LoadOptions{}.WithLimits(WithMaxExportEntryBytes(1)))
+		t.Cleanup(func() { require.NoError(t, exports.close()) })
+		st := &typeCheckState{
+			fileSet:       token.NewFileSet(),
+			exportImports: make(map[string]*types.Package),
+			exports:       exports,
+			openFile: func(name string) (io.ReadCloser, error) {
+				return io.NopCloser(strings.NewReader(strings.Repeat("x", int(exports.maxStoredBytes())+1))), nil
+			},
+		}
+		loader := &loaderPkg{
+			Package:    &packages.Package{PkgPath: "test/pkg"},
+			exportFile: "/cache/test/pkg.a",
+		}
+		assert.False(t, st.loadFromExportData(context.Background(), loader))
+	})
+
+	t.Run("valid entry loads the package", func(t *testing.T) {
+		t.Parallel()
+		exports := testExportEntryCodec(t)
+		fileSet := token.NewFileSet()
+		var data bytes.Buffer
+		require.NoError(t, gcexportdata.Write(&data, fileSet, types.NewPackage("test/pkg", "pkg")))
+		stored, err := exports.encode(data.Bytes())
+		require.NoError(t, err)
+		st := &typeCheckState{
+			fileSet:       fileSet,
+			exportImports: make(map[string]*types.Package),
+			exports:       exports,
+			openFile: func(name string) (io.ReadCloser, error) {
+				return io.NopCloser(bytes.NewReader(stored)), nil
+			},
+		}
+		loader := &loaderPkg{
+			Package:    &packages.Package{PkgPath: "test/pkg"},
+			exportFile: "/cache/test/pkg.a",
+		}
+		require.True(t, st.loadFromExportData(context.Background(), loader))
+		assert.Equal(t, "pkg", loader.Types.Name())
 	})
 }
 

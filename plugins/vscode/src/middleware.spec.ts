@@ -72,13 +72,6 @@ vi.mock('vscode', () => ({
     },
 }));
 
-/**
- * Creates a minimal URI mock that supports `with`.
- *
- * @param scheme - The URI scheme.
- * @param path - The URI path.
- * @returns The mock URI.
- */
 function mockUri(scheme: string, path: string): { scheme: string; path: string; fsPath: string; with: (change: { scheme?: string; path?: string }) => unknown; toString: () => string } {
     return {
         scheme,
@@ -431,6 +424,37 @@ const y: string = "test";
 
             await expect(middleware.provideHover?.(makeDoc() as never, createPosition(1, 8) as never, token, failing as never)).resolves.toBeNull();
             expect(appendLine).toHaveBeenCalledWith(expect.stringContaining('provideHover failed'));
+        });
+
+        it('bypasses SFC parsing and virtual TypeScript for non-piko documents such as .pwk schemas', async () => {
+            executeCommand.mockClear();
+            const middleware = createPikoLspMiddleware();
+            const next = vi.fn().mockResolvedValue('server');
+            const schemaSource = '// <script lang="ts">\n// const x = pk.\n// </script>\npackage order\n';
+            const schemaDoc = {
+                ...createMockDocument(schemaSource, 'periwinkle'),
+                uri: mockUri('file', '/site/schemas/order.pwk'),
+            };
+            const tsLikePosition = createPosition(1, 10) as never;
+
+            await expect(middleware.provideDefinition?.(schemaDoc as never, tsLikePosition, token, next as never)).resolves.toBe('server');
+            await expect(middleware.provideHover?.(schemaDoc as never, tsLikePosition, token, next as never)).resolves.toBe('server');
+            await expect(middleware.provideCompletionItem?.(schemaDoc as never, tsLikePosition, {} as never, token, next as never)).resolves.toBe('server');
+            await expect(middleware.provideSignatureHelp?.(schemaDoc as never, tsLikePosition, {} as never, token, next as never)).resolves.toBe('server');
+            await expect(middleware.provideReferences?.(schemaDoc as never, tsLikePosition, {} as never, token, next as never)).resolves.toBe('server');
+            await expect(middleware.provideDocumentHighlights?.(schemaDoc as never, tsLikePosition, token, next as never)).resolves.toBe('server');
+            await expect(middleware.provideTypeDefinition?.(schemaDoc as never, tsLikePosition, token, next as never)).resolves.toBe('server');
+            await expect(middleware.provideDeclaration?.(schemaDoc as never, tsLikePosition, token, next as never)).resolves.toBe('server');
+            await expect(middleware.provideImplementation?.(schemaDoc as never, tsLikePosition, token, next as never)).resolves.toBe('server');
+            await expect(middleware.prepareRename?.(schemaDoc as never, tsLikePosition, token, next as never)).resolves.toBe('server');
+            await expect(middleware.provideRenameEdits?.(schemaDoc as never, tsLikePosition, 'x', token, next as never)).resolves.toBe('server');
+            await expect(middleware.provideCodeActions?.(schemaDoc as never, {start: tsLikePosition} as never, {} as never, token, next as never)).resolves.toBe('server');
+
+            const links = [{range: {start: tsLikePosition}}];
+            const linkNext = vi.fn().mockResolvedValue(links);
+            await expect(middleware.provideDocumentLinks?.(schemaDoc as never, token, linkNext as never)).resolves.toEqual(links);
+            expect(executeCommand).not.toHaveBeenCalled();
+            expect(next).toHaveBeenCalledTimes(12);
         });
     });
 });

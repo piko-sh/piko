@@ -179,7 +179,7 @@ TemplateAST: |- # Kind: Struct
       // Field
       DirectBody func(*ast_domain.DirectEmitContext)
       // Field
-      Metadata *string
+      Metadata []uint8
       // Field
       ExpiresAtUnixNano *int64
       // Field

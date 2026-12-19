@@ -26,7 +26,6 @@ import (
 	"slices"
 	"time"
 
-	"piko.sh/json"
 	"piko.sh/piko/internal/cache/cache_domain"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/orchestrator/orchestrator_dal"
@@ -63,10 +62,7 @@ var (
 	_ orchestrator_domain.OrchestratorInspector = (*core)(nil)
 )
 
-// core is the dialect-agnostic orchestrator DAL. It satisfies OrchestratorDALWithTx,
-// TaskStore, and OrchestratorInspector, delegating every generated query to a per-dialect
-// Driver while owning JSON serialisation, timestamp conversion, task pooling, and
-// transaction lifecycle.
+// core stores tasks and manages transactions through a database driver.
 type core struct {
 	// sqlDB holds the database connection for health checks, transaction creation, and
 	// closing; nil when not set up (for example when driven by a non-*sql.DB DBTX).
@@ -83,10 +79,37 @@ type core struct {
 	// inTransaction is true when this core is a transaction-scoped clone created by
 	// withTransaction. It prevents nested transactions.
 	inTransaction bool
+
+	// codec encodes and decodes the payload, result and config columns within limits.
+	codec orchestrator_domain.TaskDataCodec
+}
+
+// encodedTaskColumns holds a task's payload, config and result in their stored form.
+type encodedTaskColumns struct {
+	// payload is the encoded payload.
+	payload []byte
+
+	// config is the encoded config.
+	config []byte
+
+	// result is the encoded result, or nil when the task has none.
+	result []byte
 }
 
 // Option configures a core during construction.
 type Option func(*core)
+
+// WithTaskDataCodec sets the limits that bound stored task payloads, results and configs.
+// The zero value uses the defaults.
+//
+// Takes codec (orchestrator_domain.TaskDataCodec) which holds the limits.
+//
+// Returns Option which applies the limits.
+func WithTaskDataCodec(codec orchestrator_domain.TaskDataCodec) Option {
+	return func(target *core) {
+		target.codec = codec
+	}
+}
 
 // WithClock sets the clock the core uses for stored timestamps and for stale, due, and
 // threshold computations.
@@ -104,20 +127,20 @@ func WithClock(c clock.Clock) Option {
 	}
 }
 
-// New creates a core backed by the given database connection and dialect driver.
+// New creates a task store backed by a database driver.
 //
-// Takes sqlDB (*sql.DB) which provides the database connection for transactions and
-// health checks; it may be nil when the driver is not backed by a *sql.DB.
-// Takes driver (Driver) which performs the dialect-specific generated-query calls.
-// Takes opts (...Option) which customise the core, such as its clock.
+// Takes sqlDB (*sql.DB) which supplies transactions and health checks. Drivers
+// without a database connection can pass nil.
+// Takes driver (Driver) which runs the queries for the database dialect.
+// Takes opts (...Option) which configure the clock and task codec.
 //
-// Returns orchestrator_dal.OrchestratorDALWithTx which is the configured DAL ready for
-// use.
+// Returns orchestrator_dal.OrchestratorDALWithTx which provides access to the store.
 func New(sqlDB *sql.DB, driver Driver, opts ...Option) orchestrator_dal.OrchestratorDALWithTx {
 	c := &core{
 		sqlDB:         sqlDB,
 		driver:        driver,
 		clock:         clock.RealClock(),
+		codec:         orchestrator_domain.TaskDataCodec{},
 		inTransaction: false,
 	}
 	for _, opt := range opts {
@@ -183,7 +206,7 @@ func (c *core) RunAtomic(ctx context.Context, fn func(ctx context.Context, trans
 //
 // Returns error when the database operation fails.
 func (c *core) CreateTask(ctx context.Context, task *orchestrator_domain.Task) error {
-	params, err := buildCreateTaskParams(task, c.clock.Now().UTC())
+	params, err := buildCreateTaskParams(c.codec, task, c.clock.Now().UTC())
 	if err != nil {
 		return fmt.Errorf("building create task params: %w", err)
 	}
@@ -211,7 +234,7 @@ func (c *core) CreateTasks(ctx context.Context, tasks []*orchestrator_domain.Tas
 	now := c.clock.Now().UTC()
 	batchParams := make([]CreateTaskBatchParams, len(tasks))
 	for i, task := range tasks {
-		params, err := buildCreateTaskParams(task, now)
+		params, err := buildCreateTaskParams(c.codec, task, now)
 		if err != nil {
 			return fmt.Errorf("building params for task %s: %w", task.ID, err)
 		}
@@ -230,7 +253,7 @@ func (c *core) CreateTasks(ctx context.Context, tasks []*orchestrator_domain.Tas
 // Returns error which is ErrTaskNotFound when the task does not exist, or another error
 // when the database update fails.
 func (c *core) UpdateTask(ctx context.Context, task *orchestrator_domain.Task) error {
-	params, err := buildUpdateTaskParams(task, c.clock.Now().UTC())
+	params, err := buildUpdateTaskParams(c.codec, task, c.clock.Now().UTC())
 	if err != nil {
 		return fmt.Errorf("building update task params: %w", err)
 	}
@@ -247,19 +270,19 @@ func (c *core) UpdateTask(ctx context.Context, task *orchestrator_domain.Task) e
 	})
 }
 
-// CreateTaskWithDedup creates a task with deduplication support. If the task has a
-// DeduplicationKey set, it returns ErrDuplicateTask when an active task with the same key
-// exists; when DeduplicationKey is empty it behaves identically to CreateTask.
+// CreateTaskWithDedup creates a task unless an active task already holds its key.
 //
-// Takes task (*orchestrator_domain.Task) which is the task to create.
+// An empty deduplication key selects CreateTask.
 //
-// Returns error when the task cannot be created or a duplicate exists.
+// Takes task (*orchestrator_domain.Task) which describes the task to create.
+//
+// Returns error which is ErrDuplicateTask for a key conflict or the creation error.
 func (c *core) CreateTaskWithDedup(ctx context.Context, task *orchestrator_domain.Task) error {
 	if task.DeduplicationKey == "" {
 		return c.CreateTask(ctx, task)
 	}
 
-	params, err := buildCreateTaskParams(task, c.clock.Now().UTC())
+	params, err := buildCreateTaskParams(c.codec, task, c.clock.Now().UTC())
 	if err != nil {
 		return fmt.Errorf("building create task params: %w", err)
 	}
@@ -296,7 +319,7 @@ func (c *core) GetTasksByID(ctx context.Context, ids []string) ([]*orchestrator_
 			return nil, fmt.Errorf("reading tasks by ID: %w", err)
 		}
 
-		converted, err := convertTaskRowsToDomain(rows)
+		converted, err := convertTaskRowsToDomain(c.codec, rows)
 		if err != nil {
 			return nil, err
 		}
@@ -305,16 +328,17 @@ func (c *core) GetTasksByID(ctx context.Context, ids []string) ([]*orchestrator_
 	return tasks, nil
 }
 
-// convertTaskRowsToDomain converts driver rows to domain tasks.
+// convertTaskRowsToDomain decodes task rows in order.
 //
+// Takes codec (orchestrator_domain.TaskDataCodec) which decodes the binary columns.
 // Takes rows ([]TaskRow) which contains the rows to convert.
 //
-// Returns []*orchestrator_domain.Task which contains the converted domain tasks.
-// Returns error when a row cannot be converted.
-func convertTaskRowsToDomain(rows []TaskRow) ([]*orchestrator_domain.Task, error) {
+// Returns []*orchestrator_domain.Task which holds the decoded tasks, or nil on error.
+// Returns error which identifies the first task that failed to decode.
+func convertTaskRowsToDomain(codec orchestrator_domain.TaskDataCodec, rows []TaskRow) ([]*orchestrator_domain.Task, error) {
 	domainTasks := make([]*orchestrator_domain.Task, len(rows))
 	for i := range rows {
-		domainTask, err := convertDBTaskToDomain(&rows[i])
+		domainTask, err := convertDBTaskToDomain(codec, &rows[i])
 		if err != nil {
 			return nil, fmt.Errorf("failed to convert task '%s' from DB model: %w", rows[i].ID, err)
 		}
@@ -538,7 +562,7 @@ func (c *core) ListFailedTasks(ctx context.Context) ([]*orchestrator_domain.Task
 	if err != nil {
 		return nil, fmt.Errorf("querying failed tasks: %w", err)
 	}
-	tasks, err := convertTaskRowsToDomain(rows)
+	tasks, err := convertTaskRowsToDomain(c.codec, rows)
 	return tasks, err
 }
 
@@ -739,14 +763,15 @@ func (c *core) beginTxDB() (*sql.DB, error) {
 	return nil, errDALNotInitialised
 }
 
-// withTransaction runs a function through a transaction-scoped core and rolls back before
-// propagating a panic.
+// withTransaction runs a callback with a task store bound to one transaction.
 //
-// Takes transactionFunction (func(context.Context, orchestrator_dal.OrchestratorDAL)
-// error) which is the function to execute within the transaction scope.
+// A callback error or panic triggers a rollback before the error or panic propagates.
 //
-// Returns error when the core has no database connection, when beginning the transaction
-// fails, when transactionFunction returns an error, or when commit fails.
+// Takes transactionFunction (func(ctx context.Context,
+// dal orchestrator_dal.OrchestratorDAL) error) which runs inside the transaction.
+//
+// Returns error when the connection is missing or the transaction, callback or commit
+// fails.
 func (c *core) withTransaction(ctx context.Context, transactionFunction func(ctx context.Context, dal orchestrator_dal.OrchestratorDAL) error) error {
 	if c.sqlDB == nil {
 		return errDALNotInitialised
@@ -769,6 +794,7 @@ func (c *core) withTransaction(ctx context.Context, transactionFunction func(ctx
 		sqlDB:         c.sqlDB,
 		driver:        c.driver.WithTx(tx),
 		clock:         c.clock,
+		codec:         c.codec,
 		inTransaction: true,
 	}
 
@@ -782,48 +808,37 @@ func (c *core) withTransaction(ctx context.Context, transactionFunction func(ctx
 	return nil
 }
 
-// buildCreateTaskParams marshals task fields and builds database creation parameters.
+// buildCreateTaskParams prepares a task for insertion.
 //
-// Takes task (*orchestrator_domain.Task) which provides the task data to convert.
-// Takes now (time.Time) which is the timestamp recorded as the task's UpdatedAt.
+// Takes codec (orchestrator_domain.TaskDataCodec) which encodes the binary columns.
+// Takes task (*orchestrator_domain.Task) which supplies the new task's fields.
+// Takes now (time.Time) which sets the update time.
 //
-// Returns CreateTaskParams which contains the database-ready task parameters.
-// Returns error when the payload or config cannot be marshalled to JSON.
-func buildCreateTaskParams(task *orchestrator_domain.Task, now time.Time) (CreateTaskParams, error) {
-	payloadBytes, err := json.Marshal(task.Payload)
+// Returns CreateTaskParams which holds the fields for the new row.
+// Returns error when the payload, config or result cannot be encoded.
+func buildCreateTaskParams(codec orchestrator_domain.TaskDataCodec, task *orchestrator_domain.Task, now time.Time) (CreateTaskParams, error) {
+	encoded, err := encodeTaskColumns(codec, task)
 	if err != nil {
-		return CreateTaskParams{}, fmt.Errorf("failed to marshal task payload: %w", err)
+		return CreateTaskParams{}, err
 	}
 
-	configBytes, err := json.Marshal(task.Config)
-	if err != nil {
-		return CreateTaskParams{}, fmt.Errorf("failed to marshal task config: %w", err)
-	}
-
-	var deduplicationKey, lastError, result *string
+	var deduplicationKey, lastError *string
 	if task.DeduplicationKey != "" {
 		deduplicationKey = &task.DeduplicationKey
 	}
 	if task.LastError != "" {
 		lastError = &task.LastError
 	}
-	if task.Result != nil {
-		resultBytes, err := json.Marshal(task.Result)
-		if err != nil {
-			return CreateTaskParams{}, fmt.Errorf("failed to marshal task result: %w", err)
-		}
-		result = new(string(resultBytes))
-	}
 
 	return CreateTaskParams{
 		DeduplicationKey:   deduplicationKey,
 		LastError:          lastError,
-		Result:             result,
+		Result:             encoded.result,
 		ID:                 task.ID,
 		WorkflowID:         task.WorkflowID,
 		Executor:           task.Executor,
-		Payload:            string(payloadBytes),
-		Config:             string(configBytes),
+		Payload:            encoded.payload,
+		Config:             encoded.config,
 		Status:             string(task.Status),
 		BuildTag:           task.BuildTag,
 		OwnerInstance:      task.OwnerInstance,
@@ -838,38 +853,23 @@ func buildCreateTaskParams(task *orchestrator_domain.Task, now time.Time) (Creat
 	}, nil
 }
 
-// buildUpdateTaskParams converts a task into database update parameters.
+// buildUpdateTaskParams prepares a task update.
 //
-// Takes task (*orchestrator_domain.Task) which provides the task data to convert.
-// Takes now (time.Time) which is the timestamp recorded as the task's UpdatedAt.
+// Takes codec (orchestrator_domain.TaskDataCodec) which encodes the binary columns.
+// Takes task (*orchestrator_domain.Task) which supplies the updated fields.
+// Takes now (time.Time) which sets the update time.
 //
-// Returns UpdateTaskParams which contains the serialised task fields ready for database
-// update.
-// Returns error when marshalling the payload, config, or result fails.
-func buildUpdateTaskParams(task *orchestrator_domain.Task, now time.Time) (UpdateTaskParams, error) {
-	payloadBytes, err := json.Marshal(task.Payload)
+// Returns UpdateTaskParams which holds the fields to write.
+// Returns error when the payload, config or result cannot be encoded.
+func buildUpdateTaskParams(codec orchestrator_domain.TaskDataCodec, task *orchestrator_domain.Task, now time.Time) (UpdateTaskParams, error) {
+	encoded, err := encodeTaskColumns(codec, task)
 	if err != nil {
-		return UpdateTaskParams{}, fmt.Errorf("failed to marshal task payload: %w", err)
-	}
-
-	configBytes, err := json.Marshal(task.Config)
-	if err != nil {
-		return UpdateTaskParams{}, fmt.Errorf("failed to marshal task config: %w", err)
-	}
-
-	resultBytes, err := json.Marshal(task.Result)
-	if err != nil {
-		return UpdateTaskParams{}, fmt.Errorf("failed to marshal task result: %w", err)
+		return UpdateTaskParams{}, err
 	}
 
 	var lastErrorPtr *string
 	if task.LastError != "" {
 		lastErrorPtr = &task.LastError
-	}
-
-	var resultPtr *string
-	if task.Result != nil {
-		resultPtr = new(string(resultBytes))
 	}
 
 	return UpdateTaskParams{
@@ -878,9 +878,9 @@ func buildUpdateTaskParams(task *orchestrator_domain.Task, now time.Time) (Updat
 		ExecuteAt:          task.ExecuteAt.Unix(),
 		Attempt:            safeconv.IntToInt32(task.Attempt),
 		LastError:          lastErrorPtr,
-		Result:             resultPtr,
-		Payload:            string(payloadBytes),
-		Config:             string(configBytes),
+		Result:             encoded.result,
+		Payload:            encoded.payload,
+		Config:             encoded.config,
 		UpdatedAt:          now.Unix(),
 		ID:                 task.ID,
 		BuildTag:           task.BuildTag,
@@ -891,14 +891,16 @@ func buildUpdateTaskParams(task *orchestrator_domain.Task, now time.Time) (Updat
 	}, nil
 }
 
-// convertDBTaskToDomain converts a driver task row to a domain task.
+// convertDBTaskToDomain decodes a stored task and any pending rerun request.
 //
-// Takes dbTask (*TaskRow) which is the row to convert.
+// The priority column takes precedence over the priority in the encoded config.
 //
-// Returns *orchestrator_domain.Task which is the populated domain task, owned by the
-// caller.
-// Returns error when JSON unmarshalling fails for payload, config, or result fields.
-func convertDBTaskToDomain(dbTask *TaskRow) (*orchestrator_domain.Task, error) {
+// Takes codec (orchestrator_domain.TaskDataCodec) which decodes the binary columns.
+// Takes dbTask (*TaskRow) which holds the stored fields.
+//
+// Returns *orchestrator_domain.Task which the caller owns.
+// Returns error when the payload, config, result or rerun request cannot be decoded.
+func convertDBTaskToDomain(codec orchestrator_domain.TaskDataCodec, dbTask *TaskRow) (*orchestrator_domain.Task, error) {
 	task := &orchestrator_domain.Task{}
 
 	task.ID = dbTask.ID
@@ -924,23 +926,24 @@ func convertDBTaskToDomain(dbTask *TaskRow) (*orchestrator_domain.Task, error) {
 		task.DeduplicationKey = *dbTask.DeduplicationKey
 	}
 
-	if err := json.UnmarshalString(dbTask.Payload, &task.Payload); err != nil {
-		return nil, fmt.Errorf("unmarshal payload for task '%s': %w", dbTask.ID, err)
+	var err error
+	if task.Payload, err = codec.DecodeData(dbTask.Payload); err != nil {
+		return nil, fmt.Errorf("decoding payload for task '%s': %w", dbTask.ID, err)
 	}
-	if err := json.UnmarshalString(dbTask.Config, &task.Config); err != nil {
-		return nil, fmt.Errorf("unmarshal config for task '%s': %w", dbTask.ID, err)
+	if task.Config, err = codec.DecodeConfig(dbTask.Config); err != nil {
+		return nil, fmt.Errorf("decoding config for task '%s': %w", dbTask.ID, err)
 	}
 
 	task.Config.Priority = orchestrator_domain.TaskPriority(dbTask.Priority)
 
 	if dbTask.Result != nil {
-		if err := json.UnmarshalString(*dbTask.Result, &task.Result); err != nil {
-			return nil, fmt.Errorf("unmarshal result for task '%s': %w", dbTask.ID, err)
+		if task.Result, err = codec.DecodeData(dbTask.Result); err != nil {
+			return nil, fmt.Errorf("decoding result for task '%s': %w", dbTask.ID, err)
 		}
 	}
 
 	if dbTask.RerunID != nil {
-		rerun, err := decodeRerun(dbTask)
+		rerun, err := decodeRerun(codec, dbTask)
 		if err != nil {
 			return nil, err
 		}
@@ -948,4 +951,29 @@ func convertDBTaskToDomain(dbTask *TaskRow) (*orchestrator_domain.Task, error) {
 	}
 
 	return task, nil
+}
+
+// encodeTaskColumns encodes the payload, config and result columns of a task.
+//
+// Takes codec (orchestrator_domain.TaskDataCodec) which encodes each column separately.
+// Takes task (*orchestrator_domain.Task) which supplies the column values.
+//
+// Returns encodedTaskColumns which leaves the result column nil for a nil result.
+// Returns error when a column cannot be encoded.
+func encodeTaskColumns(codec orchestrator_domain.TaskDataCodec, task *orchestrator_domain.Task) (encodedTaskColumns, error) {
+	payload, err := codec.EncodeData(task.Payload)
+	if err != nil {
+		return encodedTaskColumns{}, fmt.Errorf("encoding payload for task '%s': %w", task.ID, err)
+	}
+	config, err := codec.EncodeConfig(task.Config)
+	if err != nil {
+		return encodedTaskColumns{}, fmt.Errorf("encoding config for task '%s': %w", task.ID, err)
+	}
+	columns := encodedTaskColumns{payload: payload, config: config, result: nil}
+	if task.Result != nil {
+		if columns.result, err = codec.EncodeData(task.Result); err != nil {
+			return encodedTaskColumns{}, fmt.Errorf("encoding result for task '%s': %w", task.ID, err)
+		}
+	}
+	return columns, nil
 }

@@ -21,40 +21,31 @@ package inspector_domain
 import (
 	"context"
 	goast "go/ast"
+	"iter"
 
 	"piko.sh/piko/internal/inspector/inspector_dto"
 )
 
-// MockTypeQuerier is a test double for TypeQuerier that implements all of its public
-// methods using overridable function fields. When a function field is nil, a sensible
-// zero value is returned.
-//
-// Usage:
-//
-//	mock := &inspector_domain.MockTypeQuerier{
-//	    FindFieldInfoFunc: func(baseType goast.Expr, fieldName, packagePath, filePath string) *inspector_dto.FieldInfo {
-//	        return &inspector_dto.FieldInfo{Name: "ID", TypeString: "int"}
-//	    },
-//	}
+// MockTypeQuerier lets tests override type lookups with function fields.
 type MockTypeQuerier struct {
 	// ResolveExprToNamedTypeFunc is called by ResolveExprToNamedType when set.
-	ResolveExprToNamedTypeFunc func(expression goast.Expr, importerPackagePath, importerFilePath string) (*inspector_dto.Type, string)
+	ResolveExprToNamedTypeFunc func(ctx context.Context, expression goast.Expr, importerPackagePath, importerFilePath string) (*inspector_dto.Type, string)
 
 	// LookupNamedFunc is called by LookupNamed when set.
-	LookupNamedFunc func(packagePath, typeName string) *inspector_dto.Type
+	LookupNamedFunc func(ctx context.Context, packagePath, typeName string) *inspector_dto.Type
 
 	// LookupCanonicalFunc is called by LookupCanonical when set.
-	LookupCanonicalFunc func(canonical string) *inspector_dto.Type
+	LookupCanonicalFunc func(ctx context.Context, canonical string) *inspector_dto.Type
 
 	// ResolveCanonicalNamedTypeFunc is called by ResolveCanonicalNamedType when set.
-	ResolveCanonicalNamedTypeFunc func(expression goast.Expr, canonical string) (*inspector_dto.Type, string, bool)
+	ResolveCanonicalNamedTypeFunc func(ctx context.Context, expression goast.Expr, canonical string) (*inspector_dto.Type, string, bool)
 
 	// ResolveCanonicalUnderlyingASTFunc is called by ResolveCanonicalUnderlyingAST when set.
-	ResolveCanonicalUnderlyingASTFunc func(expression goast.Expr, canonical string) (goast.Expr, bool)
+	ResolveCanonicalUnderlyingASTFunc func(ctx context.Context, expression goast.Expr, canonical string) (goast.Expr, bool)
 
 	// ResolveCanonicalUnderlyingASTWithContextFunc is called by
 	// ResolveCanonicalUnderlyingASTWithContext when set.
-	ResolveCanonicalUnderlyingASTWithContextFunc func(expression goast.Expr, canonical, importerFilePath string) (goast.Expr, string, bool)
+	ResolveCanonicalUnderlyingASTWithContextFunc func(ctx context.Context, expression goast.Expr, canonical, importerFilePath string) (goast.Expr, string, bool)
 
 	// FindMethodInfoCanonicalFunc is called by FindMethodInfoCanonical when set. When nil,
 	// FindMethodInfoCanonical delegates to FindMethodInfo.
@@ -65,7 +56,7 @@ type MockTypeQuerier struct {
 	FindMethodSignatureCanonicalFunc func(ctx context.Context, baseType goast.Expr, canonical, methodName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature
 
 	// CanonicalTypeStringOfFunc is called by CanonicalTypeStringOf when set.
-	CanonicalTypeStringOfFunc func(expression goast.Expr, importerPackagePath, importerFilePath string) string
+	CanonicalTypeStringOfFunc func(ctx context.Context, expression goast.Expr, importerPackagePath, importerFilePath string) string
 
 	// FindFieldInfoCanonicalFunc is called by FindFieldInfoCanonical when set. When nil,
 	// FindFieldInfoCanonical delegates to FindFieldInfo.
@@ -84,13 +75,13 @@ type MockTypeQuerier struct {
 	ResolveToUnderlyingASTWithContextFunc func(ctx context.Context, typeExpr goast.Expr, currentFilePath string) (goast.Expr, string)
 
 	// GetAllSymbolsFunc is the mock implementation for GetAllSymbols.
-	GetAllSymbolsFunc func() []inspector_dto.WorkspaceSymbol
+	GetAllSymbolsFunc func(ctx context.Context) ([]inspector_dto.WorkspaceSymbol, error)
 
 	// GetImplementationIndexFunc is called by GetImplementationIndex when set.
-	GetImplementationIndexFunc func() *ImplementationIndex
+	GetImplementationIndexFunc func(ctx context.Context) (*ImplementationIndex, error)
 
 	// GetTypeHierarchyIndexFunc is the mock function for GetTypeHierarchyIndex.
-	GetTypeHierarchyIndexFunc func() *TypeHierarchyIndex
+	GetTypeHierarchyIndexFunc func(ctx context.Context) (*TypeHierarchyIndex, error)
 
 	// FindFieldInfoFunc is called by FindFieldInfo when set; returns field metadata for the
 	// given base type and field name.
@@ -100,14 +91,14 @@ type MockTypeQuerier struct {
 	FindFieldTypeFunc func(ctx context.Context, baseType goast.Expr, fieldName, importerPackagePath, importerFilePath string) goast.Expr
 
 	// FindFuncSignatureFunc is called by FindFuncSignature when set; returns nil otherwise.
-	FindFuncSignatureFunc func(pkgAlias, functionName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature
+	FindFuncSignatureFunc func(ctx context.Context, pkgAlias, functionName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature
 
 	// FindFuncReturnTypeFunc is called by FindFuncReturnType to resolve a function's return
 	// type; nil means return nil.
-	FindFuncReturnTypeFunc func(pkgAlias, functionName, importerPackagePath, importerFilePath string) goast.Expr
+	FindFuncReturnTypeFunc func(ctx context.Context, pkgAlias, functionName, importerPackagePath, importerFilePath string) goast.Expr
 
 	// FindFuncInfoFunc is called by FindFuncInfo to look up function metadata.
-	FindFuncInfoFunc func(pkgAlias, functionName, importerPackagePath, importerFilePath string) *inspector_dto.Function
+	FindFuncInfoFunc func(ctx context.Context, pkgAlias, functionName, importerPackagePath, importerFilePath string) *inspector_dto.Function
 
 	// FindMethodSignatureFunc is called by FindMethodSignature when set.
 	FindMethodSignatureFunc func(ctx context.Context, baseType goast.Expr, methodName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature
@@ -120,23 +111,26 @@ type MockTypeQuerier struct {
 	FindMethodInfoFunc func(ctx context.Context, baseType goast.Expr, methodName, importerPackagePath, importerFilePath string) *inspector_dto.Method
 
 	// ResolvePackageAliasFunc is called by ResolvePackageAlias when set.
-	ResolvePackageAliasFunc func(aliasToResolve, importerPackagePath, importerFilePath string) string
+	ResolvePackageAliasFunc func(ctx context.Context, aliasToResolve, importerPackagePath, importerFilePath string) string
 
 	// FindPackageVariableFunc is the mock implementation for FindPackageVariable.
-	FindPackageVariableFunc func(pkgAlias, varName, importerPackagePath, importerFilePath string) *inspector_dto.Variable
+	FindPackageVariableFunc func(ctx context.Context, pkgAlias, varName, importerPackagePath, importerFilePath string) *inspector_dto.Variable
 
 	// FindPackageVariableTypeFunc is called by FindPackageVariableType when set.
-	FindPackageVariableTypeFunc func(pkgAlias, varName, importerPackagePath, importerFilePath string) string
+	FindPackageVariableTypeFunc func(ctx context.Context, pkgAlias, varName, importerPackagePath, importerFilePath string) string
 
-	// GetAllPackagesFunc is called by GetAllPackages when set; returns all packages.
+	// GetAllPackagesFunc supplies packages for lookups or nil when no packages are
+	// available.
+	//
+	// Returns map[string]*inspector_dto.Package which maps import paths to packages.
 	GetAllPackagesFunc func() map[string]*inspector_dto.Package
 
 	// FindRenderReturnTypeFunc is the mock implementation for FindRenderReturnType.
-	FindRenderReturnTypeFunc func(componentPackagePath, componentFilePath string) goast.Expr
+	FindRenderReturnTypeFunc func(ctx context.Context, componentPackagePath, componentFilePath string) goast.Expr
 
 	// GetImportsForFileFunc is called by GetImportsForFile to return the import map for a
 	// file; nil uses an empty map.
-	GetImportsForFileFunc func(importerPackagePath, importerFilePath string) map[string]string
+	GetImportsForFileFunc func(ctx context.Context, importerPackagePath, importerFilePath string) map[string]string
 
 	// FindPropsTypeFunc is called by FindPropsType to look up the Props type expression for
 	// a given file path; nil means return nil.
@@ -147,14 +141,14 @@ type MockTypeQuerier struct {
 
 	// FindFileWithImportAliasFunc is called by FindFileWithImportAlias to find a file using
 	// the given import alias; nil uses default behaviour.
-	FindFileWithImportAliasFunc func(packagePath, alias, canonicalPath string) string
+	FindFileWithImportAliasFunc func(ctx context.Context, packagePath, alias, canonicalPath string) string
 
 	// FindPackagePathForTypeDTOFunc is the mock implementation for
 	// FindPackagePathForTypeDTO; nil uses the default empty string return.
 	FindPackagePathForTypeDTOFunc func(target *inspector_dto.Type) string
 
 	// DebugFunc is called by Debug when set; nil means Debug returns nil.
-	DebugFunc func(importerPackagePath, importerFilePath string) []string
+	DebugFunc func(ctx context.Context, importerPackagePath, importerFilePath string) []string
 
 	// PackagePathForFileFunc provides a custom implementation for PackagePathForFile;
 	// returns "" if nil.
@@ -162,13 +156,13 @@ type MockTypeQuerier struct {
 
 	// GetFilesForPackageFunc is called by GetFilesForPackage to return file paths for a
 	// package; nil means GetFilesForPackage returns nil.
-	GetFilesForPackageFunc func(packagePath string) []string
+	GetFilesForPackageFunc func(ctx context.Context, packagePath string) []string
 
 	// DebugDTOFunc is called by DebugDTO when set; nil uses the default behaviour.
-	DebugDTOFunc func() map[string][]string
+	DebugDTOFunc func(ctx context.Context) map[string][]string
 
 	// DebugPackageDTOFunc is called when DebugPackageDTO is invoked; nil returns nil.
-	DebugPackageDTOFunc func(packagePath string) []string
+	DebugPackageDTOFunc func(ctx context.Context, packagePath string) []string
 }
 
 // ResolveExprToNamedType delegates to ResolveExprToNamedTypeFunc if set, otherwise
@@ -180,9 +174,9 @@ type MockTypeQuerier struct {
 //
 // Returns *inspector_dto.Type which is the resolved named type, or nil.
 // Returns string which is the type name, or empty if not resolved.
-func (m *MockTypeQuerier) ResolveExprToNamedType(expression goast.Expr, importerPackagePath, importerFilePath string) (*inspector_dto.Type, string) {
+func (m *MockTypeQuerier) ResolveExprToNamedType(ctx context.Context, expression goast.Expr, importerPackagePath, importerFilePath string) (*inspector_dto.Type, string) {
 	if m.ResolveExprToNamedTypeFunc != nil {
-		return m.ResolveExprToNamedTypeFunc(expression, importerPackagePath, importerFilePath)
+		return m.ResolveExprToNamedTypeFunc(ctx, expression, importerPackagePath, importerFilePath)
 	}
 	return nil, ""
 }
@@ -193,9 +187,9 @@ func (m *MockTypeQuerier) ResolveExprToNamedType(expression goast.Expr, importer
 // Takes typeName (string) which is the type's name.
 //
 // Returns *inspector_dto.Type which is the declared type, or nil.
-func (m *MockTypeQuerier) LookupNamed(packagePath, typeName string) *inspector_dto.Type {
+func (m *MockTypeQuerier) LookupNamed(ctx context.Context, packagePath, typeName string) *inspector_dto.Type {
 	if m.LookupNamedFunc != nil {
-		return m.LookupNamedFunc(packagePath, typeName)
+		return m.LookupNamedFunc(ctx, packagePath, typeName)
 	}
 	return nil
 }
@@ -205,9 +199,9 @@ func (m *MockTypeQuerier) LookupNamed(packagePath, typeName string) *inspector_d
 // Takes canonical (string) which is a canonical type string.
 //
 // Returns *inspector_dto.Type which is the declared type, or nil.
-func (m *MockTypeQuerier) LookupCanonical(canonical string) *inspector_dto.Type {
+func (m *MockTypeQuerier) LookupCanonical(ctx context.Context, canonical string) *inspector_dto.Type {
 	if m.LookupCanonicalFunc != nil {
-		return m.LookupCanonicalFunc(canonical)
+		return m.LookupCanonicalFunc(ctx, canonical)
 	}
 	return nil
 }
@@ -261,11 +255,11 @@ func (m *MockTypeQuerier) ResolveToUnderlyingASTWithContext(ctx context.Context,
 //
 // Returns []inspector_dto.WorkspaceSymbol which contains all workspace symbols, or nil if
 // GetAllSymbolsFunc is not set.
-func (m *MockTypeQuerier) GetAllSymbols() []inspector_dto.WorkspaceSymbol {
+func (m *MockTypeQuerier) GetAllSymbols(ctx context.Context) ([]inspector_dto.WorkspaceSymbol, error) {
 	if m.GetAllSymbolsFunc != nil {
-		return m.GetAllSymbolsFunc()
+		return m.GetAllSymbolsFunc(ctx)
 	}
-	return nil
+	return nil, nil
 }
 
 // GetImplementationIndex delegates to GetImplementationIndexFunc if set, otherwise
@@ -273,22 +267,22 @@ func (m *MockTypeQuerier) GetAllSymbols() []inspector_dto.WorkspaceSymbol {
 //
 // Returns *ImplementationIndex which provides the implementation index, or nil if no
 // function is configured.
-func (m *MockTypeQuerier) GetImplementationIndex() *ImplementationIndex {
+func (m *MockTypeQuerier) GetImplementationIndex(ctx context.Context) (*ImplementationIndex, error) {
 	if m.GetImplementationIndexFunc != nil {
-		return m.GetImplementationIndexFunc()
+		return m.GetImplementationIndexFunc(ctx)
 	}
-	return nil
+	return nil, nil
 }
 
 // GetTypeHierarchyIndex delegates to GetTypeHierarchyIndexFunc if set, otherwise returns
 // nil.
 //
 // Returns *TypeHierarchyIndex which is the type hierarchy index, or nil.
-func (m *MockTypeQuerier) GetTypeHierarchyIndex() *TypeHierarchyIndex {
+func (m *MockTypeQuerier) GetTypeHierarchyIndex(ctx context.Context) (*TypeHierarchyIndex, error) {
 	if m.GetTypeHierarchyIndexFunc != nil {
-		return m.GetTypeHierarchyIndexFunc()
+		return m.GetTypeHierarchyIndexFunc(ctx)
 	}
-	return nil
+	return nil, nil
 }
 
 // FindFieldInfo delegates to FindFieldInfoFunc if set, otherwise returns nil.
@@ -331,9 +325,9 @@ func (m *MockTypeQuerier) FindFieldType(ctx context.Context, baseType goast.Expr
 //
 // Returns *inspector_dto.FunctionSignature which is the function signature, or nil if
 // FindFuncSignatureFunc is not set.
-func (m *MockTypeQuerier) FindFuncSignature(pkgAlias, functionName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature {
+func (m *MockTypeQuerier) FindFuncSignature(ctx context.Context, pkgAlias, functionName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature {
 	if m.FindFuncSignatureFunc != nil {
-		return m.FindFuncSignatureFunc(pkgAlias, functionName, importerPackagePath, importerFilePath)
+		return m.FindFuncSignatureFunc(ctx, pkgAlias, functionName, importerPackagePath, importerFilePath)
 	}
 	return nil
 }
@@ -346,9 +340,9 @@ func (m *MockTypeQuerier) FindFuncSignature(pkgAlias, functionName, importerPack
 // Takes importerFilePath (string) which specifies the importing file path.
 //
 // Returns goast.Expr which is the return type expression, or nil if not found.
-func (m *MockTypeQuerier) FindFuncReturnType(pkgAlias, functionName, importerPackagePath, importerFilePath string) goast.Expr {
+func (m *MockTypeQuerier) FindFuncReturnType(ctx context.Context, pkgAlias, functionName, importerPackagePath, importerFilePath string) goast.Expr {
 	if m.FindFuncReturnTypeFunc != nil {
-		return m.FindFuncReturnTypeFunc(pkgAlias, functionName, importerPackagePath, importerFilePath)
+		return m.FindFuncReturnTypeFunc(ctx, pkgAlias, functionName, importerPackagePath, importerFilePath)
 	}
 	return nil
 }
@@ -362,9 +356,9 @@ func (m *MockTypeQuerier) FindFuncReturnType(pkgAlias, functionName, importerPac
 //
 // Returns *inspector_dto.Function which contains the function information, or nil if
 // FindFuncInfoFunc is not set.
-func (m *MockTypeQuerier) FindFuncInfo(pkgAlias, functionName, importerPackagePath, importerFilePath string) *inspector_dto.Function {
+func (m *MockTypeQuerier) FindFuncInfo(ctx context.Context, pkgAlias, functionName, importerPackagePath, importerFilePath string) *inspector_dto.Function {
 	if m.FindFuncInfoFunc != nil {
-		return m.FindFuncInfoFunc(pkgAlias, functionName, importerPackagePath, importerFilePath)
+		return m.FindFuncInfoFunc(ctx, pkgAlias, functionName, importerPackagePath, importerFilePath)
 	}
 	return nil
 }
@@ -425,9 +419,9 @@ func (m *MockTypeQuerier) FindMethodInfo(ctx context.Context, baseType goast.Exp
 // Takes importerFilePath (string) which is the file path of the importer.
 //
 // Returns string which is the resolved package path, or empty if not found.
-func (m *MockTypeQuerier) ResolvePackageAlias(aliasToResolve, importerPackagePath, importerFilePath string) string {
+func (m *MockTypeQuerier) ResolvePackageAlias(ctx context.Context, aliasToResolve, importerPackagePath, importerFilePath string) string {
 	if m.ResolvePackageAliasFunc != nil {
-		return m.ResolvePackageAliasFunc(aliasToResolve, importerPackagePath, importerFilePath)
+		return m.ResolvePackageAliasFunc(ctx, aliasToResolve, importerPackagePath, importerFilePath)
 	}
 	return ""
 }
@@ -441,9 +435,9 @@ func (m *MockTypeQuerier) ResolvePackageAlias(aliasToResolve, importerPackagePat
 //
 // Returns *inspector_dto.Variable which is the found variable, or nil if
 // FindPackageVariableFunc is not set or the variable is not found.
-func (m *MockTypeQuerier) FindPackageVariable(pkgAlias, varName, importerPackagePath, importerFilePath string) *inspector_dto.Variable {
+func (m *MockTypeQuerier) FindPackageVariable(ctx context.Context, pkgAlias, varName, importerPackagePath, importerFilePath string) *inspector_dto.Variable {
 	if m.FindPackageVariableFunc != nil {
-		return m.FindPackageVariableFunc(pkgAlias, varName, importerPackagePath, importerFilePath)
+		return m.FindPackageVariableFunc(ctx, pkgAlias, varName, importerPackagePath, importerFilePath)
 	}
 	return nil
 }
@@ -457,22 +451,45 @@ func (m *MockTypeQuerier) FindPackageVariable(pkgAlias, varName, importerPackage
 // Takes importerFilePath (string) which specifies the importing file path.
 //
 // Returns string which is the variable type, or empty if not found.
-func (m *MockTypeQuerier) FindPackageVariableType(pkgAlias, varName, importerPackagePath, importerFilePath string) string {
+func (m *MockTypeQuerier) FindPackageVariableType(ctx context.Context, pkgAlias, varName, importerPackagePath, importerFilePath string) string {
 	if m.FindPackageVariableTypeFunc != nil {
-		return m.FindPackageVariableTypeFunc(pkgAlias, varName, importerPackagePath, importerFilePath)
+		return m.FindPackageVariableTypeFunc(ctx, pkgAlias, varName, importerPackagePath, importerFilePath)
 	}
 	return ""
 }
 
-// GetAllPackages delegates to GetAllPackagesFunc if set, otherwise returns an empty map.
+// LookupPackage returns the package at an import path from GetAllPackagesFunc.
 //
-// Returns map[string]*inspector_dto.Package which contains all known packages keyed by
-// their import path.
-func (m *MockTypeQuerier) GetAllPackages() map[string]*inspector_dto.Package {
-	if m.GetAllPackagesFunc != nil {
-		return m.GetAllPackagesFunc()
+// Takes packagePath (string) which is the import path.
+//
+// Returns *inspector_dto.Package which is the package.
+// Returns bool which is false when the mock has no non-nil package at the path.
+func (m *MockTypeQuerier) LookupPackage(_ context.Context, packagePath string) (*inspector_dto.Package, bool) {
+	pkg, found := m.mockPackages()[packagePath]
+	if !found || pkg == nil {
+		return nil, false
 	}
-	return map[string]*inspector_dto.Package{}
+	return pkg, true
+}
+
+// FindPackageDefiningType finds the smallest import path matching both names.
+//
+// Takes packageName (string) which is the package name to match.
+// Takes typeName (string) which is the type the package must declare.
+//
+// Returns string which is the matching import path.
+// Returns bool which is false when no package matches.
+func (m *MockTypeQuerier) FindPackageDefiningType(ctx context.Context, packageName, typeName string) (string, bool) {
+	return findPackageDefiningType(ctx, newLayerPackageSet(m.mockPackages()), packageName, typeName)
+}
+
+// PackagesDeclaringType yields the import paths and names of packages declaring a type.
+//
+// Takes typeName (string) which is the type the package must declare.
+//
+// Returns iter.Seq2[string, string] which yields import paths and package names.
+func (m *MockTypeQuerier) PackagesDeclaringType(typeName string) iter.Seq2[string, string] {
+	return packagesDeclaringType(newLayerPackageSet(m.mockPackages()), typeName)
 }
 
 // FindRenderReturnType delegates to FindRenderReturnTypeFunc if set, otherwise returns
@@ -483,9 +500,9 @@ func (m *MockTypeQuerier) GetAllPackages() map[string]*inspector_dto.Package {
 //
 // Returns goast.Expr which is the render return type expression, or nil if
 // FindRenderReturnTypeFunc is not set.
-func (m *MockTypeQuerier) FindRenderReturnType(componentPackagePath, componentFilePath string) goast.Expr {
+func (m *MockTypeQuerier) FindRenderReturnType(ctx context.Context, componentPackagePath, componentFilePath string) goast.Expr {
 	if m.FindRenderReturnTypeFunc != nil {
-		return m.FindRenderReturnTypeFunc(componentPackagePath, componentFilePath)
+		return m.FindRenderReturnTypeFunc(ctx, componentPackagePath, componentFilePath)
 	}
 	return nil
 }
@@ -497,9 +514,9 @@ func (m *MockTypeQuerier) FindRenderReturnType(componentPackagePath, componentFi
 // Takes importerFilePath (string) which specifies the file path to query.
 //
 // Returns map[string]string which maps import aliases to their package paths.
-func (m *MockTypeQuerier) GetImportsForFile(importerPackagePath, importerFilePath string) map[string]string {
+func (m *MockTypeQuerier) GetImportsForFile(ctx context.Context, importerPackagePath, importerFilePath string) map[string]string {
 	if m.GetImportsForFileFunc != nil {
-		return m.GetImportsForFileFunc(importerPackagePath, importerFilePath)
+		return m.GetImportsForFileFunc(ctx, importerPackagePath, importerFilePath)
 	}
 	return map[string]string{}
 }
@@ -540,9 +557,9 @@ func (m *MockTypeQuerier) GetAllFieldsAndMethods(ctx context.Context, baseType g
 // Takes canonicalPath (string) which specifies the canonical import path.
 //
 // Returns string which is the file path, or empty if not found.
-func (m *MockTypeQuerier) FindFileWithImportAlias(packagePath, alias, canonicalPath string) string {
+func (m *MockTypeQuerier) FindFileWithImportAlias(ctx context.Context, packagePath, alias, canonicalPath string) string {
 	if m.FindFileWithImportAliasFunc != nil {
-		return m.FindFileWithImportAliasFunc(packagePath, alias, canonicalPath)
+		return m.FindFileWithImportAliasFunc(ctx, packagePath, alias, canonicalPath)
 	}
 	return ""
 }
@@ -566,9 +583,9 @@ func (m *MockTypeQuerier) FindPackagePathForTypeDTO(target *inspector_dto.Type) 
 // Takes importerFilePath (string) which specifies the file path of the importer.
 //
 // Returns []string which contains debug information, or nil if DebugFunc is not set.
-func (m *MockTypeQuerier) Debug(importerPackagePath, importerFilePath string) []string {
+func (m *MockTypeQuerier) Debug(ctx context.Context, importerPackagePath, importerFilePath string) []string {
 	if m.DebugFunc != nil {
-		return m.DebugFunc(importerPackagePath, importerFilePath)
+		return m.DebugFunc(ctx, importerPackagePath, importerFilePath)
 	}
 	return nil
 }
@@ -591,9 +608,9 @@ func (m *MockTypeQuerier) PackagePathForFile(filePath string) string {
 // Takes packagePath (string) which specifies the package import path.
 //
 // Returns []string which contains the file paths for the package.
-func (m *MockTypeQuerier) GetFilesForPackage(packagePath string) []string {
+func (m *MockTypeQuerier) GetFilesForPackage(ctx context.Context, packagePath string) []string {
 	if m.GetFilesForPackageFunc != nil {
-		return m.GetFilesForPackageFunc(packagePath)
+		return m.GetFilesForPackageFunc(ctx, packagePath)
 	}
 	return nil
 }
@@ -602,9 +619,9 @@ func (m *MockTypeQuerier) GetFilesForPackage(packagePath string) []string {
 //
 // Returns map[string][]string which contains debug information, or nil if DebugDTOFunc is
 // not set.
-func (m *MockTypeQuerier) DebugDTO() map[string][]string {
+func (m *MockTypeQuerier) DebugDTO(ctx context.Context) map[string][]string {
 	if m.DebugDTOFunc != nil {
-		return m.DebugDTOFunc()
+		return m.DebugDTOFunc(ctx)
 	}
 	return nil
 }
@@ -614,9 +631,19 @@ func (m *MockTypeQuerier) DebugDTO() map[string][]string {
 // Takes packagePath (string) which specifies the package path to debug.
 //
 // Returns []string which contains the debug information for the package.
-func (m *MockTypeQuerier) DebugPackageDTO(packagePath string) []string {
+func (m *MockTypeQuerier) DebugPackageDTO(ctx context.Context, packagePath string) []string {
 	if m.DebugPackageDTOFunc != nil {
-		return m.DebugPackageDTOFunc(packagePath)
+		return m.DebugPackageDTOFunc(ctx, packagePath)
 	}
 	return nil
+}
+
+// mockPackages returns the packages GetAllPackagesFunc supplies, or an empty map.
+//
+// Returns map[string]*inspector_dto.Package which holds the mock's packages.
+func (m *MockTypeQuerier) mockPackages() map[string]*inspector_dto.Package {
+	if m.GetAllPackagesFunc != nil {
+		return m.GetAllPackagesFunc()
+	}
+	return map[string]*inspector_dto.Package{}
 }

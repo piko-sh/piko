@@ -172,8 +172,8 @@ test_idea() {
     ./gradlew test
 }
 
-# Packages to exclude from coverage (non-Go files, vendored, generated).
-COVERAGE_EXCLUDE_PATTERN='(render_templates|esbuild|/schema$|_schema$|_schema_gen|/gen$|/gen/|/db$|_db$|/symbols$|_test/|/testutil|_mock$|_mock/|^piko\.sh/piko/tests/|/clitest$|/apitest$|/pikotest|_dal/mock)'
+# Package patterns excluded from coverage, including generated code and test helpers.
+COVERAGE_EXCLUDE_PATTERN='(render_templates|esbuild|/schema$|_schema$|_pwk$|/gen$|/gen/|/db$|_db$|/symbols$|_test/|/testutil|_mock$|_mock/|^piko\.sh/piko/tests/|/clitest$|/apitest$|/pikotest|_dal/mock)'
 
 # deduplicate_coverage_profile merges duplicate blocks in a coverage profile.
 #
@@ -590,7 +590,8 @@ Usage: $(basename "$0") <command>
 Commands:
     quick                Run Go unit tests with quiet output (default)
     sum                  Run Go unit tests with gotestsum (better output)
-    go                   Run all Go tests including integration
+    go                   Run all Go unit tests
+    integration          Run Go integration tests
     frontend             Run frontend/core vitest tests
     vscode               Run VSCode plugin vitest tests
     idea                 Run IntelliJ plugin gradle tests

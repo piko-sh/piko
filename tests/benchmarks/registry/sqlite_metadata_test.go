@@ -300,7 +300,8 @@ func seedBenchmarkDataWithID(t testing.TB, dbConn *sql.DB, q *registry_db.Querie
 		})
 	}
 
-	fbsData := registry_schema.BuildArtefactMeta(art)
+	payload, err := registry_schema.EncodeArtefactMeta(art)
+	require.NoError(t, err)
 
 	tx, err := dbConn.BeginTx(t.Context(), nil)
 	require.NoError(t, err)
@@ -312,7 +313,7 @@ func seedBenchmarkDataWithID(t testing.TB, dbConn *sql.DB, q *registry_db.Querie
 		SourcePath: art.SourcePath,
 		CreatedAt:  art.CreatedAt.Unix(),
 		UpdatedAt:  art.UpdatedAt.Unix(),
-		DataFbs:    fbsData,
+		DataPwk:    payload,
 	})
 	require.NoError(t, err)
 
@@ -342,14 +343,14 @@ func seedBenchmarkDataWithID(t testing.TB, dbConn *sql.DB, q *registry_db.Querie
 
 	for i := range art.DesiredProfiles {
 		np := &art.DesiredProfiles[i]
-		err := qtx.InsertDesiredProfile(context.Background(), registry_db.InsertDesiredProfileParams{
+		profileSettings, err := registry_schema.EncodeProfileSettings(&np.Profile)
+		require.NoError(t, err)
+		err = qtx.InsertDesiredProfile(context.Background(), registry_db.InsertDesiredProfileParams{
 			ArtefactID:     art.ID,
 			Name:           np.Name,
 			CapabilityName: np.Profile.CapabilityName,
 			Priority:       string(np.Profile.Priority),
-			ParamsJSON:     "{}",
-			TagsJSON:       "{}",
-			DependsOnJSON:  "[\"source\"]",
+			ProfilePwk:     profileSettings,
 		})
 		require.NoError(t, err)
 	}

@@ -383,16 +383,16 @@ func PopulateRootContext(ctx context.Context, analysisContext *AnalysisContext, 
 // formatting functions (F, LF), Go built-in functions (len, cap, append, min, max), and
 // type conversion functions (string, int, float, bool, and others).
 //
-// Takes ctx (*AnalysisContext) which provides the symbol table to populate.
+// Takes analysisContext (*AnalysisContext) which provides the symbol table to populate.
 // Takes typeResolver (*TypeResolver) which resolves types for the defined symbols.
-func defineGlobalSymbols(ctx *AnalysisContext, typeResolver *TypeResolver) {
+func defineGlobalSymbols(ctx context.Context, analysisContext *AnalysisContext, typeResolver *TypeResolver) {
 	requestTypeExpr := &goast.StarExpr{X: &goast.SelectorExpr{X: goast.NewIdent(pikoFacadeAlias), Sel: goast.NewIdent(requestDataStruct)}}
-	requestTypeInfo := typeResolver.newSourceTypeInfo(ctx, requestTypeExpr)
-	ctx.Symbols.Define(Symbol{Name: "request", CodeGenVarName: requestParamName, TypeInfo: requestTypeInfo, SourceInvocationKey: ""})
-	ctx.Symbols.Define(Symbol{Name: "req", CodeGenVarName: requestParamName, TypeInfo: requestTypeInfo, SourceInvocationKey: ""})
-	ctx.Symbols.Define(Symbol{Name: requestParamName, CodeGenVarName: requestParamName, TypeInfo: requestTypeInfo, SourceInvocationKey: ""})
+	requestTypeInfo := typeResolver.newSourceTypeInfo(ctx, analysisContext, requestTypeExpr)
+	analysisContext.Symbols.Define(Symbol{Name: "request", CodeGenVarName: requestParamName, TypeInfo: requestTypeInfo, SourceInvocationKey: ""})
+	analysisContext.Symbols.Define(Symbol{Name: "req", CodeGenVarName: requestParamName, TypeInfo: requestTypeInfo, SourceInvocationKey: ""})
+	analysisContext.Symbols.Define(Symbol{Name: requestParamName, CodeGenVarName: requestParamName, TypeInfo: requestTypeInfo, SourceInvocationKey: ""})
 
-	imports := typeResolver.inspector.GetImportsForFile(ctx.CurrentGoFullPackagePath, ctx.CurrentGoSourcePath)
+	imports := typeResolver.inspector.GetImportsForFile(ctx, analysisContext.CurrentGoFullPackagePath, analysisContext.CurrentGoSourcePath)
 	templaterDtoCanonicalPath := imports[pikoFacadeAlias]
 
 	translationFuncTypeInfo := &ast_domain.ResolvedTypeInfo{
@@ -407,17 +407,17 @@ func defineGlobalSymbols(ctx *AnalysisContext, typeResolver *TypeResolver) {
 		UnderlyingTypeString:    "",
 	}
 
-	ctx.Symbols.Define(Symbol{Name: "T", CodeGenVarName: "r.T", TypeInfo: translationFuncTypeInfo, SourceInvocationKey: ""})
-	ctx.Symbols.Define(Symbol{Name: "LT", CodeGenVarName: "r.LT", TypeInfo: translationFuncTypeInfo, SourceInvocationKey: ""})
-	ctx.Symbols.Define(Symbol{Name: "LF", CodeGenVarName: "r.LF", TypeInfo: translationFuncTypeInfo, SourceInvocationKey: ""})
+	analysisContext.Symbols.Define(Symbol{Name: "T", CodeGenVarName: "r.T", TypeInfo: translationFuncTypeInfo, SourceInvocationKey: ""})
+	analysisContext.Symbols.Define(Symbol{Name: "LT", CodeGenVarName: "r.LT", TypeInfo: translationFuncTypeInfo, SourceInvocationKey: ""})
+	analysisContext.Symbols.Define(Symbol{Name: "LF", CodeGenVarName: "r.LF", TypeInfo: translationFuncTypeInfo, SourceInvocationKey: ""})
 
 	builtInFuncTypeInfo := newSimpleTypeInfo(goast.NewIdent(typeBuiltInFunction))
-	ctx.Symbols.Define(Symbol{Name: "F", CodeGenVarName: "F", TypeInfo: builtInFuncTypeInfo, SourceInvocationKey: ""})
-	ctx.Symbols.Define(Symbol{Name: "len", CodeGenVarName: "len", TypeInfo: builtInFuncTypeInfo, SourceInvocationKey: ""})
-	ctx.Symbols.Define(Symbol{Name: "cap", CodeGenVarName: "cap", TypeInfo: builtInFuncTypeInfo, SourceInvocationKey: ""})
-	ctx.Symbols.Define(Symbol{Name: "append", CodeGenVarName: "append", TypeInfo: builtInFuncTypeInfo, SourceInvocationKey: ""})
-	ctx.Symbols.Define(Symbol{Name: "min", CodeGenVarName: "min", TypeInfo: builtInFuncTypeInfo, SourceInvocationKey: ""})
-	ctx.Symbols.Define(Symbol{Name: "max", CodeGenVarName: "max", TypeInfo: builtInFuncTypeInfo, SourceInvocationKey: ""})
+	analysisContext.Symbols.Define(Symbol{Name: "F", CodeGenVarName: "F", TypeInfo: builtInFuncTypeInfo, SourceInvocationKey: ""})
+	analysisContext.Symbols.Define(Symbol{Name: "len", CodeGenVarName: "len", TypeInfo: builtInFuncTypeInfo, SourceInvocationKey: ""})
+	analysisContext.Symbols.Define(Symbol{Name: "cap", CodeGenVarName: "cap", TypeInfo: builtInFuncTypeInfo, SourceInvocationKey: ""})
+	analysisContext.Symbols.Define(Symbol{Name: "append", CodeGenVarName: "append", TypeInfo: builtInFuncTypeInfo, SourceInvocationKey: ""})
+	analysisContext.Symbols.Define(Symbol{Name: "min", CodeGenVarName: "min", TypeInfo: builtInFuncTypeInfo, SourceInvocationKey: ""})
+	analysisContext.Symbols.Define(Symbol{Name: "max", CodeGenVarName: "max", TypeInfo: builtInFuncTypeInfo, SourceInvocationKey: ""})
 
 	coercionFunctions := []string{
 		"string", "int", "int64", "int32", "int16",
@@ -425,7 +425,7 @@ func defineGlobalSymbols(ctx *AnalysisContext, typeResolver *TypeResolver) {
 		"bool", "decimal", "bigint",
 	}
 	for _, name := range coercionFunctions {
-		ctx.Symbols.Define(Symbol{Name: name, CodeGenVarName: name, TypeInfo: builtInFuncTypeInfo, SourceInvocationKey: ""})
+		analysisContext.Symbols.Define(Symbol{Name: name, CodeGenVarName: name, TypeInfo: builtInFuncTypeInfo, SourceInvocationKey: ""})
 	}
 }
 
@@ -434,7 +434,7 @@ func defineGlobalSymbols(ctx *AnalysisContext, typeResolver *TypeResolver) {
 // It defines both full names (state, props) and short aliases (s, p) in the symbol table.
 // When the component has no script, it returns without action.
 //
-// Takes ctx (*AnalysisContext) which holds the symbol table to update.
+// Takes analysisContext (*AnalysisContext) which holds the symbol table to update.
 // Takes typeResolver (*TypeResolver) which resolves type expressions to type info.
 // Takes virtualComponent (*annotator_dto.VirtualComponent) which is the component to
 // define symbols for.
@@ -442,19 +442,25 @@ func defineGlobalSymbols(ctx *AnalysisContext, typeResolver *TypeResolver) {
 // Takes propsVar (string) which is the variable name for props in code output.
 // Takes sourceInvocationKey (string) which is the invocation key for partial contexts, or
 // empty for root pages.
-func defineComponentSymbols(ctx *AnalysisContext, typeResolver *TypeResolver, virtualComponent *annotator_dto.VirtualComponent, stateVar, propsVar, sourceInvocationKey string) {
+func defineComponentSymbols(
+	ctx context.Context,
+	analysisContext *AnalysisContext,
+	typeResolver *TypeResolver,
+	virtualComponent *annotator_dto.VirtualComponent,
+	stateVar, propsVar, sourceInvocationKey string,
+) {
 	if virtualComponent.Source.Script == nil {
 		return
 	}
 	if virtualComponent.Source.Script.RenderReturnTypeExpression != nil {
-		stateTypeInfo := typeResolver.newSourceTypeInfo(ctx, virtualComponent.Source.Script.RenderReturnTypeExpression)
-		ctx.Symbols.Define(Symbol{Name: "state", CodeGenVarName: stateVar, TypeInfo: stateTypeInfo, SourceInvocationKey: sourceInvocationKey})
-		ctx.Symbols.Define(Symbol{Name: "s", CodeGenVarName: stateVar, TypeInfo: stateTypeInfo, SourceInvocationKey: sourceInvocationKey})
+		stateTypeInfo := typeResolver.newSourceTypeInfo(ctx, analysisContext, virtualComponent.Source.Script.RenderReturnTypeExpression)
+		analysisContext.Symbols.Define(Symbol{Name: "state", CodeGenVarName: stateVar, TypeInfo: stateTypeInfo, SourceInvocationKey: sourceInvocationKey})
+		analysisContext.Symbols.Define(Symbol{Name: "s", CodeGenVarName: stateVar, TypeInfo: stateTypeInfo, SourceInvocationKey: sourceInvocationKey})
 	}
 	if virtualComponent.Source.Script.PropsTypeExpression != nil {
-		propsTypeInfo := typeResolver.newSourceTypeInfo(ctx, virtualComponent.Source.Script.PropsTypeExpression)
-		ctx.Symbols.Define(Symbol{Name: "props", CodeGenVarName: propsVar, TypeInfo: propsTypeInfo, SourceInvocationKey: sourceInvocationKey})
-		ctx.Symbols.Define(Symbol{Name: "p", CodeGenVarName: propsVar, TypeInfo: propsTypeInfo, SourceInvocationKey: sourceInvocationKey})
+		propsTypeInfo := typeResolver.newSourceTypeInfo(ctx, analysisContext, virtualComponent.Source.Script.PropsTypeExpression)
+		analysisContext.Symbols.Define(Symbol{Name: "props", CodeGenVarName: propsVar, TypeInfo: propsTypeInfo, SourceInvocationKey: sourceInvocationKey})
+		analysisContext.Symbols.Define(Symbol{Name: "p", CodeGenVarName: propsVar, TypeInfo: propsTypeInfo, SourceInvocationKey: sourceInvocationKey})
 	}
 }
 
@@ -712,8 +718,8 @@ func populateContext(
 ) {
 	ctx, l := logger_domain.From(ctx, log)
 	l.Trace(ctx, "[populateContext] Populating full context.", logger_domain.String("component", virtualComponent.Source.SourcePath))
-	defineGlobalSymbols(analysisContext, typeResolver)
-	defineComponentSymbols(analysisContext, typeResolver, virtualComponent, stateVar, propsVar, sourceInvocationKey)
+	defineGlobalSymbols(ctx, analysisContext, typeResolver)
+	defineComponentSymbols(ctx, analysisContext, typeResolver, virtualComponent, stateVar, propsVar, sourceInvocationKey)
 	defineAndValidateLocalFunctions(analysisContext, virtualComponent)
 }
 

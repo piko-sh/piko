@@ -1080,6 +1080,7 @@ func TestNewPackageFunctionAnnotation(t *testing.T) {
 }
 
 func TestNewResolvedTypeInfo(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	testCases := []struct {
@@ -1131,7 +1132,7 @@ func TestNewResolvedTypeInfo(t *testing.T) {
 
 			h := newTypeResolverTestHarness()
 
-			result := h.Resolver.newResolvedTypeInfo(h.Context, tc.typeExpr)
+			result := h.Resolver.newResolvedTypeInfo(ctx, h.Context, tc.typeExpr)
 
 			if tc.expectNil {
 				assert.Nil(t, result)
@@ -1154,6 +1155,7 @@ func TestNewResolvedTypeInfo(t *testing.T) {
 }
 
 func TestNewResolvedTypeInfo_FallbackToAllPackages(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	h := newTypeResolverTestHarness()
@@ -1171,7 +1173,7 @@ func TestNewResolvedTypeInfo_FallbackToAllPackages(t *testing.T) {
 		Sel: goast.NewIdent("Widget"),
 	}
 
-	result := h.Resolver.newResolvedTypeInfo(h.Context, typeExpr)
+	result := h.Resolver.newResolvedTypeInfo(ctx, h.Context, typeExpr)
 
 	require.NotNil(t, result)
 	assert.Equal(t, "mypkg", result.PackageAlias)
@@ -1506,7 +1508,7 @@ func TestResolvePackageMember(t *testing.T) {
 		t.Parallel()
 
 		h := newTypeResolverTestHarness()
-		h.Inspector.FindFuncSignatureFunc = func(packageAlias, functionName, _, _ string) *inspector_dto.FunctionSignature {
+		h.Inspector.FindFuncSignatureFunc = func(_ context.Context, packageAlias, functionName, _, _ string) *inspector_dto.FunctionSignature {
 			if packageAlias == "fmt" && functionName == "Sprintf" {
 				return &inspector_dto.FunctionSignature{
 					Params:  []string{"string", "...any"},
@@ -1532,7 +1534,7 @@ func TestResolvePackageMember(t *testing.T) {
 		t.Parallel()
 
 		h := newTypeResolverTestHarness()
-		h.Inspector.FindPackageVariableFunc = func(packageAlias, varName, _, _ string) *inspector_dto.Variable {
+		h.Inspector.FindPackageVariableFunc = func(_ context.Context, packageAlias, varName, _, _ string) *inspector_dto.Variable {
 			if packageAlias == "os" && varName == "Args" {
 				return &inspector_dto.Variable{
 					TypeString:       "[]string",
@@ -1884,7 +1886,7 @@ func TestDetermineItemTypeFromCollectionType_ExternalPackage(t *testing.T) {
 	t.Parallel()
 
 	h := newTypeResolverTestHarness()
-	h.Inspector.GetFilesForPackageFunc = func(packagePath string) []string {
+	h.Inspector.GetFilesForPackageFunc = func(_ context.Context, packagePath string) []string {
 		if packagePath == "other/pkg" {
 			return []string{"/other/file.go"}
 		}
@@ -2057,7 +2059,7 @@ func TestResolveReturnTypeCanonicalPath(t *testing.T) {
 
 	h := newTypeResolverTestHarness()
 
-	h.Inspector.ResolvePackageAliasFunc = func(aliasToResolve, importerPackagePath, importerFilePath string) string {
+	h.Inspector.ResolvePackageAliasFunc = func(_ context.Context, aliasToResolve, importerPackagePath, importerFilePath string) string {
 		if aliasToResolve == "mypkg" {
 			return "github.com/example/mypkg"
 		}
@@ -2084,7 +2086,7 @@ func TestResolveReturnTypeCanonicalPath_WithMethodInfo(t *testing.T) {
 
 	h := newTypeResolverTestHarness()
 
-	h.Inspector.ResolvePackageAliasFunc = func(aliasToResolve, importerPackagePath, importerFilePath string) string {
+	h.Inspector.ResolvePackageAliasFunc = func(_ context.Context, aliasToResolve, importerPackagePath, importerFilePath string) string {
 		if importerPackagePath == "method/pkg" && importerFilePath == "/method/file.go" {
 			return "github.com/method/pkg"
 		}
@@ -2112,6 +2114,7 @@ func TestResolveReturnTypeCanonicalPath_UnknownPackage(t *testing.T) {
 }
 
 func TestStampUnderlyingType(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	const pkgPath = "test/pkg"
@@ -2142,7 +2145,7 @@ func TestStampUnderlyingType(t *testing.T) {
 		})
 		ann := annotationFor("ResultStatus", pkgPath)
 
-		tr.stampUnderlyingType(ann)
+		tr.stampUnderlyingType(ctx, ann)
 
 		assert.Equal(t, "int", ann.ResolvedType.UnderlyingTypeString)
 	})
@@ -2154,7 +2157,7 @@ func TestStampUnderlyingType(t *testing.T) {
 		})
 		ann := annotationFor("StatusAlias", pkgPath)
 
-		tr.stampUnderlyingType(ann)
+		tr.stampUnderlyingType(ctx, ann)
 
 		assert.Empty(t, ann.ResolvedType.UnderlyingTypeString)
 	})
@@ -2164,7 +2167,7 @@ func TestStampUnderlyingType(t *testing.T) {
 		tr := newResolverWith(map[string]*inspector_dto.Type{})
 		ann := annotationFor("int", "")
 
-		tr.stampUnderlyingType(ann)
+		tr.stampUnderlyingType(ctx, ann)
 
 		assert.Empty(t, ann.ResolvedType.UnderlyingTypeString)
 	})
@@ -2174,7 +2177,7 @@ func TestStampUnderlyingType(t *testing.T) {
 		tr := newResolverWith(map[string]*inspector_dto.Type{})
 		ann := annotationFor("UnknownType", pkgPath)
 
-		tr.stampUnderlyingType(ann)
+		tr.stampUnderlyingType(ctx, ann)
 
 		assert.Empty(t, ann.ResolvedType.UnderlyingTypeString)
 	})

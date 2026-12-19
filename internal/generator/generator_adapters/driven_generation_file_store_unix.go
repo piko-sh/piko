@@ -20,12 +20,6 @@
 
 package generator_adapters
 
-import (
-	"errors"
-
-	"golang.org/x/sys/unix"
-)
-
 const (
 	// directorySyncSupported is true where a directory can be opened and synced.
 	directorySyncSupported = true
@@ -33,26 +27,3 @@ const (
 	// filePermissionsReported enables POSIX permission checks on generated files.
 	filePermissionsReported = true
 )
-
-// tryLockFile takes an exclusive lock on a file without waiting.
-//
-// Takes fd (uintptr) which is the open lock file's file descriptor.
-//
-// Returns error which is errCommitLockHeld on contention or the system error on another
-// failure.
-func tryLockFile(fd uintptr) error {
-	err := unix.Flock(int(fd), unix.LOCK_EX|unix.LOCK_NB)
-	if errors.Is(err, unix.EWOULDBLOCK) {
-		return errCommitLockHeld
-	}
-	return err
-}
-
-// unlockFile releases the lock on a file.
-//
-// Takes fd (uintptr) which is the open lock file's file descriptor.
-//
-// Returns error when the lock cannot be released.
-func unlockFile(fd uintptr) error {
-	return unix.Flock(int(fd), unix.LOCK_UN)
-}

@@ -78,7 +78,7 @@ func TestLayeredFromCacheReadsTheStoreWithoutHoldingLayerMu(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		builder.layeredFromCache(t.Context(), "key", inspector_dto.TypeBuildRequest{}, entry)
+		builder.layeredFromCache(t.Context(), "key", &inspector_dto.TypeBuildRequest{}, entry)
 	}()
 
 	<-provider.entered
@@ -254,7 +254,7 @@ func TestTypeStore_CompactsSupersededModuleSegments(t *testing.T) {
 	assert.False(t, staleAdmitted, "a superseded encoding is not admitted")
 	newest, ok := memo.get("a-new")
 	require.True(t, ok)
-	assert.Equal(t, "a-new", newest.Name)
+	assert.Equal(t, "a-new", newest.Name())
 	_, ok = memo.get("b-one")
 	assert.True(t, ok)
 	require.Len(t, provider.segments, 1, "the two segments are replaced by one compacted segment")
@@ -335,6 +335,7 @@ func TestTypeStore_LeavesDisjointModuleSegments(t *testing.T) {
 }
 
 func TestTypeStore_CompactionKeepsOnlyTheCompactedEncodingsResident(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	provider := &fakeSegmentProvider{segments: map[string]TypeStoreSegment{}}
@@ -358,7 +359,10 @@ func TestTypeStore_CompactionKeepsOnlyTheCompactedEncodingsResident(t *testing.T
 	} {
 		resident, ok := memo.get(key)
 		require.True(t, ok)
-		assert.NotSame(t, original, resident, "%s is not kept from a replaced segment", key)
+		require.NotNil(t, resident)
+		residentPackage, ok := resident.Package(ctx)
+		require.True(t, ok)
+		assert.NotSame(t, original, residentPackage, "%s is not kept from a replaced segment", key)
 	}
 	assert.Equal(t, []string{provider.readBack[0]}, slices.Sorted(maps.Keys(provider.segments)))
 	assert.Equal(t, int64(3), counters.segmentsLoaded.Load())
@@ -483,4 +487,40 @@ func TestTypeStore_CompactionDropsPackagesNoLongerInTheModule(t *testing.T) {
 			assert.ElementsMatch(t, testCase.wantMemo, slices.Collect(maps.Keys(memo.entries)))
 		})
 	}
+}
+
+func TestTypeStore_AdmitsEncodedSegmentsWithoutMaterialisingThem(t *testing.T) {
+	ctx := t.Context()
+	t.Parallel()
+	encoded := &fakeEncodedPackage{name: "fake", materialise: func() *inspector_dto.Package {
+		return &inspector_dto.Package{Path: "example.com/fake", Name: "fake"}
+	}}
+	segment := TypeStoreSegment{
+		Entry:    &inspector_dto.TypeCacheEntry{StoreKey: "store", EncoderVersion: encoderVersion},
+		Packages: []EncodedPackage{encoded},
+		Name:     "store/lazy",
+	}
+	provider := &fakeSegmentProvider{segments: map[string]TypeStoreSegment{segment.Name: segment}}
+	store := newTypeStore(&typeLayerCounters{}, newModuleEncodeMemo(16))
+	store.provider = provider
+
+	loadPersistedStore(t, store, "store")
+
+	assert.Zero(t, encoded.materialiseCalls.Load(), "admission does not materialise an encoded segment")
+	found, missing := store.lookup("store", []string{"example.com/fake"})
+	require.Empty(t, missing)
+	require.NotNil(t, found["example.com/fake"])
+	assert.False(t, found["example.com/fake"].isMaterialised())
+	pkg, ok := found["example.com/fake"].Package(ctx)
+	require.True(t, ok)
+	assert.Equal(t, "fake", pkg.Name)
+	assert.Equal(t, int64(1), encoded.materialiseCalls.Load())
+
+	wrongStore := segment
+	wrongStore.Entry = &inspector_dto.TypeCacheEntry{StoreKey: "other", EncoderVersion: encoderVersion}
+	_, err := admitStoreSegment(wrongStore, "store")
+	require.ErrorIs(t, err, errStoreSegmentStoreKey)
+	empty := TypeStoreSegment{Entry: &inspector_dto.TypeCacheEntry{StoreKey: "store", EncoderVersion: encoderVersion}}
+	_, err = admitStoreSegment(empty, "store")
+	require.ErrorIs(t, err, errCacheEntryEmpty)
 }

@@ -270,7 +270,7 @@ func createModuleSandbox(moduleBase, contentRoot string) (safedisk.Sandbox, erro
 	return moduleSandbox, nil
 }
 
-// fetchAndPrepareHybridContent fetches content, computes ETag, and encodes to FlatBuffer.
+// fetchAndPrepareHybridContent builds a hybrid collection snapshot and its ETag.
 //
 // Takes provider (CollectionProvider) which supplies the static content.
 // Takes directive (*collection_dto.CollectionDirectiveInfo) which specifies the
@@ -280,7 +280,7 @@ func createModuleSandbox(moduleBase, contentRoot string) (safedisk.Sandbox, erro
 //
 // Returns []collection_dto.ContentItem which contains the fetched items.
 // Returns string which is the computed ETag for cache validation.
-// Returns []byte which is the FlatBuffer encoded content.
+// Returns []byte which is the encoded collection blob.
 // Returns error when fetching, ETag computation, or encoding fails.
 func (s *collectionService) fetchAndPrepareHybridContent(
 	ctx context.Context,

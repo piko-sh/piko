@@ -40,7 +40,6 @@ import com.redhat.devtools.lsp4ij.server.LanguageServerLogErrorHandler
 import com.redhat.devtools.lsp4ij.server.OSProcessStreamConnectionProvider
 import com.redhat.devtools.lsp4ij.server.ProcessDataProvider
 import com.redhat.devtools.lsp4ij.server.StreamConnectionProvider
-import io.politepixels.piko.pk.PKFileType
 import io.politepixels.piko.settings.GoPathResolver
 import io.politepixels.piko.settings.PikoSettings
 import java.io.File
@@ -676,24 +675,5 @@ private fun connectSocket(host: String, port: Int): Socket? {
         socketLog.debug("Invalid TCP endpoint $host:$port: ${e.message}")
         candidate.close()
         null
-    }
-}
-
-/**
- * Matches files that should use the Piko LSP.
- *
- * Used by LSP4IJ to determine which files should be handled by this language server.
- */
-object PikoFileMatcher {
-
-    /**
-     * Checks if a file should use the Piko LSP.
-     *
-     * @param file The file to check.
-     * @return True if the file is a PK or PKC file.
-     */
-    fun matches(file: VirtualFile): Boolean {
-        return file.extension == PKFileType.defaultExtension ||
-               file.extension == "pkc"
     }
 }

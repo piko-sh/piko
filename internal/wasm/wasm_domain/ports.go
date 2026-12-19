@@ -20,11 +20,14 @@ package wasm_domain
 
 import (
 	"context"
+	"iter"
 
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/templater/templater_dto"
 	"piko.sh/piko/internal/wasm/wasm_dto"
+	"piko.sh/piko/wdk/clock"
 )
 
 // WASMService defines the main interface for WASM runtime operations. This is the driving
@@ -107,14 +110,52 @@ type WASMService interface {
 	Render(ctx context.Context, request *wasm_dto.RenderFromSourcesRequest) (*wasm_dto.RenderFromSourcesResponse, error)
 }
 
+// StdlibTypes provides read-only access to bundled packages by import path.
+type StdlibTypes interface {
+	// Lookup finds a bundled package and decodes it on first use.
+	//
+	// Takes packagePath (string) which is the import path.
+	//
+	// Returns *inspector_dto.Package which is the shared read-only package, or nil.
+	// Returns bool which is false if the package is missing or cannot be decoded.
+	Lookup(ctx context.Context, packagePath string) (*inspector_dto.Package, bool)
+
+	// Has reports whether a package is bundled at an import path without decoding it.
+	//
+	// Takes packagePath (string) which is the import path.
+	//
+	// Returns bool which is true when the package is bundled.
+	Has(packagePath string) bool
+
+	// Paths yields the import path of every bundled package.
+	//
+	// Returns iter.Seq[string] which yields the paths in no fixed order.
+	Paths() iter.Seq[string]
+
+	// FindTypeAcrossPackages finds the first usable declaration in import path order.
+	//
+	// Packages that fail to decode do not hide matches in other packages.
+	//
+	// Takes typeName (string) which is the unqualified type name.
+	//
+	// Returns packagePath (string) which is the declaring package's import path.
+	// Returns namedType (*inspector_dto.Type) which is the shared declaration, or nil.
+	// Returns found (bool) which reports whether a usable declaration was found.
+	FindTypeAcrossPackages(ctx context.Context, typeName string) (packagePath string, namedType *inspector_dto.Type, found bool)
+
+	// Packages returns the bundled packages as a package set for the lite type builder.
+	//
+	// Returns inspector_domain.PackageSet which serves the bundled packages.
+	Packages() inspector_domain.PackageSet
+}
+
 // StdlibLoaderPort defines the interface for loading pre-bundled stdlib type data.
 type StdlibLoaderPort interface {
-	// Load returns the pre-bundled stdlib TypeData. The data is loaded from an embedded
-	// FlatBuffer file.
+	// Load opens the bundled standard library types for lookup.
 	//
-	// Returns *TypeData which contains the standard library type information.
-	// Returns error when loading fails.
-	Load() (*inspector_dto.TypeData, error)
+	// Returns StdlibTypes which may decode individual packages on demand.
+	// Returns error when the bundle cannot be loaded.
+	Load() (StdlibTypes, error)
 
 	// GetPackageList returns the list of standard library packages.
 	//
@@ -290,6 +331,17 @@ func DefaultConfig() Config {
 		DefaultModuleName: defaultPlaygroundModuleName,
 		MaxSourceSize:     defaultMaxSourceSize,
 		EnableMetrics:     false,
+	}
+}
+
+// withClock sets the clock used to time operations.
+//
+// Takes operationClock (clock.Clock) which supplies the current time.
+//
+// Returns Option which configures the orchestrator with the clock.
+func withClock(operationClock clock.Clock) Option {
+	return func(o *Orchestrator) {
+		o.clock = operationClock
 	}
 }
 

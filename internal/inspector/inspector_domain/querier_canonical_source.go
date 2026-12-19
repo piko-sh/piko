@@ -19,6 +19,7 @@
 package inspector_domain
 
 import (
+	"context"
 	goast "go/ast"
 	"strings"
 
@@ -35,13 +36,13 @@ import (
 // Returns string which is the canonical type string, or empty when a qualifier does not
 // resolve or the expression has a shape the canonical form does not cover (function,
 // struct and interface literals).
-func (ti *TypeQuerier) CanonicalTypeStringOf(expression goast.Expr, importerPackagePath, importerFilePath string) string {
-	if expression == nil || ti.typeData == nil {
+func (ti *TypeQuerier) CanonicalTypeStringOf(ctx context.Context, expression goast.Expr, importerPackagePath, importerFilePath string) string {
+	if expression == nil || ti.packages == nil {
 		return ""
 	}
 	scope := canonicalSourceScope{querier: ti, packagePath: importerPackagePath, filePath: importerFilePath}
 	var builder strings.Builder
-	if !scope.write(&builder, expression) {
+	if !scope.write(ctx, &builder, expression) {
 		return ""
 	}
 	return builder.String()
@@ -67,28 +68,28 @@ type canonicalSourceScope struct {
 //
 // Returns bool which is false when a name cannot be placed in a package or the shape is
 // not covered.
-func (scope canonicalSourceScope) write(builder *strings.Builder, expression goast.Expr) bool {
+func (scope canonicalSourceScope) write(ctx context.Context, builder *strings.Builder, expression goast.Expr) bool {
 	switch typed := expression.(type) {
 	case *goast.Ident:
-		return scope.writeIdent(builder, typed.Name)
+		return scope.writeIdent(ctx, builder, typed.Name)
 	case *goast.SelectorExpr:
-		return scope.writeSelector(builder, typed)
+		return scope.writeSelector(ctx, builder, typed)
 	case *goast.StarExpr:
 		builder.WriteString("*")
-		return scope.write(builder, typed.X)
+		return scope.write(ctx, builder, typed.X)
 	case *goast.ArrayType:
-		return scope.writeArray(builder, typed)
+		return scope.writeArray(ctx, builder, typed)
 	case *goast.MapType:
 		builder.WriteString("map[")
-		if !scope.write(builder, typed.Key) {
+		if !scope.write(ctx, builder, typed.Key) {
 			return false
 		}
 		builder.WriteString("]")
-		return scope.write(builder, typed.Value)
+		return scope.write(ctx, builder, typed.Value)
 	case *goast.IndexExpr:
-		return scope.writeInstantiation(builder, typed.X, []goast.Expr{typed.Index})
+		return scope.writeInstantiation(ctx, builder, typed.X, []goast.Expr{typed.Index})
 	case *goast.IndexListExpr:
-		return scope.writeInstantiation(builder, typed.X, typed.Indices)
+		return scope.writeInstantiation(ctx, builder, typed.X, typed.Indices)
 	}
 	return false
 }
@@ -100,15 +101,15 @@ func (scope canonicalSourceScope) write(builder *strings.Builder, expression goa
 // Takes name (string) which is the name as written.
 //
 // Returns bool which is false for any other name, such as a type parameter.
-func (scope canonicalSourceScope) writeIdent(builder *strings.Builder, name string) bool {
+func (scope canonicalSourceScope) writeIdent(ctx context.Context, builder *strings.Builder, name string) bool {
 	if typefacts.IsPredeclared(name) {
 		builder.WriteString(name)
 		return true
 	}
 	packagePath := ""
-	if scope.querier.LookupNamed(scope.packagePath, name) != nil {
+	if scope.querier.LookupNamed(ctx, scope.packagePath, name) != nil {
 		packagePath = scope.packagePath
-	} else if named, _ := scope.querier.findNamedTypeInDotPackage(name, scope.packagePath, scope.filePath); named != nil {
+	} else if named, _ := scope.querier.findNamedTypeInDotPackage(ctx, name, scope.packagePath, scope.filePath); named != nil {
 		packagePath = named.PackagePath
 	}
 	if packagePath == "" {
@@ -127,12 +128,12 @@ func (scope canonicalSourceScope) writeIdent(builder *strings.Builder, name stri
 // Takes selector (*goast.SelectorExpr) which is the qualified name as written.
 //
 // Returns bool which is false when the qualifier is not imported by the file.
-func (scope canonicalSourceScope) writeSelector(builder *strings.Builder, selector *goast.SelectorExpr) bool {
+func (scope canonicalSourceScope) writeSelector(ctx context.Context, builder *strings.Builder, selector *goast.SelectorExpr) bool {
 	qualifier, isIdent := selector.X.(*goast.Ident)
 	if !isIdent {
 		return false
 	}
-	packagePath := scope.querier.qualifierPath(qualifier.Name, scope.packagePath, scope.filePath)
+	packagePath := scope.querier.qualifierPath(ctx, qualifier.Name, scope.packagePath, scope.filePath)
 	if packagePath == "" {
 		return false
 	}
@@ -149,7 +150,7 @@ func (scope canonicalSourceScope) writeSelector(builder *strings.Builder, select
 //
 // Returns bool which is false when the length is not a literal or the element cannot be
 // rendered.
-func (scope canonicalSourceScope) writeArray(builder *strings.Builder, array *goast.ArrayType) bool {
+func (scope canonicalSourceScope) writeArray(ctx context.Context, builder *strings.Builder, array *goast.ArrayType) bool {
 	builder.WriteString("[")
 	if array.Len != nil {
 		length, isLiteral := array.Len.(*goast.BasicLit)
@@ -159,7 +160,7 @@ func (scope canonicalSourceScope) writeArray(builder *strings.Builder, array *go
 		builder.WriteString(length.Value)
 	}
 	builder.WriteString("]")
-	return scope.write(builder, array.Elt)
+	return scope.write(ctx, builder, array.Elt)
 }
 
 // writeInstantiation renders a generic type with its type arguments.
@@ -169,8 +170,8 @@ func (scope canonicalSourceScope) writeArray(builder *strings.Builder, array *go
 // Takes arguments ([]goast.Expr) which are the type arguments.
 //
 // Returns bool which is false when any part cannot be rendered.
-func (scope canonicalSourceScope) writeInstantiation(builder *strings.Builder, base goast.Expr, arguments []goast.Expr) bool {
-	if !scope.write(builder, base) {
+func (scope canonicalSourceScope) writeInstantiation(ctx context.Context, builder *strings.Builder, base goast.Expr, arguments []goast.Expr) bool {
+	if !scope.write(ctx, builder, base) {
 		return false
 	}
 	builder.WriteString("[")
@@ -178,7 +179,7 @@ func (scope canonicalSourceScope) writeInstantiation(builder *strings.Builder, b
 		if position > 0 {
 			builder.WriteString(", ")
 		}
-		if !scope.write(builder, argument) {
+		if !scope.write(ctx, builder, argument) {
 			return false
 		}
 	}
@@ -194,12 +195,12 @@ func (scope canonicalSourceScope) writeInstantiation(builder *strings.Builder, b
 // Takes importerFilePath (string) which is the file.
 //
 // Returns string which is the import path, or empty when the qualifier is unknown.
-func (ti *TypeQuerier) qualifierPath(qualifier, importerPackagePath, importerFilePath string) string {
-	importerPackage, ok := ti.getImporterPackage(importerPackagePath)
+func (ti *TypeQuerier) qualifierPath(ctx context.Context, qualifier, importerPackagePath, importerFilePath string) string {
+	importerPackage, ok := ti.getImporterPackage(ctx, importerPackagePath)
 	if !ok {
 		return ""
 	}
-	if path, found := ti.resolveFromFileScope(qualifier, importerPackage, importerFilePath); found {
+	if path, found := ti.resolveFromFileScope(ctx, qualifier, importerPackage, importerFilePath); found {
 		return path
 	}
 	if importerPackage.Name == qualifier {

@@ -23,7 +23,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"os"
 	"slices"
 	"strings"
 
@@ -32,17 +31,6 @@ import (
 	"pipit.sh/pipit"
 	"pipit.sh/pipit/sdk/extract"
 )
-
-// RunExtract runs the `piko extract` command, which generates and checks the symbol
-// tables the interpreter (dev-i) uses to import native Go packages.
-//
-// Takes arguments ([]string) which contains the command-line arguments following
-// "extract".
-//
-// Returns int which is the exit code: 0 on success, 1 on error.
-func RunExtract(arguments []string) int {
-	return RunExtractWithIO(arguments, os.Stdout, os.Stderr)
-}
 
 // RunExtractWithIO runs pipit extraction with Piko project defaults and explicit output
 // writers.

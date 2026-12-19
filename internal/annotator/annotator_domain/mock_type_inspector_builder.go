@@ -30,7 +30,7 @@ import (
 // function field returns zero values and calls are counted atomically.
 type MockTypeInspectorBuilder struct {
 	// PrepareTypesFunc is the function called by PrepareTypes.
-	PrepareTypesFunc func(ctx context.Context, request inspector_dto.TypeBuildRequest) (TypeInspectorPort, error)
+	PrepareTypesFunc func(ctx context.Context, request *inspector_dto.TypeBuildRequest) (TypeInspectorPort, error)
 
 	// PrepareTypesCallCount tracks how many times PrepareTypes was called.
 	PrepareTypesCallCount atomic.Int64
@@ -42,14 +42,14 @@ var (
 
 // PrepareTypes delegates to PrepareTypesFunc if set.
 //
-// Takes request (inspector_dto.TypeBuildRequest) which is the type build request.
+// Takes request (*inspector_dto.TypeBuildRequest) which is the type build request.
 //
 // Returns TypeInspectorPort which is the querier, or nil when PrepareTypesFunc is nil.
 // Returns annotator_dto.TypeFacts which is always nil for the mock.
 // Returns error when PrepareTypesFunc returns one.
 func (m *MockTypeInspectorBuilder) PrepareTypes(
 	ctx context.Context,
-	request inspector_dto.TypeBuildRequest,
+	request *inspector_dto.TypeBuildRequest,
 ) (TypeInspectorPort, annotator_dto.TypeFacts, error) {
 	m.PrepareTypesCallCount.Add(1)
 	if m.PrepareTypesFunc != nil {

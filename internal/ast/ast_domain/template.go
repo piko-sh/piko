@@ -202,8 +202,9 @@ type TemplateAST struct {
 	// A template with a compiled body cannot be cloned or serialised.
 	DirectBody DirectBodyFunc
 
-	// Metadata is the optional YAML front matter from the template.
-	Metadata *string
+	// Metadata holds opaque bytes a caller stores with a cached template, such as the
+	// encoded render metadata of a page. It is nil when there are none.
+	Metadata []byte
 
 	// releaseDirectBody returns the compiled body's resources to their owner, or is nil when
 	// there are none.

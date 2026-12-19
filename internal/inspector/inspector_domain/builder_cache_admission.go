@@ -42,11 +42,11 @@ var (
 // entry before use. It logs and invalidates a rejected entry.
 //
 // Takes cacheKey (string) which identifies the persisted entry.
-// Takes request (inspector_dto.TypeBuildRequest) which names the module root.
+// Takes request (*inspector_dto.TypeBuildRequest) which names the module root.
 //
 // Returns *inspector_dto.TypeCacheEntry which is the admitted entry, or nil on a miss or
 // a rejection.
-func (m *TypeBuilder) admitFromCache(ctx context.Context, cacheKey string, request inspector_dto.TypeBuildRequest) *inspector_dto.TypeCacheEntry {
+func (m *TypeBuilder) admitFromCache(ctx context.Context, cacheKey string, request *inspector_dto.TypeBuildRequest) *inspector_dto.TypeCacheEntry {
 	ctx, l := logger_domain.From(ctx, log)
 	entry, err := m.loadCachedTypeData(ctx, cacheKey)
 	if err != nil || entry == nil {
@@ -118,13 +118,13 @@ func restoreEmptyPackageMaps(typeData *inspector_dto.TypeData) {
 	}
 }
 
-// newCacheEntry wraps freshly encoded type data with the facts admission checks.
+// newCacheEntry records the module root and encoder version alongside the type data.
 //
-// Takes request (inspector_dto.TypeBuildRequest) which names the module root.
-// Takes typeData (*inspector_dto.TypeData) which is the encoded type data.
+// Takes request (*inspector_dto.TypeBuildRequest) which identifies the module root.
+// Takes typeData (*inspector_dto.TypeData) which supplies the encoded packages.
 //
-// Returns inspector_dto.TypeCacheEntry which is ready to persist.
-func newCacheEntry(request inspector_dto.TypeBuildRequest, typeData *inspector_dto.TypeData) inspector_dto.TypeCacheEntry {
+// Returns inspector_dto.TypeCacheEntry which shares typeData.
+func newCacheEntry(request *inspector_dto.TypeBuildRequest, typeData *inspector_dto.TypeData) inspector_dto.TypeCacheEntry {
 	return inspector_dto.TypeCacheEntry{
 		TypeData:                   typeData,
 		StoreKey:                   "",
@@ -137,13 +137,13 @@ func newCacheEntry(request inspector_dto.TypeBuildRequest, typeData *inspector_d
 	}
 }
 
-// cacheEntryModuleRoot returns the module root a request's persisted entry belongs to.
+// cacheEntryModuleRoot identifies the module for a persisted entry.
 //
-// Takes request (inspector_dto.TypeBuildRequest) which identifies the build.
+// Takes request (*inspector_dto.TypeBuildRequest) which identifies the build.
 //
-// Returns string which is the universe key's module root, or the loader's base directory
-// when the request carries no universe key.
-func cacheEntryModuleRoot(request inspector_dto.TypeBuildRequest) string {
+// Returns string which is the universe key's module root or the loader's base directory
+// if that root is empty.
+func cacheEntryModuleRoot(request *inspector_dto.TypeBuildRequest) string {
 	if request.Universe.ModuleRoot != "" {
 		return request.Universe.ModuleRoot
 	}

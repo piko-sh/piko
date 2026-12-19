@@ -30,6 +30,7 @@ import (
 )
 
 func TestResolvePackageAlias(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 	td := &inspector_dto.TypeData{
 		Packages: map[string]*inspector_dto.Package{
@@ -57,7 +58,7 @@ func TestResolvePackageAlias(t *testing.T) {
 		},
 	}
 	querier := &TypeQuerier{
-		typeData:           td,
+		packages:           NewPackageSet(td),
 		namedTypeCache:     sync.Map{},
 		underlyingASTCache: sync.Map{},
 	}
@@ -109,7 +110,7 @@ func TestResolvePackageAlias(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			result := querier.ResolvePackageAlias(tc.alias, tc.importerPackagePath, tc.importerFilePath)
+			result := querier.ResolvePackageAlias(ctx, tc.alias, tc.importerPackagePath, tc.importerFilePath)
 			assert.Equal(t, tc.expected, result)
 		})
 	}
@@ -184,6 +185,7 @@ func TestFindCorrectAliasForPath(t *testing.T) {
 }
 
 func TestHandleUnqualifiedIdentifier(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 	t.Run("non-ident expr returns unchanged", func(t *testing.T) {
 		t.Parallel()
@@ -196,7 +198,7 @@ func TestHandleUnqualifiedIdentifier(t *testing.T) {
 			},
 		}
 		querier := &TypeQuerier{
-			typeData:           td,
+			packages:           NewPackageSet(td),
 			namedTypeCache:     sync.Map{},
 			underlyingASTCache: sync.Map{},
 		}
@@ -208,7 +210,7 @@ func TestHandleUnqualifiedIdentifier(t *testing.T) {
 		pkg := td.Packages["main"]
 
 		finalAST, finalPath, finalAlias := querier.handleUnqualifiedIdentifier(
-			selectorExpr, pkg, "/src/main.go", "my/models", "models",
+			ctx, selectorExpr, pkg, "/src/main.go", "my/models", "models",
 		)
 
 		assert.Equal(t, "models.User", goastutil.ASTToTypeString(finalAST))
@@ -227,7 +229,7 @@ func TestHandleUnqualifiedIdentifier(t *testing.T) {
 			},
 		}
 		querier := &TypeQuerier{
-			typeData:           td,
+			packages:           NewPackageSet(td),
 			namedTypeCache:     sync.Map{},
 			underlyingASTCache: sync.Map{},
 		}
@@ -236,7 +238,7 @@ func TestHandleUnqualifiedIdentifier(t *testing.T) {
 		pkg := td.Packages["main"]
 
 		finalAST, finalPath, finalAlias := querier.handleUnqualifiedIdentifier(
-			identExpr, pkg, "/src/main.go", "main", "main",
+			ctx, identExpr, pkg, "/src/main.go", "main", "main",
 		)
 
 		assert.Equal(t, "string", goastutil.ASTToTypeString(finalAST))
@@ -271,7 +273,7 @@ func TestHandleUnqualifiedIdentifier(t *testing.T) {
 			},
 		}
 		querier := &TypeQuerier{
-			typeData:           td,
+			packages:           NewPackageSet(td),
 			namedTypeCache:     sync.Map{},
 			underlyingASTCache: sync.Map{},
 		}
@@ -279,7 +281,7 @@ func TestHandleUnqualifiedIdentifier(t *testing.T) {
 		identExpr := goast.NewIdent("User")
 
 		finalAST, finalPath, finalAlias := querier.handleUnqualifiedIdentifier(
-			identExpr, pkg, "/src/main.go", "main", "main",
+			ctx, identExpr, pkg, "/src/main.go", "main", "main",
 		)
 
 		assert.Equal(t, "models.User", goastutil.ASTToTypeString(finalAST))
@@ -311,7 +313,7 @@ func TestHandleUnqualifiedIdentifier(t *testing.T) {
 			},
 		}
 		querier := &TypeQuerier{
-			typeData:           td,
+			packages:           NewPackageSet(td),
 			namedTypeCache:     sync.Map{},
 			underlyingASTCache: sync.Map{},
 		}
@@ -319,7 +321,7 @@ func TestHandleUnqualifiedIdentifier(t *testing.T) {
 		identExpr := goast.NewIdent("User")
 
 		finalAST, finalPath, finalAlias := querier.handleUnqualifiedIdentifier(
-			identExpr, pkg, "/src/main.go", "my/models", "models",
+			ctx, identExpr, pkg, "/src/main.go", "my/models", "models",
 		)
 
 		assert.Equal(t, "models.User", goastutil.ASTToTypeString(finalAST))
@@ -347,7 +349,7 @@ func TestHandleUnqualifiedIdentifier(t *testing.T) {
 			},
 		}
 		querier := &TypeQuerier{
-			typeData:           td,
+			packages:           NewPackageSet(td),
 			namedTypeCache:     sync.Map{},
 			underlyingASTCache: sync.Map{},
 		}
@@ -355,7 +357,7 @@ func TestHandleUnqualifiedIdentifier(t *testing.T) {
 		identExpr := goast.NewIdent("User")
 
 		finalAST, finalPath, finalAlias := querier.handleUnqualifiedIdentifier(
-			identExpr, pkg, "/src/main.go", "unknown/pkg", "unknown",
+			ctx, identExpr, pkg, "/src/main.go", "unknown/pkg", "unknown",
 		)
 
 		assert.Equal(t, "User", goastutil.ASTToTypeString(finalAST))
@@ -365,6 +367,7 @@ func TestHandleUnqualifiedIdentifier(t *testing.T) {
 }
 
 func TestFindContextByResolvingType(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 	t.Run("happy path resolves type successfully", func(t *testing.T) {
 		t.Parallel()
@@ -387,7 +390,7 @@ func TestFindContextByResolvingType(t *testing.T) {
 			},
 		}
 		querier := &TypeQuerier{
-			typeData:           td,
+			packages:           NewPackageSet(td),
 			namedTypeCache:     sync.Map{},
 			underlyingASTCache: sync.Map{},
 		}
@@ -398,7 +401,7 @@ func TestFindContextByResolvingType(t *testing.T) {
 			DefiningFilePath:    "/src/user.go",
 		}
 
-		pkg, file, ok := querier.findContextByResolvingType(info)
+		pkg, file, ok := querier.findContextByResolvingType(ctx, info)
 
 		require.True(t, ok)
 		assert.Equal(t, "my/pkg", pkg)
@@ -417,7 +420,7 @@ func TestFindContextByResolvingType(t *testing.T) {
 			FileToPackage: map[string]string{},
 		}
 		querier := &TypeQuerier{
-			typeData:           td,
+			packages:           NewPackageSet(td),
 			namedTypeCache:     sync.Map{},
 			underlyingASTCache: sync.Map{},
 		}
@@ -428,7 +431,7 @@ func TestFindContextByResolvingType(t *testing.T) {
 			DefiningFilePath:    "/src/main.go",
 		}
 
-		pkg, file, ok := querier.findContextByResolvingType(info)
+		pkg, file, ok := querier.findContextByResolvingType(ctx, info)
 
 		assert.False(t, ok)
 		assert.Empty(t, pkg)
@@ -454,7 +457,7 @@ func TestFindContextByResolvingType(t *testing.T) {
 			FileToPackage: map[string]string{},
 		}
 		querier := &TypeQuerier{
-			typeData:           td,
+			packages:           NewPackageSet(td),
 			namedTypeCache:     sync.Map{},
 			underlyingASTCache: sync.Map{},
 		}
@@ -465,7 +468,7 @@ func TestFindContextByResolvingType(t *testing.T) {
 			DefiningFilePath:    "/src/main.go",
 		}
 
-		pkg, file, ok := querier.findContextByResolvingType(info)
+		pkg, file, ok := querier.findContextByResolvingType(ctx, info)
 
 		assert.False(t, ok)
 		assert.Empty(t, pkg)
@@ -493,7 +496,7 @@ func TestFindContextByResolvingType(t *testing.T) {
 			},
 		}
 		querier := &TypeQuerier{
-			typeData:           td,
+			packages:           NewPackageSet(td),
 			namedTypeCache:     sync.Map{},
 			underlyingASTCache: sync.Map{},
 		}
@@ -504,7 +507,7 @@ func TestFindContextByResolvingType(t *testing.T) {
 			DefiningFilePath:    "/src/main.go",
 		}
 
-		pkg, file, ok := querier.findContextByResolvingType(info)
+		pkg, file, ok := querier.findContextByResolvingType(ctx, info)
 
 		require.True(t, ok)
 		assert.Equal(t, "my/pkg", pkg)
@@ -530,7 +533,7 @@ func TestFindContextByResolvingType(t *testing.T) {
 			FileToPackage: map[string]string{},
 		}
 		querier := &TypeQuerier{
-			typeData:           td,
+			packages:           NewPackageSet(td),
 			namedTypeCache:     sync.Map{},
 			underlyingASTCache: sync.Map{},
 		}
@@ -541,7 +544,7 @@ func TestFindContextByResolvingType(t *testing.T) {
 			DefiningFilePath:    "/src/main.go",
 		}
 
-		pkg, file, ok := querier.findContextByResolvingType(info)
+		pkg, file, ok := querier.findContextByResolvingType(ctx, info)
 
 		assert.False(t, ok)
 		assert.Empty(t, pkg)
@@ -562,7 +565,7 @@ func TestResolveWithFallbacksCommandLineArguments(t *testing.T) {
 			},
 		}
 		querier := &TypeQuerier{
-			typeData:           td,
+			packages:           NewPackageSet(td),
 			namedTypeCache:     sync.Map{},
 			underlyingASTCache: sync.Map{},
 		}
@@ -584,7 +587,7 @@ func TestResolveWithFallbacksCommandLineArguments(t *testing.T) {
 			},
 		}
 		querier := &TypeQuerier{
-			typeData:           td,
+			packages:           NewPackageSet(td),
 			namedTypeCache:     sync.Map{},
 			underlyingASTCache: sync.Map{},
 		}
@@ -606,7 +609,7 @@ func TestResolveWithFallbacksCommandLineArguments(t *testing.T) {
 			},
 		}
 		querier := &TypeQuerier{
-			typeData:           td,
+			packages:           NewPackageSet(td),
 			namedTypeCache:     sync.Map{},
 			underlyingASTCache: sync.Map{},
 		}
@@ -623,7 +626,7 @@ func TestResolveWithFallbacksCommandLineArguments(t *testing.T) {
 			Packages: map[string]*inspector_dto.Package{},
 		}
 		querier := &TypeQuerier{
-			typeData:           td,
+			packages:           NewPackageSet(td),
 			namedTypeCache:     sync.Map{},
 			underlyingASTCache: sync.Map{},
 		}
@@ -644,7 +647,7 @@ func TestResolveWithFallbacksCommandLineArguments(t *testing.T) {
 			Packages: map[string]*inspector_dto.Package{},
 		}
 		querier := &TypeQuerier{
-			typeData:           td,
+			packages:           NewPackageSet(td),
 			namedTypeCache:     sync.Map{},
 			underlyingASTCache: sync.Map{},
 		}
@@ -665,7 +668,7 @@ func TestResolveWithFallbacksCommandLineArguments(t *testing.T) {
 			Packages: map[string]*inspector_dto.Package{},
 		}
 		querier := &TypeQuerier{
-			typeData:           td,
+			packages:           NewPackageSet(td),
 			namedTypeCache:     sync.Map{},
 			underlyingASTCache: sync.Map{},
 		}
@@ -687,7 +690,7 @@ func TestResolveWithFallbacksCommandLineArguments(t *testing.T) {
 			},
 		}
 		querier := &TypeQuerier{
-			typeData:           td,
+			packages:           NewPackageSet(td),
 			namedTypeCache:     sync.Map{},
 			underlyingASTCache: sync.Map{},
 		}
@@ -704,7 +707,7 @@ func TestResolveWithFallbacksCommandLineArguments(t *testing.T) {
 			Packages: map[string]*inspector_dto.Package{},
 		}
 		querier := &TypeQuerier{
-			typeData:           td,
+			packages:           NewPackageSet(td),
 			namedTypeCache:     sync.Map{},
 			underlyingASTCache: sync.Map{},
 		}

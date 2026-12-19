@@ -60,9 +60,11 @@ type typeStore struct {
 
 // typeStoreShard holds one store key's packages.
 type typeStoreShard struct {
-	// packages maps import paths to encodings. A nil encoding records a package that encodes
-	// to nothing (no type information), so it is not encoded again.
-	packages map[string]*inspector_dto.Package
+	// packages maps import paths to handles that may decode on first use.
+	//
+	// A nil handle records a package without type information so later builds skip encoding
+	// it again.
+	packages map[string]*PackageHandle
 
 	// loaded is true once the store's persisted segments were admitted into the shard.
 	loaded bool
@@ -84,10 +86,10 @@ type pendingSegment struct {
 	moduleRoot string
 }
 
-// persistedStore is what a store's persisted segments hold once admitted.
+// persistedStore holds the encodings admitted from a store's persisted segments.
 type persistedStore struct {
-	// external maps external package paths to their encodings.
-	external map[string]*inspector_dto.Package
+	// external maps external package paths to handles over their encodings.
+	external map[string]*PackageHandle
 
 	// module maps module-layer package paths to their newest encodings.
 	module map[string]moduleEncoding
@@ -117,12 +119,12 @@ func newTypeStore(counters *typeLayerCounters, memo *moduleEncodeMemo) *typeStor
 // Takes storeKey (string) which identifies the store.
 // Takes paths ([]string) which lists the packages wanted.
 //
-// Returns found (map[string]*inspector_dto.Package) which maps each held path to its
-// encoding. Nil encodings mark packages known to encode to nothing.
+// Returns found (map[string]*PackageHandle) which maps each held path to its handle. Nil
+// handles mark packages known to encode to nothing.
 // Returns missing ([]string) which lists, in input order, the paths the store lacks.
-func (s *typeStore) lookup(storeKey string, paths []string) (found map[string]*inspector_dto.Package, missing []string) {
+func (s *typeStore) lookup(storeKey string, paths []string) (found map[string]*PackageHandle, missing []string) {
 	shard := s.shard(storeKey)
-	found = make(map[string]*inspector_dto.Package, len(paths))
+	found = make(map[string]*PackageHandle, len(paths))
 	for _, path := range paths {
 		encoded, ok := shard.packages[path]
 		if !ok {
@@ -152,9 +154,9 @@ func (s *typeStore) add(storeKey string, moduleRoot string, encoded map[string]*
 		if _, exists := shard.packages[path]; exists {
 			continue
 		}
-		shard.packages[path] = pkg
 		added[path] = pkg
 	}
+	maps.Copy(shard.packages, newEagerPackageHandles(added))
 	for _, path := range absent {
 		if _, exists := shard.packages[path]; !exists {
 			shard.packages[path] = nil
@@ -241,7 +243,7 @@ func (s *typeStore) shard(storeKey string) *typeStoreShard {
 	if shard, ok := s.shards[storeKey]; ok {
 		return shard
 	}
-	shard := &typeStoreShard{packages: make(map[string]*inspector_dto.Package), loaded: false}
+	shard := &typeStoreShard{packages: make(map[string]*PackageHandle), loaded: false}
 	s.shards[storeKey] = shard
 	for len(s.order) > max(s.maxShards, 1) {
 		evicted := s.order[0]
@@ -277,14 +279,14 @@ func (s *typeStore) installPersisted(storeKey string, persisted persistedStore) 
 	if shard.loaded {
 		return
 	}
-	for path, pkg := range persisted.external {
+	for path, handle := range persisted.external {
 		if _, exists := shard.packages[path]; !exists {
-			shard.packages[path] = pkg
+			shard.packages[path] = handle
 		}
 	}
 	for _, encoding := range persisted.module {
 		if encoding.key != "" && s.memo != nil {
-			s.memo.put(encoding.key, encoding.pkg)
+			s.memo.put(encoding.key, encoding.handle)
 		}
 	}
 	shard.loaded = true
@@ -303,7 +305,7 @@ func (s *typeStore) installPersisted(storeKey string, persisted persistedStore) 
 // Returns persistedStore which holds the admitted encodings.
 // Returns error when the segments cannot be listed.
 func (s *typeStore) readPersisted(ctx context.Context, storeKey string, modulePaths []string) (persistedStore, error) {
-	persisted := persistedStore{external: make(map[string]*inspector_dto.Package), module: nil}
+	persisted := persistedStore{external: make(map[string]*PackageHandle), module: nil}
 	if s.provider == nil {
 		return persisted, nil
 	}
@@ -312,9 +314,10 @@ func (s *typeStore) readPersisted(ctx context.Context, storeKey string, modulePa
 	if err != nil {
 		return persisted, fmt.Errorf("listing persisted external type store segments: %w", err)
 	}
-	var moduleSegments []TypeStoreSegment
+	var moduleSegments []admittedSegment
 	for _, segment := range segments {
-		if err := admitStoreSegment(segment.Entry, storeKey); err != nil {
+		handles, err := admitStoreSegment(segment, storeKey)
+		if err != nil {
 			l.Warn(ctx, "Rejected a persisted external type store segment.",
 				logger_domain.String("segment", segment.Name), logger_domain.Error(err))
 			if invalidateErr := s.provider.InvalidateStoreSegment(ctx, segment.Name); invalidateErr != nil {
@@ -324,12 +327,12 @@ func (s *typeStore) readPersisted(ctx context.Context, storeKey string, modulePa
 		}
 		s.counters.segmentsLoaded.Add(1)
 		if segment.Entry.ModulePackageKeys != nil {
-			moduleSegments = append(moduleSegments, segment)
+			moduleSegments = append(moduleSegments, admittedSegment{segment: segment, handles: handles})
 			continue
 		}
-		for path, pkg := range segment.Entry.TypeData.Packages {
+		for path, handle := range handles {
 			if _, exists := persisted.external[path]; !exists {
-				persisted.external[path] = pkg
+				persisted.external[path] = handle
 			}
 		}
 	}
@@ -378,10 +381,20 @@ func (m *TypeBuilder) ensureStoreLoaded(ctx context.Context, storeKey string, mo
 	return nil
 }
 
+// admittedSegment is a persisted segment that passed admission, with handles over its
+// packages.
+type admittedSegment struct {
+	// handles maps the segment's package paths to their handles.
+	handles map[string]*PackageHandle
+
+	// segment is the segment as the provider loaded it.
+	segment TypeStoreSegment
+}
+
 // moduleEncoding is a module package's encoding as found in a persisted segment.
 type moduleEncoding struct {
-	// pkg is the encoded package.
-	pkg *inspector_dto.Package
+	// handle serves the encoded package.
+	handle *PackageHandle
 
 	// key is its encode memo key.
 	key string
@@ -390,27 +403,29 @@ type moduleEncoding struct {
 	segment string
 }
 
-// newestModuleEncodings selects the newest encoding for each module package and compacts
-// superseded segments. Compaction also discards packages that have left the module and
-// reloads the compacted segment to release the old backing storage.
+// newestModuleEncodings selects the latest encoding for each module package.
+//
+// The newest save time wins, with the lexically greatest segment name breaking ties. If a
+// package occurs in multiple segments, compaction also drops packages known to have left
+// the module.
 //
 // Takes storeKey (string) which identifies the store.
-// Takes segments ([]TypeStoreSegment) which are its admitted module segments.
-// Takes modulePaths ([]string) which lists the module's current packages, or empty when
-// unknown, which keeps every package.
+// Takes segments ([]admittedSegment) which is sorted in place by save time and name.
+// Takes modulePaths ([]string) which lists current module packages, or is empty when
+// membership is unknown.
 //
-// Returns map[string]moduleEncoding which maps each module package to its newest
+// Returns map[string]moduleEncoding which maps each retained package to its latest
 // encoding.
-func (s *typeStore) newestModuleEncodings(ctx context.Context, storeKey string, segments []TypeStoreSegment, modulePaths []string) map[string]moduleEncoding {
-	slices.SortFunc(segments, func(left, right TypeStoreSegment) int {
-		return cmp.Or(left.SavedAt.Compare(right.SavedAt), cmp.Compare(left.Name, right.Name))
+func (s *typeStore) newestModuleEncodings(ctx context.Context, storeKey string, segments []admittedSegment, modulePaths []string) map[string]moduleEncoding {
+	slices.SortFunc(segments, func(left, right admittedSegment) int {
+		return cmp.Or(left.segment.SavedAt.Compare(right.segment.SavedAt), cmp.Compare(left.segment.Name, right.segment.Name))
 	})
 	newest := make(map[string]moduleEncoding)
 	total := 0
-	for _, segment := range segments {
-		for path, pkg := range segment.Entry.TypeData.Packages {
+	for _, admitted := range segments {
+		for path, handle := range admitted.handles {
 			total++
-			newest[path] = moduleEncoding{pkg: pkg, key: segment.Entry.ModulePackageKeys[path], segment: segment.Name}
+			newest[path] = moduleEncoding{handle: handle, key: admitted.segment.Entry.ModulePackageKeys[path], segment: admitted.segment.Name}
 		}
 	}
 	if len(segments) < 2 || total == len(newest) {
@@ -433,24 +448,24 @@ func (s *typeStore) newestModuleEncodings(ctx context.Context, storeKey string, 
 	return s.readCompactedSegment(ctx, storeKey, written, newest)
 }
 
-// compactModuleSegments replaces superseded segments with one containing the surviving
-// encodings. It preserves the compacted segment and any segment another process has
-// rewritten since loading.
+// compactModuleSegments removes superseded segments after securing the surviving
+// packages.
+//
+// An existing segment containing exactly the survivors is reused. If a survivor cannot be
+// decoded or the replacement cannot be saved, all segments stay in place. Rewritten
+// segments are preserved.
 //
 // Takes storeKey (string) which identifies the store.
-// Takes segments ([]TypeStoreSegment) which are the module segments, oldest first.
+// Takes segments ([]admittedSegment) which lists the module segments, oldest first.
 // Takes survivors (map[string]moduleEncoding) which holds the encodings to keep.
 //
-// Returns string which names the segment compaction wrote, or empty when it wrote none,
-// because one loaded segment holds exactly the survivors, none survive, or the save
-// failed.
-func (s *typeStore) compactModuleSegments(ctx context.Context, storeKey string, segments []TypeStoreSegment, survivors map[string]moduleEncoding) string {
+// Returns string which names the new segment, or empty when none was written.
+func (s *typeStore) compactModuleSegments(ctx context.Context, storeKey string, segments []admittedSegment, survivors map[string]moduleEncoding) string {
+	ctx, l := logger_domain.From(ctx, log)
 	sources := make(map[string]struct{})
-	packages := make(map[string]*inspector_dto.Package, len(survivors))
 	keys := make(map[string]string, len(survivors))
 	for path, encoding := range survivors {
 		sources[encoding.segment] = struct{}{}
-		packages[path] = encoding.pkg
 		keys[path] = encoding.key
 	}
 	keep := ""
@@ -458,19 +473,24 @@ func (s *typeStore) compactModuleSegments(ctx context.Context, storeKey string, 
 	if source, whole := soleWholeSource(segments, sources, len(survivors)); whole {
 		keep = source
 	} else if len(survivors) > 0 {
-		name, saved := s.persist(ctx, storeKey, segments[len(segments)-1].Entry.ModuleRoot, packages, keys)
+		packages, err := materialiseSurvivors(ctx, survivors)
+		if err != nil {
+			l.Warn(ctx, "Skipped compacting type store segments because a surviving package cannot be decoded.",
+				logger_domain.String("store", storeKey), logger_domain.Error(err))
+			return ""
+		}
+		name, saved := s.persist(ctx, storeKey, segments[len(segments)-1].segment.Entry.ModuleRoot, packages, keys)
 		if !saved {
 			return ""
 		}
 		keep = name
 		written = name
 	}
-	ctx, l := logger_domain.From(ctx, log)
-	for _, segment := range segments {
-		if segment.Name == keep {
+	for _, admitted := range segments {
+		if admitted.segment.Name == keep {
 			continue
 		}
-		if err := s.provider.RemoveSupersededStoreSegment(ctx, segment); err != nil {
+		if err := s.provider.RemoveSupersededStoreSegment(ctx, admitted.segment); err != nil {
 			l.Warn(ctx, "Failed to delete a superseded module segment.", logger_domain.Error(err))
 		}
 	}
@@ -478,60 +498,81 @@ func (s *typeStore) compactModuleSegments(ctx context.Context, storeKey string, 
 	return written
 }
 
-// soleWholeSource reports whether every survivor comes from one loaded segment that holds
-// nothing else, so that segment can be kept as the compacted one.
+// materialiseSurvivors materialises the surviving module encodings so they can be written
+// to a new segment.
 //
-// Takes segments ([]TypeStoreSegment) which are the loaded module segments.
+// Takes survivors (map[string]moduleEncoding) which holds the encodings to keep.
+//
+// Returns map[string]*inspector_dto.Package which maps each survivor's path to its
+// package.
+// Returns error when any survivor cannot be materialised, naming the package and why.
+func materialiseSurvivors(ctx context.Context, survivors map[string]moduleEncoding) (map[string]*inspector_dto.Package, error) {
+	packages := make(map[string]*inspector_dto.Package, len(survivors))
+	for path, encoding := range survivors {
+		if encoding.handle == nil {
+			return nil, fmt.Errorf("package %q: %w", path, errPackageNotDecodable)
+		}
+		pkg, ok := encoding.handle.Package(ctx)
+		if !ok {
+			return nil, fmt.Errorf("package %q: %w", path, cmp.Or(encoding.handle.failureCause(), errPackageNotDecodable))
+		}
+		packages[path] = pkg
+	}
+	return packages, nil
+}
+
+// soleWholeSource reports whether one loaded segment contains exactly the surviving
+// packages.
+//
+// Takes segments ([]admittedSegment) which are the loaded module segments.
 // Takes sources (map[string]struct{}) which names the segments the survivors come from.
 // Takes survivors (int) which counts the survivors.
 //
 // Returns string which names that segment.
 // Returns bool which is true when it can be kept.
-func soleWholeSource(segments []TypeStoreSegment, sources map[string]struct{}, survivors int) (string, bool) {
+func soleWholeSource(segments []admittedSegment, sources map[string]struct{}, survivors int) (string, bool) {
 	if len(sources) != 1 {
 		return "", false
 	}
-	for _, segment := range segments {
-		if _, ok := sources[segment.Name]; ok {
-			return segment.Name, len(segment.Entry.TypeData.Packages) == survivors
+	for _, admitted := range segments {
+		if _, ok := sources[admitted.segment.Name]; ok {
+			return admitted.segment.Name, len(admitted.handles) == survivors
 		}
 	}
 	return "", false
 }
 
-// readCompactedSegment reads back the segment a compaction wrote and returns its
-// encodings in place of the ones decoded from the segments it replaced, so nothing those
-// segments held stays reachable from this process.
+// readCompactedSegment reloads the compacted encodings so the returned handles can
+// release their old backing storage.
 //
 // Takes storeKey (string) which identifies the store.
 // Takes name (string) which names the compacted segment.
-// Takes survivors (map[string]moduleEncoding) which holds the surviving encodings as
-// decoded from the replaced segments.
+// Takes survivors (map[string]moduleEncoding) which holds the original encodings to keep.
 //
-// Returns map[string]moduleEncoding which holds the compacted segment's encodings, or
-// survivors when the segment cannot be read back or does not hold exactly the surviving
-// encodings.
+// Returns map[string]moduleEncoding which holds the reloaded encodings, or survivors if
+// the read or admission fails or the package paths or memo keys differ.
 func (s *typeStore) readCompactedSegment(ctx context.Context, storeKey string, name string, survivors map[string]moduleEncoding) map[string]moduleEncoding {
 	ctx, l := logger_domain.From(ctx, log)
 	segment, err := s.provider.LoadStoreSegment(ctx, name)
+	var handles map[string]*PackageHandle
 	if err == nil {
-		err = admitStoreSegment(segment.Entry, storeKey)
+		handles, err = admitStoreSegment(segment, storeKey)
 	}
 	if err != nil {
 		l.Warn(ctx, "Kept the superseded module segments' encodings: the compacted segment could not be read back.",
 			logger_domain.String("segment", name), logger_domain.Error(err))
 		return survivors
 	}
-	if len(segment.Entry.TypeData.Packages) != len(survivors) {
+	if len(handles) != len(survivors) {
 		return survivors
 	}
 	compacted := make(map[string]moduleEncoding, len(survivors))
-	for path, pkg := range segment.Entry.TypeData.Packages {
+	for path, handle := range handles {
 		key := segment.Entry.ModulePackageKeys[path]
 		if survivor, held := survivors[path]; !held || survivor.key != key {
 			return survivors
 		}
-		compacted[path] = moduleEncoding{pkg: pkg, key: key, segment: name}
+		compacted[path] = moduleEncoding{handle: handle, key: key, segment: name}
 	}
 	s.counters.segmentsLoaded.Add(1)
 	return compacted
@@ -543,8 +584,8 @@ func (s *typeStore) readCompactedSegment(ctx context.Context, storeKey string, n
 func (s *typeStore) packageCount() int {
 	count := 0
 	for _, shard := range s.shards {
-		for pkg := range maps.Values(shard.packages) {
-			if pkg != nil {
+		for handle := range maps.Values(shard.packages) {
+			if handle != nil {
 				count++
 			}
 		}

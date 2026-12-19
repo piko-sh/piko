@@ -461,14 +461,14 @@ func findPageEntryByRoute(store templater_domain.ManifestStoreView, requestPath 
 	return store.GetPageEntry(pageKey)
 }
 
-// loadLayoutManifestStore reads the compiled manifest through a read-only sandbox rooted
-// at the manifest's directory and builds a manifest store from it.
+// loadLayoutManifestStore reads a compiled manifest through a read-only sandbox.
 //
-// Takes manifestPath (string) which is the path to the compiled manifest file.
+// Takes manifestPath (string) which identifies the compiled manifest file.
 //
-// Returns *templater_adapters.ManifestStore which holds the loaded page entries.
-// Returns error when the manifest directory cannot be opened or the manifest cannot be
-// read or parsed.
+// Returns store (*templater_adapters.ManifestStore) which holds the loaded entries, even
+// if closing the sandbox fails.
+// Returns err (error) which joins any sandbox close failure with the load error or
+// reports a failure to open the manifest directory.
 func loadLayoutManifestStore(ctx context.Context, manifestPath string) (store *templater_adapters.ManifestStore, err error) {
 	sandbox, err := safedisk.NewSandbox(filepath.Dir(manifestPath), safedisk.ModeReadOnly)
 	if err != nil {
@@ -480,8 +480,8 @@ func loadLayoutManifestStore(ctx context.Context, manifestPath string) (store *t
 		}
 	}()
 
-	provider := pagecontract_adapters.NewFlatBufferManifestProvider(
-		manifestPath, pagecontract_adapters.WithFlatBufferManifestSandbox(sandbox),
+	provider := pagecontract_adapters.NewPeriwinkleManifestProvider(
+		manifestPath, pagecontract_adapters.WithPeriwinkleManifestSandbox(sandbox),
 	)
 	store, err = templater_adapters.LoadManifestStore(ctx, provider)
 	if err != nil {

@@ -23,6 +23,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"os/exec"
 	"slices"
 	"testing"
 
@@ -45,7 +46,7 @@ func TestRunGenerate_NotAProject(t *testing.T) {
 	t.Chdir(t.TempDir())
 
 	var stdout, stderr bytes.Buffer
-	require.Equal(t, 1, RunGenerateWithIO(nil, &stdout, &stderr), "expected exit 1 outside a Piko project")
+	require.Equal(t, 1, RunGenerateWithIO(t.Context(), nil, &stdout, &stderr), "expected exit 1 outside a Piko project")
 }
 
 func TestRunGenerate_RunsGeneratorWithMode(t *testing.T) {
@@ -65,7 +66,7 @@ func TestRunGenerate_RunsGeneratorWithMode(t *testing.T) {
 			stubGoRunner(t, &calls)
 
 			var stdout, stderr bytes.Buffer
-			require.Equal(t, 0, RunGenerateWithIO(testCase.arguments, &stdout, &stderr), stderr.String())
+			require.Equal(t, 0, RunGenerateWithIO(t.Context(), testCase.arguments, &stdout, &stderr), stderr.String())
 			require.Len(t, calls, 1)
 			assert.Equal(t, []string{"run", "./cmd/generator", testCase.wantMode}, calls[0])
 		})
@@ -79,6 +80,8 @@ func TestRunGenerate_RejectsBadModeAndExtraArgs(t *testing.T) {
 	}{
 		{name: "unknown mode", arguments: []string{"bogus"}},
 		{name: "extra argument", arguments: []string{"all", "extra"}},
+		{name: "unknown flag", arguments: []string{"schemas", "--force"}},
+		{name: "accept breaking without schemas", arguments: []string{"manifest", "--accept-breaking"}},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -88,9 +91,102 @@ func TestRunGenerate_RejectsBadModeAndExtraArgs(t *testing.T) {
 			stubGoRunner(t, &calls)
 
 			var stdout, stderr bytes.Buffer
-			assert.Equal(t, 1, RunGenerateWithIO(testCase.arguments, &stdout, &stderr))
+			assert.Equal(t, 1, RunGenerateWithIO(t.Context(), testCase.arguments, &stdout, &stderr))
 			assert.NotEmpty(t, stderr.String(), "expected a message explaining the rejection")
 			assert.Empty(t, calls, "the generator must not run when arguments are rejected")
+		})
+	}
+}
+
+func TestRunGenerate_SchemasMode(t *testing.T) {
+	cases := []struct {
+		name            string
+		arguments       []string
+		wantMode        string
+		wantEnvironment []string
+	}{
+		{name: "schemas", arguments: []string{"schemas"}, wantMode: "schemas", wantEnvironment: nil},
+		{
+			name:            "schemas accepting a break",
+			arguments:       []string{"schemas", "--accept-breaking"},
+			wantMode:        "schemas",
+			wantEnvironment: []string{"PIKO_SCHEMAS_COMPATIBILITY_OVERRIDE=accept-breaking"},
+		},
+		{
+			name:            "flag before the default mode",
+			arguments:       []string{"-accept-breaking"},
+			wantMode:        "all",
+			wantEnvironment: []string{"PIKO_SCHEMAS_COMPATIBILITY_OVERRIDE=accept-breaking"},
+		},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			makePikoProject(t)
+			var calls [][]string
+			var environment []string
+			previous := runGoCommand
+			runGoCommand = func(_ context.Context, invocation goInvocation) int {
+				calls = append(calls, slices.Clone(invocation.arguments))
+				environment = invocation.environment
+				return 0
+			}
+			t.Cleanup(func() { runGoCommand = previous })
+
+			var stdout, stderr bytes.Buffer
+			require.Equal(t, 0, RunGenerateWithIO(t.Context(), testCase.arguments, &stdout, &stderr), stderr.String())
+			require.Len(t, calls, 1)
+			assert.Equal(t, []string{"run", "./cmd/generator", testCase.wantMode}, calls[0])
+			assert.Equal(t, testCase.wantEnvironment, environment)
+		})
+	}
+}
+
+func TestRunBuild_AcceptBreakingReachesOnlyTheGenerator(t *testing.T) {
+	t.Chdir(t.TempDir())
+	makePikoProject(t)
+	var environments [][]string
+	previous := runGoCommand
+	runGoCommand = func(_ context.Context, invocation goInvocation) int {
+		environments = append(environments, invocation.environment)
+		return 0
+	}
+	t.Cleanup(func() { runGoCommand = previous })
+
+	var stdout, stderr bytes.Buffer
+	require.Equal(t, 0, RunBuildWithIO(t.Context(), []string{"--accept-breaking"}, &stdout, &stderr), stderr.String())
+	require.Len(t, environments, 2)
+	assert.Equal(t, []string{"PIKO_SCHEMAS_COMPATIBILITY_OVERRIDE=accept-breaking"}, environments[0])
+	assert.Nil(t, environments[1])
+}
+
+func TestRunBuild_AcceptBreakingModeValidation(t *testing.T) {
+	cases := []struct {
+		name      string
+		arguments []string
+		wantCode  int
+	}{
+		{name: "schemas mode allows accept-breaking", arguments: []string{"--mode", "schemas", "--accept-breaking"}, wantCode: 0},
+		{name: "manifest mode rejects accept-breaking", arguments: []string{"--mode", "manifest", "--accept-breaking"}, wantCode: 1},
+		{name: "assets mode rejects accept-breaking", arguments: []string{"--mode", "assets", "--accept-breaking"}, wantCode: 1},
+		{name: "sql mode rejects accept-breaking", arguments: []string{"--mode", "sql", "--accept-breaking"}, wantCode: 1},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			makePikoProject(t)
+			var calls [][]string
+			stubGoRunner(t, &calls)
+
+			var stdout, stderr bytes.Buffer
+			code := RunBuildWithIO(t.Context(), testCase.arguments, &stdout, &stderr)
+			assert.Equal(t, testCase.wantCode, code, "stderr: %s", stderr.String())
+			if testCase.wantCode != 0 {
+				assert.Contains(t, stderr.String(), "--accept-breaking")
+				assert.Empty(t, calls, "build must not run when --accept-breaking is rejected for the mode")
+			} else {
+				assert.Len(t, calls, 2)
+			}
 		})
 	}
 }
@@ -100,7 +196,7 @@ func TestRunBuild_UnknownArg(t *testing.T) {
 	makePikoProject(t)
 
 	var stdout, stderr bytes.Buffer
-	require.Equal(t, 1, RunBuildWithIO([]string{"--bogus"}, &stdout, &stderr), "expected exit 1 for an unknown argument")
+	require.Equal(t, 1, RunBuildWithIO(t.Context(), []string{"--bogus"}, &stdout, &stderr), "expected exit 1 for an unknown argument")
 }
 
 func TestRunBuild_FlagParsing(t *testing.T) {
@@ -125,7 +221,7 @@ func TestRunBuild_FlagParsing(t *testing.T) {
 			stubGoRunner(t, &calls)
 
 			var stdout, stderr bytes.Buffer
-			code := RunBuildWithIO(testCase.arguments, &stdout, &stderr)
+			code := RunBuildWithIO(t.Context(), testCase.arguments, &stdout, &stderr)
 			assert.Equal(t, testCase.wantCode, code, "stderr: %s", stderr.String())
 			assert.Empty(t, calls, "no case here should reach the go toolchain")
 		})
@@ -138,7 +234,7 @@ func TestRunBuild_HelpGoesToStdout(t *testing.T) {
 	stubGoRunner(t, &calls)
 
 	var stdout, stderr bytes.Buffer
-	code := RunBuildWithIO([]string{"--help"}, &stdout, &stderr)
+	code := RunBuildWithIO(t.Context(), []string{"--help"}, &stdout, &stderr)
 	assert.Equal(t, 0, code, "help must exit zero even outside a Piko project")
 	assert.Contains(t, stdout.String(), "Usage: piko build", "help must be written to stdout")
 	assert.Empty(t, stderr.String(), "help must not be written to stderr")
@@ -164,7 +260,7 @@ func TestRunBuild_GeneratesThenBuilds(t *testing.T) {
 			stubGoRunner(t, &calls)
 
 			var stdout, stderr bytes.Buffer
-			code := RunBuildWithIO(testCase.arguments, &stdout, &stderr)
+			code := RunBuildWithIO(t.Context(), testCase.arguments, &stdout, &stderr)
 			require.Equal(t, 0, code, stderr.String())
 			require.Len(t, calls, 2, "expected the generator then the build, in that order")
 			assert.Equal(t, []string{"run", "./cmd/generator", "all"}, calls[0], "the generator must run first")
@@ -179,14 +275,14 @@ func TestRunBuild_GeneratorFailureAbortsBuild(t *testing.T) {
 
 	var calls [][]string
 	previous := runGoCommand
-	runGoCommand = func(_ context.Context, _, _ io.Writer, args ...string) int {
-		calls = append(calls, slices.Clone(args))
+	runGoCommand = func(_ context.Context, invocation goInvocation) int {
+		calls = append(calls, slices.Clone(invocation.arguments))
 		return 2
 	}
 	t.Cleanup(func() { runGoCommand = previous })
 
 	var stdout, stderr bytes.Buffer
-	code := RunBuildWithIO(nil, &stdout, &stderr)
+	code := RunBuildWithIO(t.Context(), nil, &stdout, &stderr)
 	assert.Equal(t, 2, code, "the generator exit code must propagate")
 	require.Len(t, calls, 1, "the build must not run after a generator failure")
 	assert.Equal(t, []string{"run", "./cmd/generator", "all"}, calls[0])
@@ -196,7 +292,7 @@ func TestRunDev_RejectsUnknownArguments(t *testing.T) {
 	t.Chdir(t.TempDir())
 
 	var stdout, stderr bytes.Buffer
-	code := RunDevWithIO([]string{"--anything"}, &stdout, &stderr)
+	code := RunDevWithIO(t.Context(), []string{"--anything"}, &stdout, &stderr)
 	assert.Equal(t, 1, code, "expected exit 1 for an unknown dev argument")
 	assert.NotEmpty(t, stderr.String(), "expected an error message naming the unknown argument")
 }
@@ -205,7 +301,7 @@ func TestRunDevInterpreted_RejectsUnknownArguments(t *testing.T) {
 	t.Chdir(t.TempDir())
 
 	var stdout, stderr bytes.Buffer
-	code := RunDevInterpretedWithIO([]string{"--anything"}, &stdout, &stderr)
+	code := RunDevInterpretedWithIO(t.Context(), []string{"--anything"}, &stdout, &stderr)
 	assert.Equal(t, 1, code, "expected exit 1 for an unknown dev-i argument")
 	assert.Contains(t, stderr.String(), "piko dev-i", "expected the error message to name the dev-i command")
 }
@@ -213,7 +309,7 @@ func TestRunDevInterpreted_RejectsUnknownArguments(t *testing.T) {
 func TestRunDev_GeneratesThenRuns(t *testing.T) {
 	cases := []struct {
 		name     string
-		run      func([]string, io.Writer, io.Writer) int
+		run      func(context.Context, []string, io.Writer, io.Writer) int
 		wantMode string
 	}{
 		{name: "dev", run: RunDevWithIO, wantMode: "dev"},
@@ -227,11 +323,44 @@ func TestRunDev_GeneratesThenRuns(t *testing.T) {
 			stubGoRunner(t, &calls)
 
 			var stdout, stderr bytes.Buffer
-			code := testCase.run(nil, &stdout, &stderr)
+			code := testCase.run(t.Context(), nil, &stdout, &stderr)
 			require.Equal(t, 0, code, stderr.String())
 			require.Len(t, calls, 2, "expected the generator then the dev server")
 			assert.Equal(t, []string{"run", "./cmd/generator", "all"}, calls[0])
 			assert.Equal(t, []string{"run", "./cmd/main", testCase.wantMode}, calls[1])
+		})
+	}
+}
+
+func TestRunDev_GenerateStepOnlyWarnsAboutBreakingSchemas(t *testing.T) {
+	cases := []struct {
+		name            string
+		wantEnvironment []string
+		setEnvironment  bool
+	}{
+		{name: "warn by default", wantEnvironment: []string{"PIKO_SCHEMAS_COMPATIBILITY=warn"}},
+		{name: "the user's setting wins", setEnvironment: true, wantEnvironment: nil},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			makePikoProject(t)
+			if testCase.setEnvironment {
+				t.Setenv(schemasCompatibilityEnvironment, "enforce")
+			}
+			var environments [][]string
+			previous := runGoCommand
+			runGoCommand = func(_ context.Context, invocation goInvocation) int {
+				environments = append(environments, invocation.environment)
+				return 0
+			}
+			t.Cleanup(func() { runGoCommand = previous })
+
+			var stdout, stderr bytes.Buffer
+			require.Equal(t, 0, RunDevWithIO(t.Context(), nil, &stdout, &stderr), stderr.String())
+			require.Len(t, environments, 2)
+			assert.Equal(t, testCase.wantEnvironment, environments[0])
+			assert.Nil(t, environments[1], "the dev server itself gets no extra environment")
 		})
 	}
 }
@@ -246,9 +375,32 @@ func makePikoProject(t *testing.T) {
 func stubGoRunner(t *testing.T, calls *[][]string) {
 	t.Helper()
 	previous := runGoCommand
-	runGoCommand = func(_ context.Context, _, _ io.Writer, args ...string) int {
-		*calls = append(*calls, slices.Clone(args))
+	runGoCommand = func(_ context.Context, invocation goInvocation) int {
+		*calls = append(*calls, slices.Clone(invocation.arguments))
 		return 0
 	}
 	t.Cleanup(func() { runGoCommand = previous })
+}
+
+func TestRunGo_ReportsTheChildExitCode(t *testing.T) {
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("the go toolchain is not available")
+	}
+	t.Parallel()
+
+	var stdout, stderr bytes.Buffer
+	code := runGo(t.Context(), goInvocation{
+		stdout:      &stdout,
+		stderr:      &stderr,
+		arguments:   []string{"env", "GONOSUMDB"},
+		environment: []string{"GONOSUMDB=example.invalid"},
+	})
+	require.Equal(t, 0, code, stderr.String())
+	assert.Equal(t, "example.invalid\n", stdout.String(), "the extra environment reaches the toolchain")
+
+	stdout.Reset()
+	stderr.Reset()
+	code = runGo(t.Context(), goInvocation{stdout: &stdout, stderr: &stderr, arguments: []string{"no-such-command"}, environment: nil})
+	assert.NotZero(t, code)
+	assert.Contains(t, stderr.String(), "`go no-such-command` failed")
 }

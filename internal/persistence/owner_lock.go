@@ -26,6 +26,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"piko.sh/piko/internal/filelock"
 )
 
 const (
@@ -54,15 +56,20 @@ type ownerLock struct {
 	file *os.File
 }
 
-// acquireOwnerLock takes the owner lock on a persistence directory without waiting, and
-// records this process's ID in the lock file for the next process to report.
+// acquireOwnerLock tries to claim a persistence directory without waiting.
+//
+// The owner writes its process ID for diagnostics. The write can fail without
+// releasing the lock, so the recorded ID may be missing or stale.
 //
 // Takes dir (string) which is the persistence directory.
 //
-// Returns *ownerLock which holds the lock until released.
-// Returns int which is the owning process's ID when another process holds the lock, or
-// zero when it is unknown.
-// Returns error which wraps errOwnerLockHeld when another process holds the lock.
+// Returns *ownerLock which the caller must release on success.
+// Returns int which is the recorded process ID on contention, or zero if unknown
+// or uncontested.
+// Returns error which is errOwnerLockHeld on contention or describes a file system
+// failure.
+//
+// Concurrency: Only Unix and Windows enforce exclusive ownership.
 func acquireOwnerLock(dir string) (*ownerLock, int, error) {
 	if err := os.MkdirAll(dir, ownerDirPermissions); err != nil { //nolint:gosec // dir is the operator-configured persistence directory
 		return nil, 0, fmt.Errorf("creating persistence directory: %w", err)
@@ -72,10 +79,10 @@ func acquireOwnerLock(dir string) (*ownerLock, int, error) {
 	if err != nil {
 		return nil, 0, fmt.Errorf("opening owner lock: %w", err)
 	}
-	if err := lockFile(file); err != nil {
+	if err := filelock.TryLock(file.Fd()); err != nil {
 		_ = file.Close()
-		if errors.Is(err, errOwnerLockHeld) {
-			return nil, readOwnerPID(path), err
+		if errors.Is(err, filelock.ErrLocked) {
+			return nil, readOwnerPID(path), errOwnerLockHeld
 		}
 		return nil, 0, fmt.Errorf("locking %s: %w", path, err)
 	}
@@ -85,14 +92,16 @@ func acquireOwnerLock(dir string) (*ownerLock, int, error) {
 	return &ownerLock{file: file}, 0, nil
 }
 
-// release gives up the owner lock.
+// release closes the lock file unless the lock is nil or already released.
 //
-// Returns error when the lock file cannot be closed.
+// Returns error when closing the file fails. Unlock errors are ignored.
+//
+// Concurrency: Calls on the same lock must not overlap.
 func (l *ownerLock) release() error {
 	if l == nil || l.file == nil {
 		return nil
 	}
-	_ = unlockFile(l.file)
+	_ = filelock.Unlock(l.file.Fd())
 	err := l.file.Close()
 	l.file = nil
 	return err

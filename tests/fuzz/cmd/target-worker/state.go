@@ -122,22 +122,23 @@ func checkPersistence(_ context.Context, choices *tape.Tape, _ *casefile.Case) e
 	if err != nil {
 		return fmt.Errorf("encoding task: %w", err)
 	}
+	got, err := codec.DecodeValue(wire)
+	if err != nil {
+		return fmt.Errorf("decoding task: %w", err)
+	}
+	if !got.CreatedAt.Equal(want.CreatedAt) {
+		return property("timestamp", "persisted creation time changed")
+	}
+	got.CreatedAt = want.CreatedAt
+	if !reflect.DeepEqual(*got, want) {
+		return property("task-state", "task state changed across persisted representation: got %+v want %+v", got, want)
+	}
 	legacy, err := json.Marshal(want)
 	if err != nil {
 		return fmt.Errorf("encoding legacy task JSON: %w", err)
 	}
-	for _, encoded := range [][]byte{wire, legacy} {
-		got, err := codec.DecodeValue(encoded)
-		if err != nil {
-			return fmt.Errorf("decoding task: %w", err)
-		}
-		if !got.CreatedAt.Equal(want.CreatedAt) {
-			return property("timestamp", "persisted creation time changed")
-		}
-		got.CreatedAt = want.CreatedAt
-		if !reflect.DeepEqual(*got, want) {
-			return property("task-state", "task state changed across persisted representation: got %+v want %+v", got, want)
-		}
+	if _, err := codec.DecodeValue(legacy); err == nil {
+		return property("legacy-rejected", "legacy JSON task record was accepted")
 	}
 	return nil
 }
@@ -161,13 +162,24 @@ func checkRegistry(_ context.Context, choices *tape.Tape, _ *casefile.Case) erro
 		artefact.ActualVariants = []registry_dto.Variant{variant}
 		metadata = append(metadata, &artefact)
 	}
-	want := registry_domain.SeedDigest(metadata)
+	want, err := registry_domain.SeedDigest(metadata)
+	if err != nil {
+		return fmt.Errorf("computing seed digest: %w", err)
+	}
 	metadata[0], metadata[1] = metadata[1], metadata[0]
-	if registry_domain.SeedDigest(metadata) != want {
+	reordered, err := registry_domain.SeedDigest(metadata)
+	if err != nil {
+		return fmt.Errorf("computing reordered seed digest: %w", err)
+	}
+	if reordered != want {
 		return property("order", "release digest depends on item order")
 	}
 	metadata[0].ActualVariants[0].ContentHash += "!"
-	if registry_domain.SeedDigest(metadata) == want {
+	mutated, err := registry_domain.SeedDigest(metadata)
+	if err != nil {
+		return fmt.Errorf("computing mutated seed digest: %w", err)
+	}
+	if mutated == want {
 		return property("content-change", "release digest ignored changed content")
 	}
 	return nil

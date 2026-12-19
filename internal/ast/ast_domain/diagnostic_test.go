@@ -964,3 +964,17 @@ func TestDeduplicateDiagnostics(t *testing.T) {
 		assert.Equal(t, "third", result[2].Message)
 	})
 }
+
+func TestDiagnosticDocsURLRoutesSchemaCompilerCodes(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "https://piko.sh/diagnostics/T141", DiagnosticDocsURL("T141"))
+	assert.Equal(t, "https://piko.sh/diagnostics/S005", DiagnosticDocsURL("S005"))
+	assert.Equal(t, periwinkleDiagnosticsURL, DiagnosticDocsURL("P050"))
+	assert.Contains(t, DiagnosticDocsLine("P050"), "piko explain P050")
+
+	for _, code := range []string{"P05", "P0500", "PX50", "p050", ""} {
+		assert.False(t, IsPeriwinkleDiagnosticCode(code), code)
+	}
+	assert.True(t, IsPeriwinkleDiagnosticCode("P001"))
+}

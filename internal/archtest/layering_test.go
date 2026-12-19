@@ -62,7 +62,7 @@ var (
 	}
 	extraHexagonDirectories = map[string][]string{
 		"ast":       {"ast_schema"},
-		"generator": {"generator_helpers"},
+		"generator": {"generator_helpers", "generator_schema"},
 		"render":    {"render_templates"},
 		"wasm":      {"wasm_data"},
 	}

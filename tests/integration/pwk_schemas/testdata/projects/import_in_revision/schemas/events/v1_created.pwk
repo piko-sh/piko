@@ -1,0 +1,11 @@
+package events
+
+schema events
+
+import "_shared/money.pwk"
+
+@root
+type Created record {
+    ID    uint64
+    Total Money
+}

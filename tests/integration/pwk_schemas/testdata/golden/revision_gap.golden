@@ -1,0 +1,27 @@
+packages:
+  events package=events kind=lineage import=piko.sh/piko/tests/integration/pwk_schemas/schemas/events generated=false breaking=false snapshot_advanced=false options_recorded=false removed=false
+diagnostics:
+  schemas/events: error [S003] periwinkle: lineage revisions must be contiguous: missing V2 between V1 and V3
+files:
+  schemas/events/v1_created.pwk
+  schemas/events/v3_renamed.pwk
+
+--- schemas/events/v1_created.pwk
+package events
+
+schema events
+
+@root
+type Event record {
+    ID uint64
+}
+
+--- schemas/events/v3_renamed.pwk
+package events
+
+schema events
+
+@root
+type Event record {
+    ID string
+}

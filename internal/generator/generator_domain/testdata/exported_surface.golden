@@ -8,6 +8,7 @@ func CheckEmissionDiagnostics(ctx context.Context, sourcePath string, diagnostic
 type CodeEmitterFactoryPort interface{NewEmitter() CodeEmitterPort}
 type CodeEmitterPort interface{EmissionStats() generator_dto.EmissionStats; EmitCode(ctx context.Context, annotationResult *annotator_dto.AnnotationResult, compiled *midend_dto.CompileResult, request generator_dto.GenerateRequest) ([]byte, []*ast_domain.Diagnostic, error)}
 type CollectionEmitterPort interface{EmitCollection(ctx context.Context, collectionName string, items []collection_dto.ContentItem) (EmittedCollection, error)}
+func CommitJournalFrameLimits(options ...wire.VerifyOption) *wire.VerifyLimits
 type CompiledScript struct
   field ID string
   field Code []byte
@@ -18,6 +19,7 @@ type ComponentArtefactBuilder struct
   method ComponentArtefactBuilder.WithSVGCatalogue(catalogue midend_domain.SVGCataloguePort) *ComponentArtefactBuilder
   method ComponentArtefactBuilder.WithSVGCatalogueHelperEmitter(emitter SVGCatalogueHelperEmitter) *ComponentArtefactBuilder
   method ComponentArtefactBuilder.WithSVGCatalogueLoader(loader SVGCatalogueLoaderPort) *ComponentArtefactBuilder
+func ConfigureFrameLimits(limits FrameLimits)
 const DefaultCompileMemoBytes untyped int = 67108864
 const DefaultMaxJournalBytes int64 = 33554432
 const DefaultMaxJournalEntries untyped int = 65536
@@ -46,6 +48,10 @@ var ErrSVGProjectCatalogueLimitExceeded error
 var ErrStaleGeneration error
 type FSReaderPort interface{ReadFile(ctx context.Context, filePath string) ([]byte, error)}
 const FilePermission untyped int = 416
+type FrameLimits struct
+  field MaxJournalBytes int64
+  field MaxPageOutputRecords int
+  field MaxJournalEntries int
 type GenerateProjectOption func(*generateProjectOptions)
 type GeneratedActions struct
   field RegistryCode []byte
@@ -60,6 +66,7 @@ type GenerationCommitter struct
   method GenerationCommitter.Commit(ctx context.Context, staged *StagedGeneration, manifest StagedFile) error
 type GenerationCommitterOption func(*GenerationCommitter)
 type GenerationFileStorePort interface{Exists(path string) (bool, error); HoldsContent(path string, data []byte) (bool, error); KeepCopy(from string, to string) error; LockCommits(ctx context.Context) (io.Closer, error); ReadFile(path string, limit int64) ([]byte, error); Remove(path string) error; RemoveAll(path string) error; Rename(from string, to string) error; SyncDirectory(path string) error; WriteFile(ctx context.Context, path string, data []byte) error; GeneratedFileListerPort}
+func GenerationRecordFrameLimits(options ...wire.VerifyOption) *wire.VerifyLimits
 type GenerationSequence struct
   method GenerationSequence.Issue(ctx context.Context) (uint64, error)
 type GeneratorPathsConfig struct
@@ -142,6 +149,7 @@ type PageOutputFileStat struct
   field Size int64
   field ModTimeNanos int64
 type PageOutputKey string
+func PageOutputLedgerFrameLimits(options ...wire.VerifyOption) *wire.VerifyLimits
 type PageOutputReuse struct
   method PageOutputReuse.Reuses() bool
 type PageOutputReuseOption func(*PageOutputReuse)

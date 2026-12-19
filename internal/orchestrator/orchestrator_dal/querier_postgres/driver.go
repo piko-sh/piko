@@ -115,7 +115,7 @@ func (d *driver) UpdateTask(ctx context.Context, params dalcore.UpdateTaskParams
 		ExecuteAt:          params.ExecuteAt,
 		Attempt:            params.Attempt,
 		LastError:          orchestrator_db.NullFrom(params.LastError),
-		Result:             orchestrator_db.NullFrom(params.Result),
+		Result:             params.Result,
 		Payload:            params.Payload,
 		Config:             params.Config,
 		UpdatedAt:          params.UpdatedAt,
@@ -406,7 +406,7 @@ func toCreateTaskParams(params dalcore.CreateTaskParams) orchestrator_db.CreateT
 		Background:         params.Background,
 		OwnerInstance:      params.OwnerInstance,
 		LastError:          orchestrator_db.NullFrom(params.LastError),
-		Result:             orchestrator_db.NullFrom(params.Result),
+		Result:             params.Result,
 	}
 }
 
@@ -438,12 +438,12 @@ func toTaskRows[R wholeTaskRow](rows []R) []dalcore.TaskRow {
 // Returns dalcore.TaskRow which carries the same columns.
 func toTaskRow(row *orchestrator_db.GetTasksByIDRow) dalcore.TaskRow {
 	return dalcore.TaskRow{
-		Result:             row.Result.Ptr(),
+		Result:             row.Result,
 		DeduplicationKey:   row.DeduplicationKey.Ptr(),
 		LastError:          row.LastError.Ptr(),
 		RerunID:            row.RerunID.Ptr(),
-		RerunPayload:       row.RerunPayload.Ptr(),
-		RerunConfig:        row.RerunConfig.Ptr(),
+		RerunPayload:       row.RerunPayload,
+		RerunConfig:        row.RerunConfig,
 		Payload:            row.Payload,
 		Config:             row.Config,
 		Status:             row.Status,

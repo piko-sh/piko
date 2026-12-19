@@ -319,3 +319,17 @@ func TestWithdrawRuntimeBodyRenderer(t *testing.T) {
 		})
 	}
 }
+
+func TestContainer_ConfigureFrameLimitsAcceptsConfiguredAndDefaultCollectionLimits(t *testing.T) {
+	c := NewContainer()
+	c.serverConfig.Build.CollectionMaxBytes = new(int64(-1))
+	c.serverConfig.Build.SearchIndexMaxBytes = new(int64(1 << 30))
+	c.serverConfig.Build.SearchMaxPrefixTerms = new(50)
+	t.Cleanup(NewContainer().configureFrameLimits)
+
+	assert.NotPanics(t, c.configureFrameLimits)
+
+	service, err := c.GetSearchService()
+	require.NoError(t, err)
+	assert.NotNil(t, service)
+}

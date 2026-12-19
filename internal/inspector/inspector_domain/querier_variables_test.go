@@ -28,7 +28,7 @@ import (
 
 func newQuerierWithVariables() *TypeQuerier {
 	return &TypeQuerier{
-		typeData: &inspector_dto.TypeData{
+		packages: NewPackageSet(&inspector_dto.TypeData{
 			Packages: map[string]*inspector_dto.Package{
 				"my/pkg": {
 					Name: "pkg",
@@ -59,16 +59,17 @@ func newQuerierWithVariables() *TypeQuerier {
 					},
 				},
 			},
-		},
+		}),
 	}
 }
 
 func TestFindPackageVariable(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 	t.Run("should find variable via alias resolution", func(t *testing.T) {
 		t.Parallel()
 		querier := newQuerierWithVariables()
-		v := querier.FindPackageVariable("pkg", "MaxRetries", "my/main", "/src/app.go")
+		v := querier.FindPackageVariable(ctx, "pkg", "MaxRetries", "my/main", "/src/app.go")
 		require.NotNil(t, v)
 		assert.Equal(t, "MaxRetries", v.Name)
 		assert.Equal(t, "int", v.TypeString)
@@ -77,7 +78,7 @@ func TestFindPackageVariable(t *testing.T) {
 	t.Run("should capitalise lowercase variable name", func(t *testing.T) {
 		t.Parallel()
 		querier := newQuerierWithVariables()
-		v := querier.FindPackageVariable("pkg", "maxRetries", "my/main", "/src/app.go")
+		v := querier.FindPackageVariable(ctx, "pkg", "maxRetries", "my/main", "/src/app.go")
 		require.NotNil(t, v)
 		assert.Equal(t, "MaxRetries", v.Name)
 	})
@@ -85,25 +86,25 @@ func TestFindPackageVariable(t *testing.T) {
 	t.Run("should return nil for nil typeData", func(t *testing.T) {
 		t.Parallel()
 		querier := &TypeQuerier{}
-		assert.Nil(t, querier.FindPackageVariable("pkg", "MaxRetries", "my/main", "/src/app.go"))
+		assert.Nil(t, querier.FindPackageVariable(ctx, "pkg", "MaxRetries", "my/main", "/src/app.go"))
 	})
 
 	t.Run("should return nil for nil Packages", func(t *testing.T) {
 		t.Parallel()
-		querier := &TypeQuerier{typeData: &inspector_dto.TypeData{}}
-		assert.Nil(t, querier.FindPackageVariable("pkg", "MaxRetries", "my/main", "/src/app.go"))
+		querier := &TypeQuerier{packages: NewPackageSet(&inspector_dto.TypeData{})}
+		assert.Nil(t, querier.FindPackageVariable(ctx, "pkg", "MaxRetries", "my/main", "/src/app.go"))
 	})
 
 	t.Run("should return nil when alias resolution fails", func(t *testing.T) {
 		t.Parallel()
 		querier := newQuerierWithVariables()
-		assert.Nil(t, querier.FindPackageVariable("unknown", "MaxRetries", "my/main", "/src/app.go"))
+		assert.Nil(t, querier.FindPackageVariable(ctx, "unknown", "MaxRetries", "my/main", "/src/app.go"))
 	})
 
 	t.Run("should return nil when target package not found", func(t *testing.T) {
 		t.Parallel()
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				Packages: map[string]*inspector_dto.Package{
 					"my/main": {
 						Name: "main",
@@ -115,15 +116,15 @@ func TestFindPackageVariable(t *testing.T) {
 						},
 					},
 				},
-			},
+			}),
 		}
-		assert.Nil(t, querier.FindPackageVariable("missing", "Foo", "my/main", "/src/app.go"))
+		assert.Nil(t, querier.FindPackageVariable(ctx, "missing", "Foo", "my/main", "/src/app.go"))
 	})
 
 	t.Run("should return nil for nil Variables map", func(t *testing.T) {
 		t.Parallel()
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				Packages: map[string]*inspector_dto.Package{
 					"my/pkg": {
 						Name:      "pkg",
@@ -141,38 +142,39 @@ func TestFindPackageVariable(t *testing.T) {
 						},
 					},
 				},
-			},
+			}),
 		}
-		assert.Nil(t, querier.FindPackageVariable("pkg", "Foo", "my/main", "/src/app.go"))
+		assert.Nil(t, querier.FindPackageVariable(ctx, "pkg", "Foo", "my/main", "/src/app.go"))
 	})
 
 	t.Run("should return nil for missing variable name", func(t *testing.T) {
 		t.Parallel()
 		querier := newQuerierWithVariables()
-		assert.Nil(t, querier.FindPackageVariable("pkg", "NonExistent", "my/main", "/src/app.go"))
+		assert.Nil(t, querier.FindPackageVariable(ctx, "pkg", "NonExistent", "my/main", "/src/app.go"))
 	})
 }
 
 func TestFindPackageVariableType(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 	t.Run("should return type string for found variable", func(t *testing.T) {
 		t.Parallel()
 		querier := newQuerierWithVariables()
-		result := querier.FindPackageVariableType("pkg", "MaxRetries", "my/main", "/src/app.go")
+		result := querier.FindPackageVariableType(ctx, "pkg", "MaxRetries", "my/main", "/src/app.go")
 		assert.Equal(t, "int", result)
 	})
 
 	t.Run("should return empty string when variable not found", func(t *testing.T) {
 		t.Parallel()
 		querier := newQuerierWithVariables()
-		result := querier.FindPackageVariableType("pkg", "NonExistent", "my/main", "/src/app.go")
+		result := querier.FindPackageVariableType(ctx, "pkg", "NonExistent", "my/main", "/src/app.go")
 		assert.Equal(t, "", result)
 	})
 
 	t.Run("should return empty string for nil typeData", func(t *testing.T) {
 		t.Parallel()
 		querier := &TypeQuerier{}
-		result := querier.FindPackageVariableType("pkg", "Foo", "my/main", "/src/app.go")
+		result := querier.FindPackageVariableType(ctx, "pkg", "Foo", "my/main", "/src/app.go")
 		assert.Equal(t, "", result)
 	})
 }

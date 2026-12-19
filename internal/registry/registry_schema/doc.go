@@ -16,6 +16,9 @@
 // forms of oppression. We built this to empower people, not to
 // enable those who would strip others of their rights and dignity.
 
-// Package registry_schema provides FlatBuffer serialisation and schema versioning for
-// registry artefacts.
+// Package registry_schema encodes and decodes registry artefact metadata.
+//
+// Stored rows require a checksum and may use a compatible schema revision, so releases
+// sharing a database can read each other's rows. Release digests use the checksum-free
+// canonical encoding.
 package registry_schema

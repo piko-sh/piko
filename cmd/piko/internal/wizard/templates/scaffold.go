@@ -268,6 +268,7 @@ func createDirs(factory safedisk.Factory, data ScaffoldData) error {
 		"pages",
 		"partials",
 		"pkg",
+		"schemas",
 		"lib/icons",
 		"styles",
 		"dist",
@@ -343,6 +344,11 @@ func createReadmes(factory safedisk.Factory, data ScaffoldData) error {
 
 	destination := filepath.Join(data.DestinationPath, "README.md")
 	if err := createFromTemplate(factory, destination, "readmes/main_readme.md.tmpl", ReadmesFS, data); err != nil {
+		return err
+	}
+
+	schemasReadmeDest := filepath.Join(data.DestinationPath, "schemas", "README.md")
+	if err := createFromTemplate(factory, schemasReadmeDest, "readmes/schemas.md.tmpl", ReadmesFS, data); err != nil {
 		return err
 	}
 

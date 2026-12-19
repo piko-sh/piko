@@ -30,7 +30,6 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"piko.sh/piko/internal/cache/cache_domain"
 	"piko.sh/piko/internal/captcha/captcha_dto"
-	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/daemon/daemon_adapters"
 	"piko.sh/piko/internal/daemon/daemon_domain"
 	"piko.sh/piko/internal/daemon/daemon_frontend"
@@ -82,31 +81,6 @@ const (
 	// defaultCacheWriteConcurrency is how many cache writes the page cache middleware runs
 	// at once.
 	defaultCacheWriteConcurrency = 5
-)
-
-var (
-	// errUnknownManifestFormat is a specific error for invalid configuration.
-	errUnknownManifestFormat = errors.New("invalid or unknown manifestFormat in config")
-
-	// manifestProviderBuilders is a dispatch table mapping format strings to builder
-	// functions. Each builder receives the manifest file path and an optional sandbox for
-	// safe filesystem access.
-	manifestProviderBuilders = map[string]manifestProviderBuilder{
-		manifestFormatJSON: func(path string, sandbox safedisk.Sandbox, maxBytes int64) pagecontract_domain.ManifestProviderPort {
-			opts := []pagecontract_adapters.JSONManifestProviderOption{pagecontract_adapters.WithJSONManifestMaxBytes(maxBytes)}
-			if sandbox != nil {
-				opts = append(opts, pagecontract_adapters.WithJSONManifestSandbox(sandbox))
-			}
-			return pagecontract_adapters.NewJSONManifestProvider(path, opts...)
-		},
-		manifestFormatFlatbuffers: func(path string, sandbox safedisk.Sandbox, maxBytes int64) pagecontract_domain.ManifestProviderPort {
-			opts := []pagecontract_adapters.FlatBufferManifestProviderOption{pagecontract_adapters.WithFlatBufferManifestMaxBytes(maxBytes)}
-			if sandbox != nil {
-				opts = append(opts, pagecontract_adapters.WithFlatBufferManifestSandbox(sandbox))
-			}
-			return pagecontract_adapters.NewFlatBufferManifestProvider(path, opts...)
-		},
-	}
 )
 
 // routerOperation holds state and dependencies for a single router build.
@@ -335,9 +309,6 @@ func (op *routerOperation) buildRouterConfig(ctx context.Context) *daemon_domain
 		previewHandler:    op.devPreviewHandler,
 	}, op.disableHTTPCache)
 }
-
-// manifestProviderBuilder creates a manifest provider with a file size limit.
-type manifestProviderBuilder func(path string, sandbox safedisk.Sandbox, maxBytes int64) pagecontract_domain.ManifestProviderPort
 
 // devRouterHandlers holds optional dev-mode handlers passed to buildRouter.
 type devRouterHandlers struct {
@@ -581,7 +552,8 @@ func createManifestProvider(ctx context.Context, c *Container) (pagecontract_dom
 
 	if len(c.embeddedManifest) > 0 {
 		l.Internal(ctx, "Loading component manifest from embedded bytes (embedded mode)")
-		return c.checkWebsiteConfigFingerprint(pagecontract_adapters.NewFlatBufferManifestProviderFromBytes(c.embeddedManifest)), nil
+		return c.checkWebsiteConfigFingerprint(pagecontract_adapters.NewPeriwinkleManifestProviderFromBytes(c.embeddedManifest,
+			pagecontract_adapters.WithPeriwinkleManifestMaxBytes(c.manifestMaxBytes()))), nil
 	}
 
 	if c.embeddedPikoFS != nil {
@@ -592,23 +564,23 @@ func createManifestProvider(ctx context.Context, c *Container) (pagecontract_dom
 
 	distDir := filepath.Join(deref(serverConfig.Paths.BaseDir, "."), distDirName)
 	manifestPath := filepath.Join(distDir, manifestFilenameBinary)
-	l.Internal(ctx, "Loading component manifest",
-		logger_domain.String("format", config.ManifestFormat),
-		logger_domain.String("path", manifestPath),
-	)
-
-	builder, ok := manifestProviderBuilders[config.ManifestFormat]
-	if !ok {
-		return nil, fmt.Errorf("%w: %s", errUnknownManifestFormat, config.ManifestFormat)
-	}
+	l.Internal(ctx, "Loading component manifest", logger_domain.String("path", manifestPath))
 
 	sandbox, err := c.createSandbox("manifest-read", distDir, safedisk.ModeReadOnly)
 	if err != nil {
 		return nil, fmt.Errorf("opening manifest directory %q: %w", distDir, err)
 	}
 
-	return c.checkWebsiteConfigFingerprint(builder(manifestPath, sandbox,
-		int64(deref(serverConfig.Build.ManifestMaxBytes, int(pagecontract_adapters.DefaultManifestMaxBytes))))), nil
+	return c.checkWebsiteConfigFingerprint(pagecontract_adapters.NewPeriwinkleManifestProvider(manifestPath,
+		pagecontract_adapters.WithPeriwinkleManifestMaxBytes(c.manifestMaxBytes()),
+		pagecontract_adapters.WithPeriwinkleManifestSandbox(sandbox))), nil
+}
+
+// manifestMaxBytes returns the configured size limit for the compiled manifest.
+//
+// Returns int64 which is the limit in bytes, shared by the build and the server.
+func (c *Container) manifestMaxBytes() int64 {
+	return int64(deref(c.serverConfig.Build.ManifestMaxBytes, int(pagecontract_adapters.DefaultManifestMaxBytes)))
 }
 
 // buildRouteSettings constructs a RouteSettings from the server configuration,

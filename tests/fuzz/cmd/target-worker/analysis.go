@@ -271,7 +271,11 @@ func checkCachedField(choices *tape.Tape, typeName, expression string) error {
 	packageInfo.NamedTypes = map[string]*inspector_dto.Type{typeName: &namedType}
 	var typeData inspector_dto.TypeData
 	typeData.Packages = map[string]*inspector_dto.Package{packagePath: &packageInfo}
-	got, err := inspector_adapters.DecodeTypeDataFromFBS(inspector_adapters.EncodeTypeDataToFBS(&typeData))
+	encoded, err := inspector_adapters.EncodeTypeData(&typeData)
+	if err != nil {
+		return fmt.Errorf("encoding cached type data: %w", err)
+	}
+	got, err := inspector_adapters.DecodeTypeData(encoded)
 	if err != nil {
 		return fmt.Errorf("decoding cached type data: %w", err)
 	}

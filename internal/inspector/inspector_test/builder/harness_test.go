@@ -60,6 +60,7 @@ type JSONAssertion struct {
 }
 
 func runBuilderTestCase(t *testing.T, tc testCase) {
+	ctx := t.Context()
 	t.Helper()
 
 	specPath := filepath.Join(tc.Path, "testspec.json")
@@ -109,16 +110,16 @@ func runBuilderTestCase(t *testing.T, tc testCase) {
 	}
 
 	dumpOpts.Format = inspector_domain.DumpFormatReadable
-	readableDump, err := inspector_domain.DumpTypeData(builder.last, dumpOpts)
+	readableDump, err := inspector_domain.DumpTypeData(ctx, builder.last, dumpOpts)
 	require.NoError(t, err)
 	checkGoldenFile(t, tc.Name, filepath.Join(goldenDir, "dump.txt"), readableDump)
 
 	dumpOpts.Format = inspector_domain.DumpFormatJSON
-	jsonDump, err := inspector_domain.DumpTypeData(builder.last, dumpOpts)
+	jsonDump, err := inspector_domain.DumpTypeData(ctx, builder.last, dumpOpts)
 	require.NoError(t, err)
 	checkGoldenFile(t, tc.Name, filepath.Join(goldenDir, "dump.json"), jsonDump)
 
-	fullSanitisedJSON, err := inspector_domain.DumpTypeData(builder.last, inspector_domain.DumpOptions{
+	fullSanitisedJSON, err := inspector_domain.DumpTypeData(ctx, builder.last, inspector_domain.DumpOptions{
 		Format:                 inspector_domain.DumpFormatJSON,
 		SanitisePathPrefix:     testdataRoot,
 		SanitiseModCachePrefix: modCache,

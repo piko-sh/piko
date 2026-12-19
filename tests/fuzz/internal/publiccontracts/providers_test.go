@@ -58,7 +58,7 @@ func TestPublicFamilyAndAdapterCoverage(t *testing.T) {
 	for _, file := range files {
 		assert.True(t, seen[strings.TrimSuffix(file, "/go.mod")], "missing module %s", file)
 	}
-	assert.Equal(t, 8, overlays, "overlay tests")
+	assert.Equal(t, 7, overlays, "overlay tests")
 	assert.Equal(t, len(files), modules)
 	assert.True(t, seen["wdk/events/events_provider_gochannel"], "incomplete public contract inventory")
 }

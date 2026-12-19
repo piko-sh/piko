@@ -19,21 +19,23 @@
 package search_domain
 
 import (
+	"context"
+	"errors"
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"piko.sh/piko/internal/collection/collection_dto"
 	"piko.sh/piko/internal/linguistics/linguistics_domain"
-	fb "piko.sh/piko/internal/search/search_schema/search_schema_gen"
+	"piko.sh/piko/internal/search/search_dto"
 )
 
 func TestIndexBuilder_NewIndexBuilder(t *testing.T) {
-	builder := NewIndexBuilder()
+	builder := NewIndexBuilder(nil)
 
-	if builder == nil {
-		t.Fatal("Expected builder to be non-nil")
-	}
+	require.NotNil(t, builder)
 }
 
 func TestIndexBuilder_detectLanguage(t *testing.T) {
@@ -121,12 +123,10 @@ func TestIndexBuilder_detectLanguage(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			builder := NewIndexBuilder()
+			builder := NewIndexBuilder(nil)
 			language := builder.detectLanguage(tc.items)
 
-			if language != tc.wantLanguage {
-				t.Errorf("detectLanguage: got %s, want %s", language, tc.wantLanguage)
-			}
+			assert.Equal(t, tc.wantLanguage, language, "detectLanguage")
 		})
 	}
 }
@@ -186,9 +186,7 @@ func TestMapLanguageCode(t *testing.T) {
 		t.Run(tc.code, func(t *testing.T) {
 			language := mapLanguageCode(tc.code)
 
-			if language != tc.wantLanguage {
-				t.Errorf("mapLanguageCode(%s): got %s, want %s", tc.code, language, tc.wantLanguage)
-			}
+			assert.Equal(t, tc.wantLanguage, language, "mapLanguageCode(%s)", tc.code)
 		})
 	}
 }
@@ -248,26 +246,18 @@ func TestIndexBuilder_calculateCorpusStats(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			builder := NewIndexBuilder()
+			builder := NewIndexBuilder(nil)
 			stats := builder.calculateCorpusStats(tc.docMeta)
 
-			if stats.TotalDocuments != tc.wantTotalDocuments {
-				t.Errorf("TotalDocuments: got %d, want %d", stats.TotalDocuments, tc.wantTotalDocuments)
-			}
-
-			if stats.AverageFieldLength != tc.wantAverageFieldLen {
-				t.Errorf("AverageFieldLength: got %.2f, want %.2f", stats.AverageFieldLength, tc.wantAverageFieldLen)
-			}
-
-			if stats.VocabSize != tc.wantVocabSize {
-				t.Errorf("VocabSize: got %d, want %d", stats.VocabSize, tc.wantVocabSize)
-			}
+			assert.Equal(t, tc.wantTotalDocuments, stats.TotalDocuments, "TotalDocuments")
+			assert.Equal(t, tc.wantAverageFieldLen, stats.AverageFieldLength, "AverageFieldLength")
+			assert.Equal(t, tc.wantVocabSize, stats.VocabSize, "VocabSize")
 		})
 	}
 }
 
 func TestIndexBuilder_calculateIDF(t *testing.T) {
-	builder := NewIndexBuilder()
+	builder := NewIndexBuilder(nil)
 
 	index := map[string]*termInfo{
 		"test": {
@@ -291,22 +281,18 @@ func TestIndexBuilder_calculateIDF(t *testing.T) {
 	builder.calculateIDF(index, totalDocuments)
 
 	for term, info := range index {
-		if info.idf == 0 {
-			t.Errorf("Expected IDF to be calculated for term '%s'", term)
-		}
+		assert.NotZero(t, info.idf, "IDF of term %q", term)
 
 		if term == "rare" {
 			rareIDF := info.idf
 			commonIDF := index["common"].idf
-			if rareIDF <= commonIDF {
-				t.Errorf("Expected rare term IDF (%.4f) to be greater than common term IDF (%.4f)", rareIDF, commonIDF)
-			}
+			assert.Greater(t, rareIDF, commonIDF, "rare term IDF must exceed common term IDF")
 		}
 	}
 }
 
 func TestIndexBuilder_stripMarkdown(t *testing.T) {
-	builder := NewIndexBuilder()
+	builder := NewIndexBuilder(nil)
 
 	testCases := []struct {
 		name     string
@@ -329,22 +315,20 @@ func TestIndexBuilder_stripMarkdown(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			result := builder.stripMarkdown(tc.markdown)
 
-			if result != tc.want {
-				t.Errorf("stripMarkdown: got %q, want %q", result, tc.want)
-			}
+			assert.Equal(t, tc.want, result, "stripMarkdown")
 		})
 	}
 }
 
 func TestRepeatedTermsCountEachDocumentOnce(t *testing.T) {
-	builder := NewIndexBuilder()
+	builder := NewIndexBuilder(nil)
 	config := DefaultIndexBuildConfig()
-	analyser := linguistics_domain.NewAnalyser(builder.createAnalysisConfig(fb.SearchModeFast, config))
+	analyser := linguistics_domain.NewAnalyser(builder.createAnalysisConfig(search_dto.SearchModeFast, config))
 	docs := []collection_dto.ContentItem{
 		{URL: "/one", PlainContent: "zephyr zephyr zephyr zephyr"},
 		{URL: "/two", PlainContent: "zephyr spruce spruce spruce"},
 	}
-	index, _, err := builder.buildInvertedIndex(t.Context(), docs, config, analyser)
+	index, _, _, err := builder.buildInvertedIndex(t.Context(), docs, analyser)
 	require.NoError(t, err)
 	term := index["zephyr"]
 	require.NotNil(t, term)
@@ -352,4 +336,64 @@ func TestRepeatedTermsCountEachDocumentOnce(t *testing.T) {
 	require.Len(t, term.postings, 2)
 	assert.Equal(t, uint16(4), term.postings[0].termFrequency)
 	assert.Equal(t, uint16(1), term.postings[1].termFrequency)
+}
+
+func TestBuildInvertedIndex_KeepsPositionsOfDocumentsWithoutText(t *testing.T) {
+	builder := NewIndexBuilder(nil)
+	config := DefaultIndexBuildConfig()
+	analyser := linguistics_domain.NewAnalyser(builder.createAnalysisConfig(search_dto.SearchModeFast, config))
+	docs := []collection_dto.ContentItem{
+		{URL: "/empty", Slug: "empty"},
+		{URL: "/full", Slug: "full", PlainContent: "zephyr"},
+	}
+
+	index, docMeta, skipped, err := builder.buildInvertedIndex(t.Context(), docs, analyser)
+	require.NoError(t, err)
+	require.Len(t, docMeta, 2)
+	assert.Equal(t, uint32(0), docMeta[0].documentID)
+	assert.Equal(t, "/empty", docMeta[0].route)
+	assert.Equal(t, "empty", docMeta[0].slug)
+	assert.Equal(t, uint32(1), docMeta[1].documentID)
+	assert.Equal(t, 1, skipped.count)
+	assert.Equal(t, []string{"/empty"}, skipped.examples)
+	assert.Contains(t, index, "zephyr")
+
+	reportSkippedDocuments(t.Context(), "docs", skipped)
+	reportSkippedDocuments(t.Context(), "docs", skippedDocuments{})
+}
+
+func TestSkippedDocuments_BoundsExamples(t *testing.T) {
+	var skipped skippedDocuments
+	for range maxSkippedDocumentExamples + 3 {
+		skipped.record("/route")
+	}
+	assert.Equal(t, maxSkippedDocumentExamples+3, skipped.count)
+	assert.Len(t, skipped.examples, maxSkippedDocumentExamples)
+}
+
+func TestBuildInvertedIndex_StopsOnCancelledContext(t *testing.T) {
+	builder := NewIndexBuilder(nil)
+	analyser := linguistics_domain.NewAnalyser(builder.createAnalysisConfig(search_dto.SearchModeFast, DefaultIndexBuildConfig()))
+	cause := errors.New("test: cancelled build")
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cancel(cause)
+
+	_, _, _, err := builder.buildInvertedIndex(ctx, []collection_dto.ContentItem{{PlainContent: "zephyr"}}, analyser)
+	require.ErrorIs(t, err, cause)
+}
+
+func TestProcessToken_SaturatesTermFrequency(t *testing.T) {
+	builder := NewIndexBuilder(nil)
+	analyser := linguistics_domain.NewAnalyser(builder.createAnalysisConfig(search_dto.SearchModeFast, DefaultIndexBuildConfig()))
+	index := make(map[string]*termInfo)
+	termCounts := map[string]*posting{"zephyr": {termFrequency: math.MaxUint16}}
+	index["zephyr"] = &termInfo{postings: map[uint32]*posting{}}
+
+	builder.processToken(0, linguistics_domain.Token{Normalised: "zephyr"}, fieldIDContent, index, termCounts, analyser)
+	assert.Equal(t, uint16(math.MaxUint16), termCounts["zephyr"].termFrequency)
+}
+
+func TestEncodeIndex_RequiresEncoderForBinary(t *testing.T) {
+	_, err := NewIndexBuilder(nil).encodeIndex(&search_dto.BuiltIndex{})
+	require.ErrorIs(t, err, errNoIndexEncoder)
 }

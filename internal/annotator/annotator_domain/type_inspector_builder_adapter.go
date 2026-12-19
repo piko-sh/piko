@@ -29,7 +29,7 @@ import (
 
 // TypePrepareFunc prepares type facts for a build, development server, editor or
 // lightweight inspector.
-type TypePrepareFunc func(ctx context.Context, request inspector_dto.TypeBuildRequest) (*inspector_domain.PreparedTypes, error)
+type TypePrepareFunc func(ctx context.Context, request *inspector_dto.TypeBuildRequest) (*inspector_domain.PreparedTypes, error)
 
 // TypeInspectorBuilderAdapter adapts a type builder's named operation to the
 // TypeInspectorBuilderPort.
@@ -54,7 +54,7 @@ func NewTypeInspectorBuilderAdapter(prepare TypePrepareFunc) *TypeInspectorBuild
 
 // PrepareTypes builds or reuses the type facts for a request.
 //
-// Takes request (inspector_dto.TypeBuildRequest) which carries the configuration,
+// Takes request (*inspector_dto.TypeBuildRequest) which carries the configuration,
 // universe key and overlay.
 //
 // Returns TypeInspectorPort which queries the request's own type facts.
@@ -62,7 +62,7 @@ func NewTypeInspectorBuilderAdapter(prepare TypePrepareFunc) *TypeInspectorBuild
 // Returns error when the build fails.
 func (a *TypeInspectorBuilderAdapter) PrepareTypes(
 	ctx context.Context,
-	request inspector_dto.TypeBuildRequest,
+	request *inspector_dto.TypeBuildRequest,
 ) (TypeInspectorPort, annotator_dto.TypeFacts, error) {
 	prepared, err := a.prepare(ctx, request)
 	if err != nil {

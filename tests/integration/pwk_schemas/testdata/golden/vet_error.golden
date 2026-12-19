@@ -1,0 +1,15 @@
+packages:
+  noroot package=noroot kind=single import=piko.sh/piko/tests/integration/pwk_schemas/schemas/noroot generated=false breaking=false snapshot_advanced=false options_recorded=false removed=false
+diagnostics:
+  schemas/noroot.pwk:1:1: error [P001] schema is missing a root record declaration
+files:
+  schemas/noroot.pwk
+
+--- schemas/noroot.pwk
+package noroot
+
+schema noroot
+
+type Item record {
+    ID uint64
+}

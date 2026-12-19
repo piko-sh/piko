@@ -19,6 +19,7 @@
 package i18n_domain
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -26,10 +27,10 @@ import (
 	"piko.sh/piko/wdk/maths"
 )
 
-func getTranslation(store *Store, locale, key string, pool *StrBufPool) *Translation {
-	entry, found := store.Get(locale, key)
+func getTranslation(ctx context.Context, store *Store, locale, key string, pool *StrBufPool) *Translation {
+	entry, found := store.Get(ctx, locale, key)
 	if !found {
-		entry, found = store.Get(store.DefaultLocale(), key)
+		entry, found = store.Get(ctx, store.DefaultLocale(), key)
 	}
 	if !found {
 		return NewTranslationFromString(key, key, pool)
@@ -52,28 +53,28 @@ func TestIntegration_FullPipeline(t *testing.T) {
 	pool := NewStrBufPool(256)
 
 	t.Run("simple greeting", func(t *testing.T) {
-		trans := getTranslation(store, "en-GB", "greeting", pool)
+		trans := getTranslation(t.Context(), store, "en-GB", "greeting", pool)
 		trans.StringVar("name", "Alice")
 		result := trans.String()
 		assert.Equal(t, "Hello, Alice!", result)
 	})
 
 	t.Run("plural singular", func(t *testing.T) {
-		trans := getTranslation(store, "en-GB", "cart.items", pool)
+		trans := getTranslation(t.Context(), store, "en-GB", "cart.items", pool)
 		trans.Count(1)
 		result := trans.String()
 		assert.Equal(t, "You have one item", result)
 	})
 
 	t.Run("plural many", func(t *testing.T) {
-		trans := getTranslation(store, "en-GB", "cart.items", pool)
+		trans := getTranslation(t.Context(), store, "en-GB", "cart.items", pool)
 		trans.Count(5)
 		result := trans.String()
 		assert.Equal(t, "You have 5 items", result)
 	})
 
 	t.Run("multiple variables", func(t *testing.T) {
-		trans := getTranslation(store, "en-GB", "product.info", pool)
+		trans := getTranslation(t.Context(), store, "en-GB", "product.info", pool)
 		trans.StringVar("name", "Widget")
 		trans.FloatVar("price", 19.99)
 		trans.IntVar("quantity", 42)
@@ -82,11 +83,11 @@ func TestIntegration_FullPipeline(t *testing.T) {
 	})
 
 	t.Run("locale fallback", func(t *testing.T) {
-		trans := getTranslation(store, "fr-FR", "greeting", pool)
+		trans := getTranslation(t.Context(), store, "fr-FR", "greeting", pool)
 		trans.StringVar("name", "Pierre")
 		assert.Equal(t, "Bonjour, Pierre!", trans.String())
 
-		trans = getTranslation(store, "fr-FR", "cart.items", pool)
+		trans = getTranslation(t.Context(), store, "fr-FR", "cart.items", pool)
 		trans.Count(3)
 		assert.Equal(t, "You have 3 items", trans.String())
 	})
@@ -98,7 +99,7 @@ func TestIntegration_FullPipeline(t *testing.T) {
 	})
 
 	t.Run("missing key without fallback", func(t *testing.T) {
-		trans := getTranslation(store, "en-GB", "missing.key", pool)
+		trans := getTranslation(t.Context(), store, "en-GB", "missing.key", pool)
 		result := trans.String()
 		assert.Equal(t, "missing.key", result)
 	})
@@ -113,21 +114,21 @@ func TestIntegration_DecimalType(t *testing.T) {
 	pool := NewStrBufPool(256)
 
 	t.Run("simple decimal", func(t *testing.T) {
-		trans := getTranslation(store, "en-GB", "price", pool)
+		trans := getTranslation(t.Context(), store, "en-GB", "price", pool)
 		trans.DecimalVar("amount", maths.NewDecimalFromString("19.99"))
 		result := trans.String()
 		assert.Equal(t, "Price: 19.99", result)
 	})
 
 	t.Run("decimal from int", func(t *testing.T) {
-		trans := getTranslation(store, "en-GB", "price", pool)
+		trans := getTranslation(t.Context(), store, "en-GB", "price", pool)
 		trans.DecimalVar("amount", maths.NewDecimalFromInt(100))
 		result := trans.String()
 		assert.Equal(t, "Price: 100", result)
 	})
 
 	t.Run("decimal calculation", func(t *testing.T) {
-		trans := getTranslation(store, "en-GB", "calculation", pool)
+		trans := getTranslation(t.Context(), store, "en-GB", "calculation", pool)
 		value := maths.NewDecimalFromString("10.5").Multiply(maths.NewDecimalFromInt(3))
 		trans.DecimalVar("value", value)
 		result := trans.String()
@@ -135,7 +136,7 @@ func TestIntegration_DecimalType(t *testing.T) {
 	})
 
 	t.Run("high precision decimal", func(t *testing.T) {
-		trans := getTranslation(store, "en-GB", "price", pool)
+		trans := getTranslation(t.Context(), store, "en-GB", "price", pool)
 		trans.DecimalVar("amount", maths.NewDecimalFromString("3.14159265358979323846"))
 		result := trans.String()
 		assert.Contains(t, result, "3.14159265358979323846")
@@ -151,28 +152,28 @@ func TestIntegration_MoneyType(t *testing.T) {
 	pool := NewStrBufPool(256)
 
 	t.Run("money GBP", func(t *testing.T) {
-		trans := getTranslation(store, "en-GB", "total", pool)
+		trans := getTranslation(t.Context(), store, "en-GB", "total", pool)
 		trans.MoneyVar("amount", maths.NewMoneyFromString("99.99", "GBP"))
 		result := trans.String()
 		assert.Contains(t, result, "99.99")
 	})
 
 	t.Run("money USD", func(t *testing.T) {
-		trans := getTranslation(store, "en-GB", "total", pool)
+		trans := getTranslation(t.Context(), store, "en-GB", "total", pool)
 		trans.MoneyVar("amount", maths.NewMoneyFromString("49.99", "USD"))
 		result := trans.String()
 		assert.Contains(t, result, "49.99")
 	})
 
 	t.Run("money from int", func(t *testing.T) {
-		trans := getTranslation(store, "en-GB", "total", pool)
+		trans := getTranslation(t.Context(), store, "en-GB", "total", pool)
 		trans.MoneyVar("amount", maths.NewMoneyFromInt(100, "GBP"))
 		result := trans.String()
 		assert.Contains(t, result, "100")
 	})
 
 	t.Run("money arithmetic", func(t *testing.T) {
-		trans := getTranslation(store, "en-GB", "discount", pool)
+		trans := getTranslation(t.Context(), store, "en-GB", "discount", pool)
 		original := maths.NewMoneyFromString("100.00", "GBP")
 		discounted := maths.NewMoneyFromString("80.00", "GBP")
 		savings := original.Subtract(discounted)
@@ -191,21 +192,21 @@ func TestIntegration_BigIntType(t *testing.T) {
 	pool := NewStrBufPool(256)
 
 	t.Run("simple bigint", func(t *testing.T) {
-		trans := getTranslation(store, "en-GB", "count", pool)
+		trans := getTranslation(t.Context(), store, "en-GB", "count", pool)
 		trans.BigIntVar("n", maths.NewBigIntFromInt(1000000))
 		result := trans.String()
 		assert.Equal(t, "Total: 1000000", result)
 	})
 
 	t.Run("large bigint", func(t *testing.T) {
-		trans := getTranslation(store, "en-GB", "count", pool)
+		trans := getTranslation(t.Context(), store, "en-GB", "count", pool)
 		trans.BigIntVar("n", maths.NewBigIntFromString("9999999999999999999999999999"))
 		result := trans.String()
 		assert.Equal(t, "Total: 9999999999999999999999999999", result)
 	})
 
 	t.Run("bigint arithmetic", func(t *testing.T) {
-		trans := getTranslation(store, "en-GB", "result", pool)
+		trans := getTranslation(t.Context(), store, "en-GB", "result", pool)
 		value := maths.NewBigIntFromInt(1000).Multiply(maths.NewBigIntFromInt(1000))
 		trans.BigIntVar("value", value)
 		result := trans.String()
@@ -222,7 +223,7 @@ func TestIntegration_MixedTypes(t *testing.T) {
 	pool := NewStrBufPool(256)
 
 	t.Run("order summary", func(t *testing.T) {
-		trans := getTranslation(store, "en-GB", "order.summary", pool)
+		trans := getTranslation(t.Context(), store, "en-GB", "order.summary", pool)
 		trans.StringVar("customer", "Alice")
 		trans.IntVar("quantity", 3)
 		trans.StringVar("product", "Widget")
@@ -235,7 +236,7 @@ func TestIntegration_MixedTypes(t *testing.T) {
 	})
 
 	t.Run("all types", func(t *testing.T) {
-		trans := getTranslation(store, "en-GB", "complex", pool)
+		trans := getTranslation(t.Context(), store, "en-GB", "complex", pool)
 		trans.StringVar("s", "hello")
 		trans.IntVar("i", 42)
 		trans.FloatVar("f", 3.14)
@@ -260,12 +261,12 @@ func TestIntegration_BufferReuse(t *testing.T) {
 	})
 	pool := NewStrBufPool(256)
 
-	trans1 := getTranslation(store, "en-GB", "greeting", pool)
+	trans1 := getTranslation(t.Context(), store, "en-GB", "greeting", pool)
 	trans1.StringVar("name", "Alice")
 	result1 := trans1.String()
 	assert.Equal(t, "Hello, Alice!", result1)
 
-	trans2 := getTranslation(store, "en-GB", "greeting", pool)
+	trans2 := getTranslation(t.Context(), store, "en-GB", "greeting", pool)
 	trans2.StringVar("name", "Bob")
 	result2 := trans2.String()
 	assert.Equal(t, "Hello, Bob!", result2)
@@ -281,7 +282,7 @@ func TestIntegration_StrBufPool(t *testing.T) {
 	pool := NewStrBufPool(256)
 
 	for range 100 {
-		trans := getTranslation(store, "en-GB", "greeting", pool)
+		trans := getTranslation(t.Context(), store, "en-GB", "greeting", pool)
 		trans.StringVar("name", "User")
 		result := trans.String()
 		assert.Equal(t, "Hello, User!", result)
@@ -310,7 +311,7 @@ func TestIntegration_ComplexPluralisation(t *testing.T) {
 		}
 
 		for _, tc := range tests {
-			trans := getTranslation(store, "en-GB", "items", pool)
+			trans := getTranslation(t.Context(), store, "en-GB", "items", pool)
 			trans.Count(tc.count)
 			result := trans.String()
 			assert.Equal(t, tc.expected, result, "count=%d", tc.count)
@@ -330,7 +331,7 @@ func TestIntegration_ComplexPluralisation(t *testing.T) {
 		}
 
 		for _, tc := range tests {
-			trans := getTranslation(store, "ru-RU", "items", pool)
+			trans := getTranslation(t.Context(), store, "ru-RU", "items", pool)
 			trans.Count(tc.count)
 			result := trans.String()
 			assert.Equal(t, tc.expected, result, "count=%d", tc.count)
@@ -345,7 +346,7 @@ func TestIntegration_FluentChaining(t *testing.T) {
 	})
 	pool := NewStrBufPool(256)
 
-	result := getTranslation(store, "en-GB", "receipt", pool).
+	result := getTranslation(t.Context(), store, "en-GB", "receipt", pool).
 		StringVar("customer", "Alice").
 		IntVar("quantity", 2).
 		StringVar("item", "Widget").
@@ -368,7 +369,7 @@ func TestIntegration_ErrorHandling(t *testing.T) {
 	pool := NewStrBufPool(256)
 
 	t.Run("decimal error", func(t *testing.T) {
-		trans := getTranslation(store, "en-GB", "value", pool)
+		trans := getTranslation(t.Context(), store, "en-GB", "value", pool)
 		errDecimal := maths.NewDecimalFromString("invalid")
 		require.Error(t, errDecimal.Err())
 		trans.DecimalVar("v", errDecimal)
@@ -377,7 +378,7 @@ func TestIntegration_ErrorHandling(t *testing.T) {
 	})
 
 	t.Run("bigint error", func(t *testing.T) {
-		trans := getTranslation(store, "en-GB", "value", pool)
+		trans := getTranslation(t.Context(), store, "en-GB", "value", pool)
 		errBigInt := maths.NewBigIntFromString("not_a_number")
 		require.Error(t, errBigInt.Err())
 		trans.BigIntVar("v", errBigInt)
@@ -392,7 +393,7 @@ func BenchmarkIntegration_SimpleTranslation(b *testing.B) {
 		"greeting": "Hello, ${name}!",
 	})
 	pool := NewStrBufPool(256)
-	entry, _ := store.Get("en-GB", "greeting")
+	entry, _ := store.Get(b.Context(), "en-GB", "greeting")
 	b.ResetTimer()
 
 	for b.Loop() {
@@ -408,7 +409,7 @@ func BenchmarkIntegration_WithDecimal(b *testing.B) {
 		"price": "Price: ${amount}",
 	})
 	pool := NewStrBufPool(256)
-	entry, _ := store.Get("en-GB", "price")
+	entry, _ := store.Get(b.Context(), "en-GB", "price")
 	price := maths.NewDecimalFromString("19.99")
 	b.ResetTimer()
 
@@ -425,7 +426,7 @@ func BenchmarkIntegration_WithMoney(b *testing.B) {
 		"total": "Total: ${amount}",
 	})
 	pool := NewStrBufPool(256)
-	entry, _ := store.Get("en-GB", "total")
+	entry, _ := store.Get(b.Context(), "en-GB", "total")
 	amount := maths.NewMoneyFromString("99.99", "GBP")
 	b.ResetTimer()
 
@@ -442,7 +443,7 @@ func BenchmarkIntegration_ComplexTemplate(b *testing.B) {
 		"order": "${customer} ordered ${quantity} x ${product} for ${total}",
 	})
 	pool := NewStrBufPool(256)
-	entry, _ := store.Get("en-GB", "order")
+	entry, _ := store.Get(b.Context(), "en-GB", "order")
 	total := maths.NewMoneyFromString("59.97", "GBP")
 	b.ResetTimer()
 

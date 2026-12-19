@@ -31,6 +31,7 @@ import (
 	"piko.sh/piko/internal/healthprobe/healthprobe_dto"
 	"piko.sh/piko/internal/orchestrator/orchestrator_domain"
 	"piko.sh/piko/internal/registry/registry_dto"
+	"piko.sh/piko/wdk/clock"
 )
 
 const (
@@ -75,6 +76,9 @@ type registryService struct {
 	// eventBus publishes lifecycle events when artefacts change.
 	eventBus orchestrator_domain.EventBus
 
+	// clock supplies the current time for blob GC hold checks.
+	clock clock.Clock
+
 	// cache stores often-used metadata to reduce database queries.
 	cache MetadataCache
 
@@ -99,6 +103,9 @@ type registryService struct {
 	//
 	// Empty for runtime services.
 	defaultBuildHash string
+
+	// blobGCHoldGrace is how long a recorded hold pauses blob garbage collection.
+	blobGCHoldGrace time.Duration
 
 	// artefactEventsIssued counts issued events, including failed publications retained for
 	// retry.
@@ -126,6 +133,19 @@ type RegistryServiceOption func(*registryService)
 // Returns RegistryServiceOption which applies the default.
 func WithDefaultVariantOrigin(origin registry_dto.VariantOrigin) RegistryServiceOption {
 	return func(s *registryService) { s.defaultVariantOrigin = origin }
+}
+
+// WithRegistryClock selects the clock for blob garbage collection holds.
+//
+// Takes serviceClock (clock.Clock) which supplies the time. Nil keeps the current clock.
+//
+// Returns RegistryServiceOption which sets the clock.
+func WithRegistryClock(serviceClock clock.Clock) RegistryServiceOption {
+	return func(s *registryService) {
+		if serviceClock != nil {
+			s.clock = serviceClock
+		}
+	}
 }
 
 // WithDefaultBuildIdentity sets the release identifier and full build hash stamped on
@@ -369,6 +389,8 @@ func NewRegistryService(
 		owedEventsMu:         sync.Mutex{},
 		artefactLocks:        newArtefactLockStripes(),
 		ownsBuildLayers:      false,
+		clock:                clock.RealClock(),
+		blobGCHoldGrace:      DefaultBlobGCHoldGrace,
 	}
 	if owner, ok := metaStore.(buildLayerOwner); ok {
 		s.ownsBuildLayers = owner.OwnsBuildLayers()

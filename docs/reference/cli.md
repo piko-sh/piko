@@ -10,7 +10,7 @@ nav:
 
 # CLI reference
 
-The `piko` CLI scaffolds new projects, formats and inspects `.pk` files, profiles running servers and queries the monitoring endpoint.
+The `piko` CLI scaffolds new projects, formats `.pk` and `.pwk` files, generates code, inspects binary files, profiles running servers and queries the monitoring endpoint.
 
 ## Usage
 
@@ -27,14 +27,15 @@ piko [subcommand] [flags]
 | Command | Description |
 |---|---|
 | `piko new` | Creates a new Piko project through the interactive wizard. |
-| `piko generate` | Generates assets and the manifest, like `go run ./cmd/generator all`. It accepts an optional mode argument, which is `all` (the default), `manifest`, `assets` or `sql`. |
-| `piko build` | Generates, then compiles a self-contained production binary. Its flags are `--output`/`-o` (binary path, default `bin/app`), `--mode` (generate mode, default `all`) and `--no-embed` (builds a binary that serves `dist/` and `.piko/` from disk instead of embedding them). |
+| `piko generate` | Runs the project generator. Choose `all` (default), `manifest`, `assets`, `sql` or `schemas`. Only `all` and `schemas` accept [`--accept-breaking`](schemas.md#compatibility-modes). |
+| `piko build` | Generates and compiles a production binary. Set the path with `--output` or `-o` (default `bin/app`) and the generator mode with `--mode` (default `all`). Use `--no-embed` to serve `dist/` and `.piko/` from disk. See [`--accept-breaking`](schemas.md#compatibility-modes) for schema changes. |
 | `piko dev` | Generates assets, then runs the development server, like `go run ./cmd/generator all && go run ./cmd/main dev`. |
 | `piko dev-i` | Generates assets, then runs the development server in interpreted mode, like `go run ./cmd/generator all && go run ./cmd/main dev-i`. It requires [interpreter registration](../how-to/interpreted-mode.md#register-the-interpreter). |
-| `piko fmt` | Formats `.pk` template files. Its flags are `-w` (write, default `true`), `-r` (recurse), `-n` (dry run), `--check` (exit with status 1 if any file needs formatting) and `-l` (list files that need formatting). It accepts file or directory arguments. |
+| `piko fmt` | Formats `.pk` and `.pwk` files in the specified files or directories. Use `-w` to write (default), `-r` to recurse, `-n` for a dry run, `-l` to list files needing changes or `--check` to exit with status 1 if changes are needed. |
 | `piko explain [code...]` | Explains a diagnostic code from build output, such as the `T141` in `error [T141]`. It accepts a code in any case or its name (`ComparisonError`), and with no code, it lists every code. `--json` prints the same data as JSON. See [explaining a diagnostic](#explaining-a-diagnostic). |
 | `piko extract <subcommand>` | Generates and checks native Go symbol tables for Pipit. See [symbol extraction](#symbol-extraction). |
-| `piko inspect <type> <file>` | Inspects FlatBuffers binary files. The type is one of `manifest`, `i18n`, `collection`, `search`, `bytecode` or `wal`. The `wal` type also accepts `--effective` (final state per key after replay) and `--parse-values` (parses JSON string values into native objects), and every type accepts `--compact` for compact JSON. |
+| `piko inspect [type] <file>` | Prints JSON. Piko detects `manifest`, `i18n`, `search`, `collection` and `artefact` from the schema header, `bytecode` from its prefix and `wal` from the `.wal` extension. Use `--compact` for compact JSON. For WAL files, `--effective` shows the final state per key and `--parse-values` decodes JSON strings. |
+| `piko inspect --schema <schema> <frame>` | Decodes a frame written by one of the project's own schemas and prints it as JSON. See [inspecting a schema frame](#inspecting-a-schema-frame). |
 | `piko agents <install\|update\|uninstall>` | Installs, updates or removes Piko knowledge for AI coding tools such as Claude Code, Codex and Cursor. With no subcommand, it prints its usage. |
 | `piko profile <url>` | Profiles a live server under load and captures CPU, memory, mutex and blocking profiles. Its flags are `--focus` (regular expression that limits the report to matching functions), `--duration` (seconds for each phase, default 30), `--concurrency` (concurrent connections, default 100), `--pprof-port` (port of the server's pprof endpoints, default 6060), `--output` (directory for profiles and the report, default `pprof`), `--cookie` (cookie header sent with load requests), `--header` (extra `Name: Value` header, repeatable), `--top` (entries per report section, default 60) and `--tui` (live dashboard). See [How to profile a Piko application](../how-to/profiling.md) for interpretation. |
 
@@ -46,9 +47,40 @@ Every coded diagnostic in build output ends with a pointer to its explanation:
   = docs: https://piko.sh/diagnostics/T141 (or run: piko explain T141)
 ```
 
-`piko explain T141` prints the same explanation in the terminal, covering what the code means, when it is reported, how to fix it and an example. `piko explain` with no code lists every code by family. Codes starting with `Q` come from the SQL generator, so `piko explain` points to their explanation at seagull.sh. The [diagnostics reference](diagnostics.md) lists every code.
+Run `piko explain` to list codes by family or `piko explain T141` for a specific explanation. Piko explains template, render and schema generation codes (`S001` to `S011`) directly. For SQL (`Q`) and Periwinkle (`P`) codes, the command points to the corresponding project's documentation. See the [diagnostics reference](diagnostics.md).
 
 `piko explain` explains diagnostic codes. It is unrelated to `piko diagnostics`, which tests the connection to the monitoring server.
+
+## Inspecting a schema frame
+
+Piko parses the schema at run time and checks and prints the frame with Periwinkle's runtime inspection (`periwinkle.InspectJSON`). Nothing needs to be generated or compiled, and no Go toolchain runs.
+
+```
+piko inspect --schema <schema> [--root <Record>] [--salt <hex>] [--limit <key>=<value>]... [--import-root <dir>] [--timeout <duration>] [--compact] <frame>
+```
+
+The schema can be any of these:
+
+- A `.pwk` file.
+- A lineage directory of `v<N>.pwk` or `v<N>_<label>.pwk` revisions. Piko uses the revision whose fingerprint matches the frame header, or else the newest revision with the frame's compatibility ID.
+- A directory with one `.pwk` file.
+- A generated package directory with no `.pwk` file, such as `schemas/order/`. It maps back to the schema file of the same name beside it, `schemas/order.pwk`.
+
+By default, `piko inspect` looks for imports in `schemas/` below the nearest `go.mod`. Set `PIKO_SCHEMAS_SOURCE_DIR` if your project uses a different schema directory. A schema outside that directory resolves imports relative to its own directory. Use `--import-root` to override the search directory. Imports through symbolic links are rejected.
+
+| Flag | Default | Purpose |
+|---|---|---|
+| `--schema` | none | The schema file or directory. It is required for this form of the command. |
+| `--root` | from the frame | The root record the frame must have. Piko always takes the root from the frame header. `--root` makes inspection fail with a clear error when the frame holds a different root or the schema has no such root. |
+| `--salt` | none | The fingerprint salt used for encoding, in hex (up to 1,024 decoded bytes). Without the right salt the frame does not match the schema. |
+| `--import-root` | the schemas directory | The directory that import paths are relative to. |
+| `--limit` | see below | Raises or lowers one limit, as `key=value`. Repeat it for several limits. |
+| `--timeout` | `2m` | The longest time reading, parsing and inspecting may take. The most it accepts is `1h`. |
+| `--compact` | off | Prints compact JSON instead of indented JSON. |
+
+The `--limit` keys are `bytes` (the largest frame, 256 MiB by default and at most 2 GiB) and `json-bytes` (the largest JSON output, 256 MiB by default). The other keys set the matching `wire.VerifyLimits` field and otherwise keep Periwinkle's default: `records`, `strings`, `blobs`, `depth`, `dag-nodes`, `dag-paths`, `record-stride`, `string-bytes`, `blob-bytes`, `slice-length` and `sections`.
+
+The built-in types (`manifest`, `i18n`, `search`, `collection` and `artefact`) use the same runtime inspection with the schemas built into Piko and the limits of Piko's own readers. A collection prints a summary of each item instead of its encoded content.
 
 ## Symbol extraction
 
@@ -119,6 +151,9 @@ The monitoring commands accept these flags anywhere on the command line:
 # Project bootstrap
 piko new
 piko fmt -w -r ./components
+piko fmt --check -r ./schemas
+piko generate schemas
+piko generate schemas --accept-breaking
 
 # Monitoring
 piko get health
@@ -144,9 +179,13 @@ piko tui
 piko agents install
 
 # Binary inspection
-piko inspect manifest dist/manifest.bin
+piko inspect dist/manifest.bin  # detects the type
+piko inspect search dist/collections/docs/search_fast.bin
 piko inspect wal .piko/wal/data.wal
 piko inspect bytecode .piko/bytecode/compiled/bytecode-abc.bin  # use an emitted filename
+piko inspect --schema schemas/order.pwk order.bin
+piko inspect --schema schemas/events --root Signup event.bin
+piko inspect --schema schemas/order --limit slice-length=5000000 order.bin
 
 # Extract dispatcher
 piko extract init
@@ -178,6 +217,7 @@ piko watchdog contention-diagnostic
 ## See also
 
 - [Diagnostics reference](diagnostics.md) for every code `piko explain` covers.
+- [Schemas reference](schemas.md) for `piko generate schemas`, `--accept-breaking` and `piko inspect --schema`.
 - [Bootstrap options reference](bootstrap-options.md) for the server-side options that the monitoring commands read.
 - [Monitoring API reference](monitoring-api.md) for the gRPC transport that the `piko get`, `piko watch`, `piko describe`, `piko tui` and `piko watchdog` commands use.
 - [Watchdog API reference](watchdog-api.md) for the watchdog options and event types referenced by the `piko watchdog` subcommands.

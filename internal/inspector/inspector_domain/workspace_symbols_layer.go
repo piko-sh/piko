@@ -20,50 +20,63 @@ package inspector_domain
 
 import (
 	"cmp"
+	"context"
 	"slices"
 
 	"piko.sh/piko/internal/inspector/inspector_dto"
 )
 
-// selfSymbols returns, once per layer, the workspace symbols of the layer's packages in
-// sorted order.
+// selfSymbols collects and caches a layer's sorted workspace symbols.
 //
-// Returns []inspector_dto.WorkspaceSymbol which must not be modified.
-func (l *TypeLayer) selfSymbols() []inspector_dto.WorkspaceSymbol {
-	l.partials.symbolsOnce.Do(func() {
-		l.partials.symbols = collectSortedSymbols(l.packages)
+// Returns []inspector_dto.WorkspaceSymbol which is shared and must not be modified.
+// Returns error when the scan or wait for a shared result fails.
+func (l *TypeLayer) selfSymbols(ctx context.Context) ([]inspector_dto.WorkspaceSymbol, error) {
+	return l.partials.symbols.get(ctx, func(ctx context.Context) ([]inspector_dto.WorkspaceSymbol, error) {
+		symbols, err := collectSortedSymbols(ctx, l.packages)
+		if err != nil {
+			return nil, err
+		}
 		l.partials.counters.countPartialBuild(l.kind)
+		return symbols, nil
 	})
-	return l.partials.symbols
 }
 
 // allSymbols lists the view's workspace symbols followed by the module layer's symbols.
 //
 // Returns []inspector_dto.WorkspaceSymbol which holds every symbol of the merged type
 // data.
-func (q *querierLayers) allSymbols() []inspector_dto.WorkspaceSymbol {
-	view, module := q.view.selfSymbols(), q.module.selfSymbols()
+// Returns error when the context ends before every package is scanned.
+func (q *querierLayers) allSymbols(ctx context.Context) ([]inspector_dto.WorkspaceSymbol, error) {
+	view, err := q.view.selfSymbols(ctx)
+	if err != nil {
+		return nil, err
+	}
+	module, err := q.module.selfSymbols(ctx)
+	if err != nil {
+		return nil, err
+	}
 	symbols := make([]inspector_dto.WorkspaceSymbol, 0, len(view)+len(module))
 	symbols = append(symbols, view...)
-	return append(symbols, module...)
+	return append(symbols, module...), nil
 }
 
-// collectSortedSymbols gathers the workspace symbols of a set of packages, sorted by
-// package path, container, name, kind and position.
+// collectSortedSymbols orders workspace symbols by package path, container, name, kind,
+// file and position.
 //
-// Takes packages (map[string]*inspector_dto.Package) which holds the packages.
+// Takes packages (PackageSet) which supplies the declarations to scan.
 //
-// Returns []inspector_dto.WorkspaceSymbol which holds the symbols.
-func collectSortedSymbols(packages map[string]*inspector_dto.Package) []inspector_dto.WorkspaceSymbol {
-	symbols := make([]inspector_dto.WorkspaceSymbol, 0, estimateSymbolCount(&inspector_dto.TypeData{Packages: packages, FileToPackage: nil}))
-	for packagePath, pkg := range packages {
-		if pkg == nil {
-			continue
-		}
+// Returns []inspector_dto.WorkspaceSymbol which holds the sorted symbols.
+// Returns error which wraps the cancellation cause when scanning is interrupted.
+func collectSortedSymbols(ctx context.Context, packages PackageSet) ([]inspector_dto.WorkspaceSymbol, error) {
+	symbols := make([]inspector_dto.WorkspaceSymbol, 0, estimateSymbolCount(ctx, packages))
+	for packagePath, pkg := range packages.All(ctx) {
 		symbols = collectPackageSymbols(symbols, pkg, packagePath)
 	}
+	if err := materialisationCause(ctx); err != nil {
+		return nil, err
+	}
 	slices.SortFunc(symbols, compareWorkspaceSymbols)
-	return symbols
+	return symbols, nil
 }
 
 // compareWorkspaceSymbols orders symbols by package path, container, name, kind, file and
@@ -85,14 +98,16 @@ func compareWorkspaceSymbols(a, b inspector_dto.WorkspaceSymbol) int {
 	)
 }
 
-// GetModuleSymbols returns symbols for the user module and local replacements, or the
-// overlay of a lite build. An unlayered full build returns symbols from the entire
-// closure.
+// GetModuleSymbols lists symbols in the user module and local replacements.
 //
-// Returns []inspector_dto.WorkspaceSymbol which holds the symbols in sorted order.
-func (ti *TypeQuerier) GetModuleSymbols() []inspector_dto.WorkspaceSymbol {
+// Lite builds list only overlay symbols. Full builds without layers include all
+// dependencies.
+//
+// Returns []inspector_dto.WorkspaceSymbol which is sorted and must not be modified.
+// Returns error when the scan or wait for a shared result fails.
+func (ti *TypeQuerier) GetModuleSymbols(ctx context.Context) ([]inspector_dto.WorkspaceSymbol, error) {
 	if ti.layers == nil {
-		return ti.GetAllSymbols()
+		return ti.GetAllSymbols(ctx)
 	}
-	return ti.layers.module.selfSymbols()
+	return ti.layers.module.selfSymbols(ctx)
 }

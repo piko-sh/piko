@@ -27,7 +27,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"piko.sh/piko/internal/ast/ast_domain"
+
 	"piko.sh/piko/internal/colour"
+	"piko.sh/piko/internal/diagnostic_docs"
 )
 
 func runExplain(t *testing.T, arguments ...string) (int, string, string) {
@@ -97,7 +100,7 @@ func TestExplainJSON(t *testing.T) {
 		Codes []json.RawMessage `json:"codes"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(stdout), &catalogue))
-	require.Len(t, catalogue.Codes, 100)
+	require.Len(t, catalogue.Codes, len(diagnostic_docs.All()))
 }
 
 func TestExplainSQLCode(t *testing.T) {
@@ -106,6 +109,74 @@ func TestExplainSQLCode(t *testing.T) {
 	require.Equal(t, 0, exitCode)
 	require.Contains(t, stdout, "Q028 is a SQL diagnostic")
 	require.Contains(t, stdout, "https://seagull.sh/diagnostics/Q028")
+}
+
+func TestExplainSchemaCompilerCode(t *testing.T) {
+	exitCode, stdout, stderr := runExplain(t, " p050 ")
+
+	require.Equal(t, 0, exitCode)
+	require.Empty(t, stderr)
+	require.Contains(t, stdout, "P050 is a schema diagnostic")
+	require.Contains(t, stdout, ast_domain.DiagnosticDocsURL("P050"))
+	require.Contains(t, stdout, "piko explain S005")
+}
+
+func TestExplainExternalCodeJSON(t *testing.T) {
+	testCases := []struct {
+		name       string
+		argument   string
+		wantID     string
+		wantSource string
+		wantURL    string
+	}{
+		{
+			name:       "periwinkle schema code",
+			argument:   " p050 ",
+			wantID:     "P050",
+			wantSource: "periwinkle",
+			wantURL:    ast_domain.DiagnosticDocsURL("P050"),
+		},
+		{
+			name:       "seagull sql code",
+			argument:   "q028",
+			wantID:     "Q028",
+			wantSource: "seagull",
+			wantURL:    seagullDiagnosticsURL + "Q028",
+		},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			exitCode, stdout, stderr := runExplain(t, "--json", testCase.argument)
+			require.Equal(t, 0, exitCode)
+			require.Empty(t, stderr)
+
+			var explanation externalDiagnosticExplanation
+			require.NoError(t, json.Unmarshal([]byte(stdout), &explanation))
+			require.Equal(t, testCase.wantID, explanation.ID)
+			require.Equal(t, testCase.wantSource, explanation.Source)
+			require.Equal(t, testCase.wantURL, explanation.DocsURL)
+			require.NotEmpty(t, explanation.Summary)
+		})
+	}
+}
+
+func TestExplainSchemaCode(t *testing.T) {
+	exitCode, stdout, stderr := runExplain(t, "s005")
+
+	require.Equal(t, 0, exitCode)
+	require.Empty(t, stderr)
+	require.True(t, strings.HasPrefix(stdout, "S005  Schema change breaks the wire format  (error or warning)\n"))
+	require.Contains(t, stdout, "--accept-breaking")
+	require.Contains(t, stdout, "More: https://piko.sh/diagnostics/S005\n")
+}
+
+func TestExplainListIncludesSchemas(t *testing.T) {
+	exitCode, stdout, _ := runExplain(t)
+
+	require.Equal(t, 0, exitCode)
+	require.Contains(t, stdout, "\nSchemas\n")
+	require.Contains(t, stdout, "S001")
+	require.Contains(t, stdout, "S010")
 }
 
 func TestExplainUnknownCode(t *testing.T) {
@@ -171,4 +242,32 @@ func TestExplainColour(t *testing.T) {
 
 	t.Setenv("NO_COLOR", "")
 	require.False(t, explainColour(writer))
+}
+
+func TestWriteJSONValue_ReportsEncodingErrors(t *testing.T) {
+	t.Parallel()
+
+	var stdout, stderr bytes.Buffer
+	require.Equal(t, 1, writeJSONValue(make(chan int), &stdout, &stderr))
+	require.Contains(t, stderr.String(), "piko explain:")
+
+	stderr.Reset()
+	require.Equal(t, 0, writeJSONValue(map[string]int{"a": 1}, &stdout, &stderr))
+	require.Empty(t, stderr.String())
+}
+
+func TestRunExplain_WritesToTheGivenFile(t *testing.T) {
+	previous := colour.Enabled()
+	t.Cleanup(func() { colour.SetEnabled(previous) })
+
+	output, err := os.CreateTemp(t.TempDir(), "explain")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = output.Close() })
+	var stderr bytes.Buffer
+
+	require.Equal(t, 0, RunExplain([]string{"T141"}, output, &stderr), stderr.String())
+	require.False(t, colour.Enabled(), "a file is not a terminal, so colour stays off")
+	written, err := os.ReadFile(output.Name())
+	require.NoError(t, err)
+	require.Contains(t, string(written), "T141")
 }

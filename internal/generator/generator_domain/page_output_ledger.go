@@ -19,37 +19,26 @@
 package generator_domain
 
 import (
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
 
-	"piko.sh/safeconv"
+	"piko.sh/periwinkle/wire"
+	"piko.sh/piko/internal/generator/generator_schema/generation_state_pwk"
 )
 
 const (
-	// pageOutputLedgerMagic starts every persisted ledger.
-	pageOutputLedgerMagic = "PKOUTLDG"
-
-	// pageOutputLedgerVersion versions the persisted ledger layout. A ledger of another
-	// version is ignored.
-	pageOutputLedgerVersion uint32 = 2
-
 	// maxPageOutputKeyLength bounds a persisted key.
 	maxPageOutputKeyLength = 128
 
 	// maxPageOutputPathLength bounds a recorded path.
 	maxPageOutputPathLength = 4096
-
-	// minimumPageOutputRecordBytes is the encoded size of a record with a one-byte key,
-	// path, size and modification time, including length prefixes and the content hash.
-	minimumPageOutputRecordBytes = 6 + binaryRecordHashSize
 )
 
 var (
 	// errPageOutputLedgerInvalid reports a persisted ledger that is truncated, corrupt, of
-	// another version or beyond its bounds. Such a ledger is ignored, never trusted.
+	// another schema or beyond its bounds. Such a ledger is ignored, never trusted.
 	errPageOutputLedgerInvalid = errors.New("invalid page output ledger")
 )
 
@@ -80,98 +69,96 @@ type PageOutputFileStat struct {
 // pageOutputRecords maps each page output key to its committed file.
 type pageOutputRecords map[PageOutputKey]pageOutputFile
 
-// encodePageOutputLedger serialises records in key order, ending with a checksum of
-// everything before it.
+// encodePageOutputLedger serialises records as a checksummed Periwinkle frame in key
+// order.
+//
+// The frame is verified against the limits registered for readers, so a ledger that could
+// not be read back is never written.
 //
 // Takes records (pageOutputRecords) which are the records to persist.
+// Takes maxRecords (int) which bounds the records the reader accepts.
 //
 // Returns []byte which is the encoded ledger.
-func encodePageOutputLedger(records pageOutputRecords) []byte {
-	ledger := binaryRecordHeader(pageOutputLedgerMagic, pageOutputLedgerVersion)
-	ledger = binary.AppendUvarint(ledger, safeconv.IntToUint64(len(records)))
+// Returns error when the records exceed the reader's limits, wrapping
+// errPageOutputLedgerInvalid when there are more than maxRecords.
+func encodePageOutputLedger(records pageOutputRecords, maxRecords int) ([]byte, error) {
+	if len(records) > maxRecords {
+		return nil, fmt.Errorf("%d records, limit %d: %w", len(records), maxRecords, errPageOutputLedgerInvalid)
+	}
+	ledger := generation_state_pwk.PageOutputLedger{
+		Records: make([]generation_state_pwk.PageOutputRecord, 0, len(records)),
+	}
 	for _, key := range slices.Sorted(maps.Keys(records)) {
 		file := records[key]
-		ledger = appendBinaryString(ledger, string(key))
-		ledger = appendBinaryString(ledger, file.path)
-		ledger = binary.AppendVarint(ledger, file.size)
-		ledger = binary.AppendVarint(ledger, file.modTimeNanos)
-		ledger = binary.LittleEndian.AppendUint64(ledger, file.contentHash)
+		ledger.Records = append(ledger.Records, generation_state_pwk.PageOutputRecord{
+			Key:                string(key),
+			Path:               file.path,
+			Size:               file.size,
+			ModTimeNanoseconds: file.modTimeNanos,
+			ContentHash:        file.contentHash,
+		})
 	}
-	return sealBinaryRecord(ledger)
+	pageOutputLedgerDefault.Ensure()
+	frame, err := generation_state_pwk.EncodePageOutputLedger(nil, &ledger, wire.WithChecksum(true))
+	if err != nil {
+		return nil, fmt.Errorf("encoding the page output ledger: %w", err)
+	}
+	return frame, nil
 }
 
-// decodePageOutputLedger checks the format, bounds, paths and checksum of a persisted
-// ledger.
+// decodePageOutputLedger verifies a persisted ledger and checks its keys and paths.
 //
-// Lengths are checked before allocation. Duplicate keys and trailing bytes are rejected.
-//
-// Takes data ([]byte) which is the persisted ledger.
+// Takes data ([]byte) which is the persisted ledger frame.
 // Takes maxRecords (int) which bounds the records accepted.
 //
 // Returns pageOutputRecords which holds the records.
 // Returns error which wraps errPageOutputLedgerInvalid when any check fails.
 func decodePageOutputLedger(data []byte, maxRecords int) (pageOutputRecords, error) {
-	reader, err := openBinaryRecord(data, pageOutputLedgerMagic, pageOutputLedgerVersion, errPageOutputLedgerInvalid)
+	pageOutputLedgerDefault.Ensure()
+	view, err := generation_state_pwk.OpenPageOutputLedger(data, nil)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errPageOutputLedgerInvalid, err)
 	}
-	count, err := reader.count(maxRecords, minimumPageOutputRecordBytes)
-	if err != nil {
-		return nil, err
+	count := view.RecordsLen()
+	if count > maxRecords {
+		return nil, fmt.Errorf("%d records, limit %d: %w", count, maxRecords, errPageOutputLedgerInvalid)
 	}
 	records := make(pageOutputRecords, count)
-	for range count {
-		key, file, err := readPageOutputRecord(reader)
+	for index := range count {
+		key, file, err := readPageOutputRecord(view.RecordsAt(index))
 		if err != nil {
 			return nil, err
 		}
-		if _, duplicate := records[key]; duplicate {
-			return nil, fmt.Errorf("key %s repeated: %w", key, errPageOutputLedgerInvalid)
-		}
 		records[key] = file
-	}
-	if err := reader.finish(); err != nil {
-		return nil, err
 	}
 	return records, nil
 }
 
-// readPageOutputRecord reads one key and its file.
+// readPageOutputRecord checks and converts one ledger record.
 //
-// Takes reader (*binaryRecordReader) which is positioned at the record.
+// The frame verifier already rejects repeated keys, since records are sorted by key.
+//
+// Takes record (generation_state_pwk.PageOutputRecordView) which is the record.
 //
 // Returns PageOutputKey which is the key.
 // Returns pageOutputFile which is the recorded file.
-// Returns error which wraps errPageOutputLedgerInvalid when a field is malformed.
-func readPageOutputRecord(reader *binaryRecordReader) (PageOutputKey, pageOutputFile, error) {
-	key, err := reader.text(maxPageOutputKeyLength)
-	if err != nil {
-		return "", pageOutputFile{}, err
+// Returns error which wraps errPageOutputLedgerInvalid when a field is not valid.
+func readPageOutputRecord(record generation_state_pwk.PageOutputRecordView) (PageOutputKey, pageOutputFile, error) {
+	key := record.Key()
+	if key == "" || len(key) > maxPageOutputKeyLength {
+		return "", pageOutputFile{}, fmt.Errorf("key of %d bytes: %w", len(key), errPageOutputLedgerInvalid)
 	}
-	if key == "" {
-		return "", pageOutputFile{}, fmt.Errorf("empty key: %w", errPageOutputLedgerInvalid)
-	}
-	filePath, err := reader.text(maxPageOutputPathLength)
-	if err != nil {
-		return "", pageOutputFile{}, err
-	}
+	filePath := record.Path()
 	if err := validateStagedPath(filePath); err != nil {
 		return "", pageOutputFile{}, fmt.Errorf("%w: %w", errPageOutputLedgerInvalid, err)
 	}
-	size, err := reader.signed()
-	if err != nil {
-		return "", pageOutputFile{}, err
-	}
-	if size < 0 {
+	if record.Size() < 0 {
 		return "", pageOutputFile{}, fmt.Errorf("negative size: %w", errPageOutputLedgerInvalid)
 	}
-	modTime, err := reader.signed()
-	if err != nil {
-		return "", pageOutputFile{}, err
-	}
-	contentHash, err := reader.hash()
-	if err != nil {
-		return "", pageOutputFile{}, err
-	}
-	return PageOutputKey(key), pageOutputFile{path: filePath, size: size, modTimeNanos: modTime, contentHash: contentHash}, nil
+	return PageOutputKey(key), pageOutputFile{
+		path:         filePath,
+		size:         record.Size(),
+		modTimeNanos: record.ModTimeNanoseconds(),
+		contentHash:  record.ContentHash(),
+	}, nil
 }

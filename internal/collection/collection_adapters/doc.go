@@ -16,17 +16,9 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
-// Package collection_adapters implements the driven ports for the collection hexagon,
-// covering encoding and provider interfaces defined in collection_domain. Driver adapters
-// for specific providers live in sub-packages.
+// Package collection_adapters provides collection sources and codecs for embedded
+// collections.
 //
-// # Design decisions
-//
-// FlatBuffer encoding enables zero-copy access at runtime. Collections are sorted by URL
-// to allow binary search lookups without decoding the entire blob. The encoded data can
-// be embedded directly into compiled binaries via //go:embed.
-//
-// # Thread safety
-//
-// FlatBufferEncoder is stateless and can be shared freely between goroutines.
+// The Periwinkle codec verifies the entire blob before reading items. Damaged or
+// incompatible blobs return errors without panicking.
 package collection_adapters

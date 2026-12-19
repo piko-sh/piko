@@ -68,7 +68,8 @@ func TestReleasePublish_StalePublishingLease_IsTakenOver(t *testing.T) {
 		seeds := []*registry_dto.ArtefactMeta{
 			seedArtefact("takeover-page", "takeover-360", "takeover/key-360"),
 		}
-		digest := registry_domain.SeedDigest(seeds)
+		digest, err := registry_domain.SeedDigest(seeds)
+		require.NoError(t, err, "computing seed digest must succeed")
 
 		won, err := publisher.ClaimRelease(ctx, "rel-takeover", digest, staleHeartbeat, staleHeartbeat)
 		require.NoError(t, err, "seeding the stale publishing lease must succeed")

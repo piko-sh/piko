@@ -1314,3 +1314,41 @@ func searchSubstring(s, substr string) bool {
 	}
 	return false
 }
+
+func TestPackagePathConsistentAgreesWithTheValidationRule(t *testing.T) {
+	t.Parallel()
+	typeStrings := []string{
+		"int", "string", "error", "any", "map[string]int", "map[string]pkg.T", "[]int", "[]pkg.T", "func(int) string",
+		"func(pkg.T)", "*pkg.T", "pkg.T", "T", "T[int]", "chan int", "<-chan pkg.T", "struct{}", "interface{}", "[3]int", "map[K]V", "",
+	}
+	placeholderPart := []*inspector_dto.CompositePart{{CompositeParts: []*inspector_dto.CompositePart{{IsGenericPlaceholder: true}}}}
+	for _, typeString := range typeStrings {
+		for _, packagePath := range []string{"", "example.com/a"} {
+			for flags := range 1 << 5 {
+				input := packagePathInput{
+					PackagePath:           packagePath,
+					TypeString:            typeString,
+					IsUnderlyingPrimitive: flags&1 != 0,
+					IsInternalType:        flags&2 != 0,
+					IsGenericPlaceholder:  flags&4 != 0,
+					IsAlias:               flags&8 != 0,
+				}
+				if flags&16 != 0 {
+					input.CompositeParts = placeholderPart
+				}
+				collector := &errorCollector{}
+				validatePackagePathConsistency(input, validationContext{}, collector)
+				facts := PackagePathFacts{
+					PackagePath:               input.PackagePath,
+					TypeString:                input.TypeString,
+					HasGenericPlaceholderPart: compositePartsContainGenericPlaceholder(input.CompositeParts),
+					IsUnderlyingPrimitive:     input.IsUnderlyingPrimitive,
+					IsInternalType:            input.IsInternalType,
+					IsGenericPlaceholder:      input.IsGenericPlaceholder,
+					IsAlias:                   input.IsAlias,
+				}
+				assert.Equal(t, len(collector.errors) == 0, PackagePathConsistent(facts), "%+v", input)
+			}
+		}
+	}
+}

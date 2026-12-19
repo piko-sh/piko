@@ -344,8 +344,8 @@ func (c *GenerationCommitter) commitLocked(ctx context.Context, staged *StagedGe
 // Takes manifest (StagedFile) which is the encoded manifest.
 //
 // Returns []StagedFile which lists the files in commit order.
-// Returns error when the generation is missing, unnumbered or known to be stale, or a
-// path is invalid.
+// Returns error when the generation is missing, unnumbered or known to be stale, its
+// record cannot be encoded, or a path is invalid.
 func (c *GenerationCommitter) validatedFileList(staged *StagedGeneration, manifest StagedFile) ([]StagedFile, error) {
 	if staged == nil {
 		return nil, errNoStagedGeneration
@@ -359,7 +359,11 @@ func (c *GenerationCommitter) validatedFileList(staged *StagedGeneration, manife
 	files := make([]StagedFile, 0, len(staged.Files)+len(staged.ArtefactFiles)+2)
 	files = append(files, staged.Files...)
 	files = append(files, staged.ArtefactFiles...)
-	files = append(files, StagedFile{Path: generationRecordPath, Content: encodeGenerationRecord(staged.Generation)}, manifest)
+	record, err := encodeGenerationRecord(staged.Generation)
+	if err != nil {
+		return nil, fmt.Errorf("recording generation %d: %w", staged.Generation, err)
+	}
+	files = append(files, StagedFile{Path: generationRecordPath, Content: record}, manifest)
 	if err := validateStagedPaths(files, staged.OrphanDirs); err != nil {
 		return nil, fmt.Errorf("committing generation %d: %w", staged.Generation, err)
 	}

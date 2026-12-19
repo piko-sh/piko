@@ -61,7 +61,7 @@ func setupResolverInspectorWithCode(t *testing.T, sources map[string]string) *in
 	provider := inspector_adapters.NewInMemoryProvider(nil)
 	manager := inspector_domain.NewTypeBuilder(config, inspector_domain.WithProvider(provider))
 
-	prepared, err := manager.PrepareForBuild(t.Context(), inspector_dto.TypeBuildRequest{Config: config, Overlay: sourceContents})
+	prepared, err := manager.PrepareForBuild(t.Context(), &inspector_dto.TypeBuildRequest{Config: config, Overlay: sourceContents})
 	require.NoError(t, err, "Inspector manager failed to build")
 
 	inspector, ok := prepared.Querier(), prepared.Querier() != nil
@@ -279,6 +279,7 @@ type Item struct {
 }
 
 func TestResolveExprToNamedType(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 	sources := map[string]string{
 
@@ -312,7 +313,7 @@ func TestResolveExprToNamedType(t *testing.T) {
 		mainFilePath := filepath.Join(inspectorWithMainType.Config.BaseDir, "main.go")
 
 		expression := goastutil.TypeStringToAST("MainType")
-		namedType, _ := inspectorWithMainType.ResolveExprToNamedType(expression, mainPackagePath, mainFilePath)
+		namedType, _ := inspectorWithMainType.ResolveExprToNamedType(ctx, expression, mainPackagePath, mainFilePath)
 
 		require.NotNil(t, namedType)
 		assert.Equal(t, "MainType", namedType.Name)
@@ -322,7 +323,7 @@ func TestResolveExprToNamedType(t *testing.T) {
 		t.Parallel()
 		mainFilePath := filepath.Join(baseDir, "main.go")
 		expression := goastutil.TypeStringToAST("User")
-		namedType, packageName := inspector.ResolveExprToNamedType(expression, mainPackagePath, mainFilePath)
+		namedType, packageName := inspector.ResolveExprToNamedType(ctx, expression, mainPackagePath, mainFilePath)
 
 		require.NotNil(t, namedType)
 		assert.Equal(t, "User", namedType.Name)
@@ -333,7 +334,7 @@ func TestResolveExprToNamedType(t *testing.T) {
 		t.Parallel()
 		otherFilePath := filepath.Join(baseDir, "other.go")
 		expression := goastutil.TypeStringToAST("User")
-		namedType, _ := inspector.ResolveExprToNamedType(expression, mainPackagePath, otherFilePath)
+		namedType, _ := inspector.ResolveExprToNamedType(ctx, expression, mainPackagePath, otherFilePath)
 
 		assert.Nil(t, namedType, "Should not find 'User' without the dot import context")
 	})
@@ -343,7 +344,7 @@ func TestResolveExprToNamedType(t *testing.T) {
 
 		mainFilePath := filepath.Join(baseDir, "main.go")
 		expression := goastutil.TypeStringToAST("u.UUID")
-		namedTypeA, _ := inspector.ResolveExprToNamedType(expression, mainPackagePath, mainFilePath)
+		namedTypeA, _ := inspector.ResolveExprToNamedType(ctx, expression, mainPackagePath, mainFilePath)
 
 		require.NotNil(t, namedTypeA)
 		assert.Equal(t, "UUID", namedTypeA.Name)
@@ -351,7 +352,7 @@ func TestResolveExprToNamedType(t *testing.T) {
 		assert.Contains(t, namedTypeA.DefinedInFilePath, "uuid_a/uuid.go")
 
 		otherFilePath := filepath.Join(baseDir, "other.go")
-		namedTypeB, _ := inspector.ResolveExprToNamedType(expression, mainPackagePath, otherFilePath)
+		namedTypeB, _ := inspector.ResolveExprToNamedType(ctx, expression, mainPackagePath, otherFilePath)
 		require.NotNil(t, namedTypeB)
 		assert.Equal(t, "UUID", namedTypeB.Name)
 		assert.Contains(t, namedTypeB.DefinedInFilePath, "uuid_b/uuid.go")
@@ -370,7 +371,7 @@ func TestResolveExprToNamedType(t *testing.T) {
 
 		resolvedExpr := inspector.ResolveToUnderlyingAST(t.Context(), startExpr, mainFilePath)
 
-		namedType, _ := inspector.ResolveExprToNamedType(resolvedExpr, mainPackagePath, mainFilePath)
+		namedType, _ := inspector.ResolveExprToNamedType(ctx, resolvedExpr, mainPackagePath, mainFilePath)
 
 		require.NotNil(t, namedType)
 		assert.Equal(t, "User", namedType.Name)

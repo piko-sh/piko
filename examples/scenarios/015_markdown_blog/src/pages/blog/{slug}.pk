@@ -65,7 +65,7 @@ func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, e
         Date:  post.Date,
     }
 
-    if items, err := piko.GetAllCollectionItems("blog"); err == nil && len(items) > 1 {
+    if items, err := piko.GetAllCollectionItems(r.Context(), "blog"); err == nil && len(items) > 1 {
         current := 0
         for i, item := range items {
             if stringField(item, "Title") == post.Title {

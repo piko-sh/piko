@@ -36,7 +36,7 @@ type stubKeyGenerator struct {
 	key string
 }
 
-func (s *stubKeyGenerator) Generate(_ context.Context, _ inspector_dto.TypeBuildRequest) (string, error) {
+func (s *stubKeyGenerator) Generate(_ context.Context, _ *inspector_dto.TypeBuildRequest) (string, error) {
 	return s.key, s.err
 }
 
@@ -106,7 +106,7 @@ func TestTypeInspectorBuilderAdapterPreparesTypes(t *testing.T) {
 
 	adapter := NewTypeInspectorBuilderAdapter(newTestTypeBuilder().PrepareForBuild)
 
-	querier, _, err := adapter.PrepareTypes(t.Context(), inspector_dto.TypeBuildRequest{
+	querier, _, err := adapter.PrepareTypes(t.Context(), &inspector_dto.TypeBuildRequest{
 		Config:  inspector_dto.Config{BaseDir: "/tmp/test", ModuleName: "example.com/test"},
 		Overlay: map[string][]byte{"/tmp/test/main.go": []byte("package main")},
 	})
@@ -121,7 +121,7 @@ func TestTypeInspectorBuilderAdapterReportsBuildFailures(t *testing.T) {
 	buildErr := errors.New("test: load failed")
 	adapter := NewTypeInspectorBuilderAdapter(newFailingTestTypeBuilder(buildErr).PrepareForEditor)
 
-	querier, _, err := adapter.PrepareTypes(t.Context(), inspector_dto.TypeBuildRequest{
+	querier, _, err := adapter.PrepareTypes(t.Context(), &inspector_dto.TypeBuildRequest{
 		Config:  inspector_dto.Config{BaseDir: "/tmp/test", ModuleName: "example.com/test"},
 		Overlay: map[string][]byte{"/tmp/test/main.go": []byte("package main")},
 	})

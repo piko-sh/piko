@@ -22,6 +22,7 @@ import (
 	"context"
 	"fmt"
 	goast "go/ast"
+	"iter"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -30,18 +31,57 @@ import (
 	"piko.sh/piko/internal/inspector/inspector_dto"
 )
 
-// GetAllPackages returns all packages from the TypeData.
+// Packages returns the querier's package set.
 //
-// This is used for package-wide searches when the caller needs to iterate over all known
+// Returns PackageSet which serves every package of the build, or an empty set when the
+// querier has none.
+func (ti *TypeQuerier) Packages() PackageSet {
+	if ti.packages == nil {
+		return emptyLayerPackageSet
+	}
+	return ti.packages
+}
+
+// LookupPackage returns the package at an import path.
+//
+// Takes packagePath (string) which is the import path.
+//
+// Returns *inspector_dto.Package which points to the same package on every lookup of the
+// path.
+// Returns bool which is false when the build has no usable package at the path.
+func (ti *TypeQuerier) LookupPackage(ctx context.Context, packagePath string) (*inspector_dto.Package, bool) {
+	if ti.packages == nil {
+		return nil, false
+	}
+	return ti.packages.Lookup(ctx, packagePath)
+}
+
+// FindPackageDefiningType finds the smallest matching import path without decoding
 // packages.
 //
-// Returns map[string]*inspector_dto.Package which contains all packages keyed by their
-// import path, or an empty map if no packages are available.
-func (ti *TypeQuerier) GetAllPackages() map[string]*inspector_dto.Package {
-	if ti.typeData == nil || ti.typeData.Packages == nil {
-		return make(map[string]*inspector_dto.Package)
+// Takes packageName (string) which is the package name to match.
+// Takes typeName (string) which is the type the package must declare.
+//
+// Returns string which is the matching import path.
+// Returns bool which is false when no package matches.
+func (ti *TypeQuerier) FindPackageDefiningType(ctx context.Context, packageName, typeName string) (string, bool) {
+	if ti.packages == nil {
+		return "", false
 	}
-	return ti.typeData.Packages
+	return findPackageDefiningType(ctx, ti.packages, packageName, typeName)
+}
+
+// PackagesDeclaringType lists packages declaring a type without decoding them.
+//
+// Takes typeName (string) which is the type the package must declare.
+//
+// Returns iter.Seq2[string, string] which yields import paths and package names in no
+// fixed order.
+func (ti *TypeQuerier) PackagesDeclaringType(typeName string) iter.Seq2[string, string] {
+	if ti.packages == nil {
+		return func(func(string, string) bool) {}
+	}
+	return packagesDeclaringType(ti.packages, typeName)
 }
 
 // FindRenderReturnType finds the return type of a component's Render function.
@@ -54,18 +94,19 @@ func (ti *TypeQuerier) GetAllPackages() map[string]*inspector_dto.Package {
 //
 // Returns goast.Expr which is the return type expression, or nil if the querier is
 // uninitialised or the component cannot be found.
-func (ti *TypeQuerier) FindRenderReturnType(componentPackagePath, componentFilePath string) goast.Expr {
-	if ti.typeData == nil || ti.typeData.Packages == nil {
+func (ti *TypeQuerier) FindRenderReturnType(ctx context.Context, componentPackagePath, componentFilePath string) goast.Expr {
+	if ti.packages == nil {
 		return nil
 	}
 
-	pkg, ok := ti.typeData.Packages[componentPackagePath]
+	pkg, ok := ti.packages.Lookup(ctx, componentPackagePath)
 	if !ok {
 		return nil
 	}
 	localPackageName := pkg.Name
 
 	return ti.FindFuncReturnType(
+		ctx,
 		localPackageName,
 		"Render",
 		componentPackagePath,
@@ -73,20 +114,21 @@ func (ti *TypeQuerier) FindRenderReturnType(componentPackagePath, componentFileP
 	)
 }
 
-// GetImportsForFile returns a map of all imports for a specific file. The map contains
-// alias to full package path mappings, plus identity mappings for convenience lookups.
+// GetImportsForFile maps import aliases and paths to full package paths.
 //
-// Takes importerPackagePath (string) which identifies the package containing the file.
-// Takes importerFilePath (string) which specifies the file to get imports for.
+// When the file has an import record and the importing package has a path, its name and
+// path also resolve to that path.
 //
-// Returns map[string]string which maps import aliases and paths to their full package
-// paths.
-// Returns an empty map when the file is not found or state is uninitialised.
-func (ti *TypeQuerier) GetImportsForFile(importerPackagePath, importerFilePath string) map[string]string {
-	if ti.typeData == nil || ti.typeData.Packages == nil || importerFilePath == "" {
+// Takes importerPackagePath (string) which identifies the importing package.
+// Takes importerFilePath (string) which identifies the source file.
+//
+// Returns map[string]string which is a fresh map, empty when the package or file has no
+// import record.
+func (ti *TypeQuerier) GetImportsForFile(ctx context.Context, importerPackagePath, importerFilePath string) map[string]string {
+	if ti.packages == nil || importerFilePath == "" {
 		return make(map[string]string)
 	}
-	pkg, ok := ti.typeData.Packages[importerPackagePath]
+	pkg, ok := ti.packages.Lookup(ctx, importerPackagePath)
 	if !ok || pkg.FileImports == nil {
 		return make(map[string]string)
 	}
@@ -148,7 +190,7 @@ func (ti *TypeQuerier) GetAllFieldsAndMethods(ctx context.Context, baseType goas
 	}
 
 	resolvedBaseType := ti.ResolveToUnderlyingAST(ctx, baseType, importerFilePath)
-	namedType, _ := ti.ResolveExprToNamedType(resolvedBaseType, importerPackagePath, importerFilePath)
+	namedType, _ := ti.ResolveExprToNamedType(ctx, resolvedBaseType, importerPackagePath, importerFilePath)
 	if namedType == nil {
 		return nil
 	}
@@ -173,21 +215,19 @@ func (ti *TypeQuerier) GetAllFieldsAndMethods(ctx context.Context, baseType goas
 	return result
 }
 
-// FindFileWithImportAlias searches through all files in a package to find which file
-// contains the specified import alias that maps to the given canonical package path.
-// Determines the correct file context for resolving aliased types.
+// FindFileWithImportAlias finds a file that imports a package under a given alias.
 //
-// Takes packagePath (string) which specifies the package to search within.
-// Takes alias (string) which is the import alias to find.
-// Takes canonicalPath (string) which is the expected target package path.
+// Takes packagePath (string) which identifies the package to search.
+// Takes alias (string) which is the import alias to match.
+// Takes canonicalPath (string) which is the expected import path.
 //
-// Returns string which is the file path containing the alias, or empty if not found.
-func (ti *TypeQuerier) FindFileWithImportAlias(packagePath, alias, canonicalPath string) string {
-	if ti.typeData == nil || ti.typeData.Packages == nil {
+// Returns string which is any matching file path, or empty if none matches.
+func (ti *TypeQuerier) FindFileWithImportAlias(ctx context.Context, packagePath, alias, canonicalPath string) string {
+	if ti.packages == nil {
 		return ""
 	}
 
-	pkg, ok := ti.typeData.Packages[packagePath]
+	pkg, ok := ti.packages.Lookup(ctx, packagePath)
 	if !ok || pkg.FileImports == nil {
 		return ""
 	}
@@ -220,11 +260,11 @@ func (*TypeQuerier) FindPackagePathForTypeDTO(target *inspector_dto.Type) string
 // Takes typeName (string) which specifies the name of the type to find.
 //
 // Returns *inspector_dto.Type which is the matching type, or nil if not found.
-func (ti *TypeQuerier) getNamedTypeByPackageAndName(packagePath, typeName string) *inspector_dto.Type {
-	if ti == nil || ti.typeData == nil || ti.typeData.Packages == nil || packagePath == "" || typeName == "" {
+func (ti *TypeQuerier) getNamedTypeByPackageAndName(ctx context.Context, packagePath, typeName string) *inspector_dto.Type {
+	if ti == nil || ti.packages == nil || packagePath == "" || typeName == "" {
 		return nil
 	}
-	if pkg, ok := ti.typeData.Packages[packagePath]; ok && pkg != nil {
+	if pkg, ok := ti.packages.Lookup(ctx, packagePath); ok && pkg != nil {
 		if t, ok := pkg.NamedTypes[typeName]; ok {
 			return t
 		}
@@ -239,11 +279,11 @@ func (ti *TypeQuerier) getNamedTypeByPackageAndName(packagePath, typeName string
 // Takes importerFilePath (string) which specifies the file path to focus on.
 //
 // Returns []string which contains the formatted debug output lines.
-func (ti *TypeQuerier) Debug(importerPackagePath, importerFilePath string) []string {
+func (ti *TypeQuerier) Debug(ctx context.Context, importerPackagePath, importerFilePath string) []string {
 	var lines []string
 	lines = append(lines, "--- TYPE INSPECTOR STATE ---", "")
 	lines = ti.appendGlobalContext(lines)
-	lines = ti.appendFocusedContext(lines, importerPackagePath, importerFilePath)
+	lines = ti.appendFocusedContext(ctx, lines, importerPackagePath, importerFilePath)
 	lines = append(lines, "", "--- END INSPECTOR STATE ---")
 	return lines
 }
@@ -255,15 +295,11 @@ func (ti *TypeQuerier) Debug(importerPackagePath, importerFilePath string) []str
 // Returns []string which is the updated output with package details added.
 func (ti *TypeQuerier) appendGlobalContext(lines []string) []string {
 	lines = append(lines, ">> GLOBAL CONTEXT: All Loaded Packages")
-	if ti.typeData == nil || len(ti.typeData.Packages) == 0 {
+	if ti.packages == nil || ti.packages.Len() == 0 {
 		return append(lines, "  (None)")
 	}
 
-	pkgPaths := make([]string, 0, len(ti.typeData.Packages))
-	for path := range ti.typeData.Packages {
-		pkgPaths = append(pkgPaths, path)
-	}
-	slices.Sort(pkgPaths)
+	pkgPaths := slices.Sorted(ti.packages.Paths())
 
 	for _, path := range pkgPaths {
 		lines = append(lines, fmt.Sprintf("  - %s", path))
@@ -278,7 +314,7 @@ func (ti *TypeQuerier) appendGlobalContext(lines []string) []string {
 // Takes importerFilePath (string) which specifies the file path for scoped imports.
 //
 // Returns []string which contains the original lines with focused context appended.
-func (ti *TypeQuerier) appendFocusedContext(lines []string, importerPackagePath, importerFilePath string) []string {
+func (ti *TypeQuerier) appendFocusedContext(ctx context.Context, lines []string, importerPackagePath, importerFilePath string) []string {
 	if importerPackagePath == "" {
 		return lines
 	}
@@ -288,7 +324,7 @@ func (ti *TypeQuerier) appendFocusedContext(lines []string, importerPackagePath,
 		lines = append(lines, fmt.Sprintf(">> FOCUSED CONTEXT FOR FILE:    %s", importerFilePath))
 	}
 
-	pkgData, ok := ti.typeData.Packages[importerPackagePath]
+	pkgData, ok := ti.packages.Lookup(ctx, importerPackagePath)
 	if !ok {
 		return append(lines, "  (Could not find cached package data for this path)")
 	}
@@ -311,20 +347,18 @@ func (ti *TypeQuerier) PackagePathForFile(filePath string) string {
 	return ti.lookupPackagePathForFile(filePath)
 }
 
-// GetFilesForPackage returns all files that belong to the given package path. Use it to
-// find a valid file context when you need to interpret type expressions from a specific
-// package.
+// GetFilesForPackage lists files with import records in a package.
 //
-// Takes packagePath (string) which specifies the package import path to look up.
+// Takes packagePath (string) which identifies the package.
 //
-// Returns []string which contains the file paths belonging to the package, or nil if the
-// package is not found.
-func (ti *TypeQuerier) GetFilesForPackage(packagePath string) []string {
-	if ti == nil || ti.typeData == nil || ti.typeData.Packages == nil {
+// Returns []string which lists file paths in no fixed order, or nil if the package or its
+// file map is missing.
+func (ti *TypeQuerier) GetFilesForPackage(ctx context.Context, packagePath string) []string {
+	if ti == nil || ti.packages == nil {
 		return nil
 	}
 
-	pkg, ok := ti.typeData.Packages[packagePath]
+	pkg, ok := ti.packages.Lookup(ctx, packagePath)
 	if !ok || pkg == nil || pkg.FileImports == nil {
 		return nil
 	}
@@ -336,22 +370,19 @@ func (ti *TypeQuerier) GetFilesForPackage(packagePath string) []string {
 	return files
 }
 
-// lookupPackagePathForFile returns the package import path that owns the given file path.
-//
-// It first attempts to find a matching package by consulting the pre-computed
-// file-to-package map (O(1)). If not found, it falls back to deriving the path from the
-// querier's BaseDir and ModuleName.
+// lookupPackagePathForFile finds a file's package in the package set or derives the
+// import path from the base directory and module name.
 //
 // Takes filePath (string) which is the absolute path to a Go source file.
 //
-// Returns string which is the package import path, or empty if not found.
+// Returns string which is the import path, or empty if it cannot be determined.
 func (ti *TypeQuerier) lookupPackagePathForFile(filePath string) string {
 	if filePath == "" {
 		return ""
 	}
 
-	if ti != nil && ti.typeData != nil && ti.typeData.FileToPackage != nil {
-		if packagePath, ok := ti.typeData.FileToPackage[filePath]; ok {
+	if ti != nil && ti.packages != nil {
+		if packagePath, ok := ti.packages.PackageForFile(filePath); ok {
 			return packagePath
 		}
 	}
@@ -370,14 +401,12 @@ func (ti *TypeQuerier) lookupPackagePathForFile(filePath string) string {
 	return ""
 }
 
-// DebugDTO returns a structured dump of the entire TypeData artefact for inspection. It
-// discovers all packages, sorts them for deterministic output, and calls DebugPackageDTO
-// for each one.
+// DebugDTO describes the packages available to the querier.
 //
-// Returns map[string][]string which maps each canonical package path to its detailed
-// string dump.
-func (ti *TypeQuerier) DebugDTO() map[string][]string {
-	if ti.typeData == nil || ti.typeData.Packages == nil {
+// Returns map[string][]string which maps import paths to package details or contains an
+// "error" entry if the package set is missing.
+func (ti *TypeQuerier) DebugDTO(ctx context.Context) map[string][]string {
+	if ti.packages == nil {
 		return map[string][]string{
 			"error": {"TypeData or Packages map is nil."},
 		}
@@ -385,14 +414,8 @@ func (ti *TypeQuerier) DebugDTO() map[string][]string {
 
 	allDumps := make(map[string][]string)
 
-	pkgPaths := make([]string, 0, len(ti.typeData.Packages))
-	for path := range ti.typeData.Packages {
-		pkgPaths = append(pkgPaths, path)
-	}
-	slices.Sort(pkgPaths)
-
-	for _, path := range pkgPaths {
-		allDumps[path] = ti.DebugPackageDTO(path)
+	for path := range ti.packages.Paths() {
+		allDumps[path] = ti.DebugPackageDTO(ctx, path)
 	}
 
 	return allDumps
@@ -409,11 +432,11 @@ func (ti *TypeQuerier) DebugDTO() map[string][]string {
 //
 // Returns []string which contains formatted debug lines, or an error message if the
 // package is not found.
-func (ti *TypeQuerier) DebugPackageDTO(packagePath string) []string {
+func (ti *TypeQuerier) DebugPackageDTO(ctx context.Context, packagePath string) []string {
 	var lines []string
 	lines = append(lines, fmt.Sprintf("--- DEBUG DTO for package: %s ---", packagePath))
 
-	pkg, ok := ti.typeData.Packages[packagePath]
+	pkg, ok := ti.packages.Lookup(ctx, packagePath)
 	if !ok {
 		lines = append(lines, "  ERROR: Package not found in TypeData.", "--- END DTO DEBUG ---")
 		return lines

@@ -42,6 +42,7 @@ readonly SUITES=(
     "generator-project;internal/generator/generator_test/generator_project;^TestGeneratorService_ProjectIntegration\$;-update"
     "pikotest;internal/pikotest/pikotest_test;^TestPikotestIntegration\$;-update"
     "pikotest-meta;tests/integration/pikotest_meta;^TestPikotestMeta_GoldenFiles\$;-update"
+    "pwk-schemas;tests/integration/pwk_schemas;^TestSchemaGeneration_;-update"
     "runtime-surface;wdk/runtime;^(TestRuntimeFacadeAPI|TestGeneratedCodeRuntimeSurface|TestCompiledNodesNeverCarryEventOrRefDirectives)\$;regenerate the golden the failure names"
     "root-facade;.;^TestFacade;regenerate the golden the failure names"
 )

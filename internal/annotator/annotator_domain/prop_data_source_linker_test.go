@@ -1795,10 +1795,10 @@ func buildVirtualComponent(hash, goPackagePath, goFilePath, sourcePath string, f
 
 func buildMockInspector(componentFields map[string][]*inspector_dto.Field) *inspector_domain.MockTypeQuerier {
 	return &inspector_domain.MockTypeQuerier{
-		GetImportsForFileFunc: func(_, _ string) map[string]string {
+		GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 			return map[string]string{}
 		},
-		ResolveExprToNamedTypeFunc: func(_ goast.Expr, importerPackagePath, _ string) (*inspector_dto.Type, string) {
+		ResolveExprToNamedTypeFunc: func(_ context.Context, _ goast.Expr, importerPackagePath, _ string) (*inspector_dto.Type, string) {
 			if fields, ok := componentFields[importerPackagePath]; ok {
 				return &inspector_dto.Type{
 					Name:        "Props",
@@ -1942,10 +1942,10 @@ func TestDidPropTransform_CachesValidProps(t *testing.T) {
 
 	callCount := 0
 	mockInsp := &inspector_domain.MockTypeQuerier{
-		GetImportsForFileFunc: func(_, _ string) map[string]string {
+		GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 			return map[string]string{}
 		},
-		ResolveExprToNamedTypeFunc: func(_ goast.Expr, _, _ string) (*inspector_dto.Type, string) {
+		ResolveExprToNamedTypeFunc: func(_ context.Context, _ goast.Expr, _, _ string) (*inspector_dto.Type, string) {
 			callCount++
 			return &inspector_dto.Type{
 				Name:        "Props",
@@ -2342,7 +2342,7 @@ func TestLinkPropsForInvocation(t *testing.T) {
 		t.Parallel()
 
 		mockInsp := &inspector_domain.MockTypeQuerier{
-			GetImportsForFileFunc: func(_, _ string) map[string]string {
+			GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 				return map[string]string{}
 			},
 		}
@@ -2699,7 +2699,7 @@ func TestGetPropMapForComponent(t *testing.T) {
 		t.Parallel()
 
 		mockInsp := &inspector_domain.MockTypeQuerier{
-			GetImportsForFileFunc: func(_, _ string) map[string]string {
+			GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 				return map[string]string{}
 			},
 		}
@@ -2741,7 +2741,7 @@ func TestPdsLinkerVisitor_GetValidPropsForComponent(t *testing.T) {
 		}
 
 		mockInsp := &inspector_domain.MockTypeQuerier{
-			GetImportsForFileFunc: func(_, _ string) map[string]string {
+			GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 				return map[string]string{}
 			},
 		}
@@ -2766,7 +2766,7 @@ func TestPdsLinkerVisitor_GetValidPropsForComponent(t *testing.T) {
 		t.Parallel()
 
 		mockInsp := &inspector_domain.MockTypeQuerier{
-			GetImportsForFileFunc: func(_, _ string) map[string]string {
+			GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 				return map[string]string{}
 			},
 		}
@@ -2797,10 +2797,10 @@ func TestPdsLinkerVisitor_GetValidPropsForComponent(t *testing.T) {
 
 		callCount := 0
 		mockInsp := &inspector_domain.MockTypeQuerier{
-			GetImportsForFileFunc: func(_, _ string) map[string]string {
+			GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 				return map[string]string{}
 			},
-			ResolveExprToNamedTypeFunc: func(_ goast.Expr, _, _ string) (*inspector_dto.Type, string) {
+			ResolveExprToNamedTypeFunc: func(_ context.Context, _ goast.Expr, _, _ string) (*inspector_dto.Type, string) {
 				callCount++
 				return &inspector_dto.Type{
 					Name:        "Props",

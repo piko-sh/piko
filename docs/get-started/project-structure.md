@@ -33,6 +33,7 @@ my-app/
 ├── partials/             # Reusable template fragments (.pk)
 ├── styles/               # Shared CSS (theme.css is imported by the scaffolded pages)
 ├── pkg/                  # Public Go packages (optional)
+├── schemas/              # Periwinkle schemas and generated Go packages.
 ├── lib/icons/            # SVG icons used by the scaffolded layout
 ├── e2e/                  # End-to-end tests
 ├── internal/
@@ -65,6 +66,7 @@ The wizard creates only the folders shown above, together with `internal/piko.go
 | `assets/` | Static files (images, fonts, icons). Create when needed. | [how to serve assets](../how-to/assets.md) |
 | `styles/` | Shared CSS imported by pages and partials. The wizard creates it with `theme.css`, which holds the project's design tokens. | [how to scope and bridge component CSS](../how-to/templates/scoped-css.md) |
 | `db/` | SQL query files (`db/queries/*.sql`) and migrations (`db/migrations/*.sql`). Create when adding a database. | [tutorial 05: data-backed pages](../tutorials/05-data-backed-pages.md), [querier reference](../reference/querier.md) |
+| `schemas/` | Define binary formats in `.pwk` files and import the generated packages in pages and actions. Commit the packages, snapshots and options files. | [Schemas reference](../reference/schemas.md), [schema guide](../how-to/schemas.md) |
 | `pkg/` | Public Go packages exported for reuse. | (standard Go layout) |
 | `lib/icons/` | SVG icons referenced by the scaffolded layout. | (project-local) |
 | `e2e/` | End-to-end tests for the scaffolded site. | (project-local) |

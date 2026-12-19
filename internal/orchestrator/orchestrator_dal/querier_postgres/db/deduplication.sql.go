@@ -20,8 +20,8 @@ type CreateTaskWithDedupParams struct {
 	WorkflowID         string
 	Executor           string
 	Priority           int32
-	Payload            string
-	Config             string
+	Payload            []byte
+	Config             []byte
 	Status             string
 	ExecuteAt          int64
 	Attempt            int32
@@ -34,11 +34,11 @@ type CreateTaskWithDedupParams struct {
 	Background         bool
 	OwnerInstance      string
 	LastError          Null[string]
-	Result             Null[string]
+	Result             []byte
 }
 
 func (queries *Queries) CreateTaskWithDedup(ctx context.Context, params CreateTaskWithDedupParams) (int64, error) {
-	results, err := queries.writer.ExecContext(ctx, createTaskWithDedup, params.ID, params.WorkflowID, params.Executor, params.Priority, params.Payload, params.Config, params.Status, params.ExecuteAt, params.Attempt, params.CreatedAt, params.UpdatedAt, params.DeduplicationKey, params.BuildTag, params.IsFatal, params.ScheduledExecuteAt, params.Background, params.OwnerInstance, params.LastError, params.Result)
+	results, err := queries.writer.ExecContext(ctx, createTaskWithDedup, params.ID, params.WorkflowID, params.Executor, params.Priority, pikoNonNil(params.Payload), pikoNonNil(params.Config), params.Status, params.ExecuteAt, params.Attempt, params.CreatedAt, params.UpdatedAt, params.DeduplicationKey, params.BuildTag, params.IsFatal, params.ScheduledExecuteAt, params.Background, params.OwnerInstance, params.LastError, params.Result)
 	if err != nil {
 		return 0, err
 	}

@@ -135,23 +135,11 @@ func (ee *expressionEmitter) emitDynamicCollectionFetcher(dynamicInfo any) (goas
 	return callExpr, nil, nil
 }
 
-// emitHybridCollectionFetcher creates a hybrid collection getter function.
+// emitHybridCollectionFetcher generates a collection getter that refreshes stale content
+// in the background.
 //
-// Hybrid mode (ISR - Incremental Static Regeneration) combines static generation with
-// runtime revalidation. Static generation embeds content at build time for fast initial
-// response. Runtime revalidation uses ETag-based staleness checks with background
-// refresh.
-//
-// The generated code pattern is:
-//
-//	func hybridGet1(ctx context.Context) []Post {
-//	    blob, needsRevalidation := pikoruntime.GetHybridBlob(ctx, "markdown", "blog")
-//	    if needsRevalidation {
-//	        go pikoruntime.TriggerHybridRevalidation(ctx, "markdown", "blog")
-//	    }
-//	    items, _ := pikoruntime.DecodeCollectionBlob[Post](blob)
-//	    return items
-//	}
+// The getter logs decode failures and returns nil so the template renders an empty
+// collection without panicking.
 //
 // Takes ann (*ast_domain.GoGeneratorAnnotation) which contains the hybrid collection
 // settings.
@@ -217,12 +205,7 @@ func cloneFuncDecl(functionDeclaration *goast.FuncDecl) *goast.FuncDecl {
 	}
 }
 
-// buildHybridGetterFunc constructs the AST for a hybrid collection getter function.
-//
-// The generated function:
-//  1. Calls pikoruntime.GetHybridBlob to get the cached blob
-//  2. If revalidation is needed, triggers it in a goroutine
-//  3. Decodes the blob into the target type using DecodeCollectionBlob
+// buildHybridGetterFunc builds the Go syntax tree for a hybrid collection getter.
 //
 // Takes name (string) which is the unique function name.
 // Takes info (*collection_dto.DynamicCollectionInfo) which provides the provider name,
@@ -236,13 +219,14 @@ func buildHybridGetterFunc(name string, info *collection_dto.DynamicCollectionIn
 	getBlobStmt := buildGetHybridBlobStmt(providerLit, collectionLit)
 	revalidateStmt := buildRevalidateStmt(providerLit, collectionLit)
 	decodeStmt := buildDecodeBlobStmt(info.TargetType)
+	decodeErrorStmt := buildDecodeErrorStmt(providerLit, collectionLit)
 	returnStmt := &goast.ReturnStmt{Results: []goast.Expr{cachedIdent("items")}}
 
 	return &goast.FuncDecl{
 		Name: cachedIdent(name),
 		Type: buildHybridFuncType(info.TargetType),
 		Body: &goast.BlockStmt{
-			List: []goast.Stmt{getBlobStmt, revalidateStmt, decodeStmt, returnStmt},
+			List: []goast.Stmt{getBlobStmt, revalidateStmt, decodeStmt, decodeErrorStmt, returnStmt},
 		},
 	}
 }
@@ -301,10 +285,10 @@ func buildRevalidateStmt(providerLit, collectionLit goast.Expr) *goast.IfStmt {
 //
 // Takes targetType (goast.Expr) which is the type parameter for DecodeCollectionBlob.
 //
-// Returns *goast.AssignStmt which assigns items and the discard variable.
+// Returns *goast.AssignStmt which assigns items and err.
 func buildDecodeBlobStmt(targetType goast.Expr) *goast.AssignStmt {
 	return &goast.AssignStmt{
-		Lhs: []goast.Expr{cachedIdent("items"), cachedIdent("_")},
+		Lhs: []goast.Expr{cachedIdent("items"), cachedIdent("err")},
 		Tok: token.DEFINE,
 		Rhs: []goast.Expr{
 			&goast.CallExpr{
@@ -315,7 +299,37 @@ func buildDecodeBlobStmt(targetType goast.Expr) *goast.AssignStmt {
 					},
 					Index: targetType,
 				},
-				Args: []goast.Expr{cachedIdent("blob")},
+				Args: []goast.Expr{cachedIdent(identCtx), cachedIdent("blob")},
+			},
+		},
+	}
+}
+
+// buildDecodeErrorStmt builds a statement that reports a decode failure and returns nil.
+//
+// Takes providerLit (goast.Expr) which is the string literal for the provider name.
+// Takes collectionLit (goast.Expr) which is the string literal for the collection name.
+//
+// Returns *goast.IfStmt which logs the error and returns nil when err is non-nil.
+func buildDecodeErrorStmt(providerLit, collectionLit goast.Expr) *goast.IfStmt {
+	return &goast.IfStmt{
+		Cond: &goast.BinaryExpr{
+			X:  cachedIdent("err"),
+			Op: token.NEQ,
+			Y:  cachedIdent(goKeywordNil),
+		},
+		Body: &goast.BlockStmt{
+			List: []goast.Stmt{
+				&goast.ExprStmt{
+					X: &goast.CallExpr{
+						Fun: &goast.SelectorExpr{
+							X:   cachedIdent(runtimePackageName),
+							Sel: cachedIdent("ReportHybridDecodeFailure"),
+						},
+						Args: []goast.Expr{cachedIdent(identCtx), providerLit, collectionLit, cachedIdent("err")},
+					},
+				},
+				&goast.ReturnStmt{Results: []goast.Expr{cachedIdent(goKeywordNil)}},
 			},
 		},
 	}

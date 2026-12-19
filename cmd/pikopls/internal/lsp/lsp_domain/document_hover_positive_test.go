@@ -621,7 +621,7 @@ func TestGetFunctionSignatureForHover_MemberContextBranch(t *testing.T) {
 
 func TestGetFunctionSignatureFromInspector_FoundSignature(t *testing.T) {
 	customTI := &mockTypeInspector{
-		FindFuncSignatureFunc: func(pkgAlias, functionName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature {
+		FindFuncSignatureFunc: func(_ context.Context, pkgAlias, functionName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature {
 			if functionName == "HandleSubmit" {
 				return &inspector_dto.FunctionSignature{
 					Params:  []string{"*http.Request"},
@@ -644,7 +644,7 @@ func TestGetFunctionSignatureFromInspector_FoundSignature(t *testing.T) {
 		},
 	}
 
-	result := document.getFunctionSignatureFromInspector("HandleSubmit", ann)
+	result := document.getFunctionSignatureFromInspector(t.Context(), "HandleSubmit", ann)
 	if result == "" {
 		t.Fatal("expected non-empty function signature")
 	}
@@ -655,7 +655,7 @@ func TestGetFunctionSignatureFromInspector_FoundSignature(t *testing.T) {
 
 func TestGetFunctionSignatureFromInspector_NotFound(t *testing.T) {
 	customTI := &mockTypeInspector{
-		FindFuncSignatureFunc: func(_, _, _, _ string) *inspector_dto.FunctionSignature {
+		FindFuncSignatureFunc: func(_ context.Context, _, _, _, _ string) *inspector_dto.FunctionSignature {
 			return nil
 		},
 	}
@@ -672,7 +672,7 @@ func TestGetFunctionSignatureFromInspector_NotFound(t *testing.T) {
 		},
 	}
 
-	result := document.getFunctionSignatureFromInspector("NonExistent", ann)
+	result := document.getFunctionSignatureFromInspector(t.Context(), "NonExistent", ann)
 	if result != "" {
 		t.Errorf("expected empty string for non-existent function, got %q", result)
 	}

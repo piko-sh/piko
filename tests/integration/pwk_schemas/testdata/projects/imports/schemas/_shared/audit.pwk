@@ -1,0 +1,10 @@
+package shared
+
+schema audit
+
+import "_shared/money.pwk"
+
+type Event struct {
+    When   uint64
+    Charge Money
+}

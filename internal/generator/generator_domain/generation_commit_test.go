@@ -558,7 +558,7 @@ func TestGenerationCommitter_AnUnchangedGenerationOnlyRecordsItsNumber(t *testin
 	require.NoError(t, fixture.commit.Commit(t.Context(), again, againManifest))
 
 	state := fixture.files.snapshot()
-	assert.Equal(t, encodeGenerationRecord(3), []byte(state[generationRecordPath]))
+	assert.Equal(t, mustEncodeGenerationRecord(t, 3), []byte(state[generationRecordPath]))
 	delete(state, generationRecordPath)
 	delete(committed, generationRecordPath)
 	assert.Equal(t, committed, state)

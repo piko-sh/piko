@@ -27,17 +27,3 @@ const (
 	// filePermissionsReported disables POSIX permission checks on this platform.
 	filePermissionsReported = false
 )
-
-// tryLockFile takes no lock on a platform without file locking.
-//
-// Returns error which is always nil.
-func tryLockFile(_ uintptr) error {
-	return nil
-}
-
-// unlockFile releases nothing on a platform without file locking.
-//
-// Returns error which is always nil.
-func unlockFile(_ uintptr) error {
-	return nil
-}

@@ -53,18 +53,26 @@ type LiteBuild struct {
 	// overlay holds the packages parsed from the build's sources.
 	overlay *TypeLayer
 
-	// typeData is the shallow merge of the standard library and overlay layers.
-	typeData *inspector_dto.TypeData
+	// packages stacks the overlay layer over the standard library layer.
+	packages *stackedPackageSet
 
-	// querier answers type queries over typeData.
+	// querier answers type queries over packages.
 	querier *TypeQuerier
 }
 
-// TypeData returns the build's merged type data, which callers must treat as read-only.
+// Packages returns the build's packages, which callers must treat as read-only.
+//
+// Returns PackageSet which serves the standard library and overlay packages.
+func (b *LiteBuild) Packages() PackageSet {
+	return b.packages
+}
+
+// TypeData materialises every package in the build into new type data.
 //
 // Returns *inspector_dto.TypeData which holds the standard library and overlay packages.
-func (b *LiteBuild) TypeData() *inspector_dto.TypeData {
-	return b.typeData
+// Returns error when the context ends before every package is materialised.
+func (b *LiteBuild) TypeData(ctx context.Context) (*inspector_dto.TypeData, error) {
+	return MaterialiseTypeData(ctx, b.packages)
 }
 
 // Querier returns the querier over the build's type data.
@@ -74,14 +82,25 @@ func (b *LiteBuild) Querier() *TypeQuerier {
 	return b.querier
 }
 
-// typeRegistry provides fast lookup for type resolution over the pre-bundled standard
-// library types.
+// typeRegistry resolves standard library types and loads each referenced package on
+// demand.
 type typeRegistry struct {
-	// packages maps import paths to their package metadata.
-	packages map[string]*inspector_dto.Package
+	// packages serves the standard library packages.
+	packages PackageSet
+}
 
-	// typesByPackage maps package paths to their named types, keyed by type name.
-	typesByPackage map[string]map[string]*inspector_dto.Type
+// HasType checks the package's type names without decoding the package.
+//
+// Takes packagePath (string) which specifies the import path of the package.
+// Takes typeName (string) which specifies the name of the type to find.
+//
+// Returns bool which is true if the package declares the type.
+func (r *typeRegistry) HasType(packagePath, typeName string) bool {
+	handle, ok := r.packages.Handle(packagePath)
+	if !ok || handle == nil {
+		return false
+	}
+	return handle.HasNamedType(typeName)
 }
 
 // LookupType finds a type by package path and type name.
@@ -91,12 +110,12 @@ type typeRegistry struct {
 //
 // Returns *inspector_dto.Type which is the type definition if found.
 // Returns bool which is true if the type was found.
-func (r *typeRegistry) LookupType(packagePath, typeName string) (*inspector_dto.Type, bool) {
-	types, ok := r.typesByPackage[packagePath]
+func (r *typeRegistry) LookupType(ctx context.Context, packagePath, typeName string) (*inspector_dto.Type, bool) {
+	pkg, ok := r.packages.Lookup(ctx, packagePath)
 	if !ok {
 		return nil, false
 	}
-	typ, ok := types[typeName]
+	typ, ok := pkg.NamedTypes[typeName]
 	return typ, ok
 }
 
@@ -106,9 +125,8 @@ func (r *typeRegistry) LookupType(packagePath, typeName string) (*inspector_dto.
 //
 // Returns *inspector_dto.Package which is the package if found.
 // Returns bool which is true if the package was found.
-func (r *typeRegistry) LookupPackage(packagePath string) (*inspector_dto.Package, bool) {
-	pkg, ok := r.packages[packagePath]
-	return pkg, ok
+func (r *typeRegistry) LookupPackage(ctx context.Context, packagePath string) (*inspector_dto.Package, bool) {
+	return r.packages.Lookup(ctx, packagePath)
 }
 
 // NewLiteBuilder creates a new lite builder with pre-bundled stdlib types.
@@ -120,36 +138,29 @@ func (r *typeRegistry) LookupPackage(packagePath string) (*inspector_dto.Package
 // Returns *LiteBuilder which is ready to build.
 // Returns error when stdlibData is nil.
 func NewLiteBuilder(stdlibData *inspector_dto.TypeData, config inspector_dto.Config) (*LiteBuilder, error) {
-	return newLiteBuilder(stdlibData, config, nil)
+	return newLiteBuilder(standardLibraryPackages(stdlibData), config, nil)
 }
 
-// newLiteBuilder creates a lite builder whose standard library layer counts its index
-// partial builds.
+// NewLiteBuilderFromPackages creates a lite builder that shares standard library package
+// handles.
 //
-// Takes stdlibData (*inspector_dto.TypeData) which provides the standard library types.
+// Takes stdlib (PackageSet) which provides read-only standard library types.
 // Takes config (inspector_dto.Config) which specifies the builder settings.
-// Takes counters (*typeLayerCounters) which counts index partial builds, or nil to count
-// nothing.
 //
-// Returns *LiteBuilder which is ready to build.
-// Returns error when stdlibData is nil.
-func newLiteBuilder(stdlibData *inspector_dto.TypeData, config inspector_dto.Config, counters *typeLayerCounters) (*LiteBuilder, error) {
-	if stdlibData == nil {
-		return nil, errLiteStandardLibraryMissing
-	}
-	return &LiteBuilder{
-		stdlibLayer: newTypeLayerFromTypeData(layerLiteStandardLibrary, "lite-stdlib", stdlibData, counters),
-		registry:    newTypeRegistry(stdlibData),
-		config:      config,
-	}, nil
+// Returns *LiteBuilder which can build overlays without decoding every package.
+// Returns error when stdlib is nil.
+func NewLiteBuilderFromPackages(stdlib PackageSet, config inspector_dto.Config) (*LiteBuilder, error) {
+	return newLiteBuilder(layerPackageSetOf(stdlib), config, nil)
 }
 
-// Build parses the sources and extracts their types into a new overlay layer.
+// Build parses the source files and overlays their types on the standard library.
 //
-// Takes sources (map[string][]byte) which maps file paths to their Go source code.
+// The builder logs and skips files with syntax errors.
 //
-// Returns *LiteBuild which holds the build's layer, merged type data and querier.
-// Returns error when parsing or type extraction fails.
+// Takes sources (map[string][]byte) which maps file paths to Go source.
+//
+// Returns *LiteBuild which provides the combined package set and its querier.
+// Returns error when cancellation interrupts parsing or type extraction fails.
 func (b *LiteBuilder) Build(ctx context.Context, sources map[string][]byte) (*LiteBuild, error) {
 	ctx, span, l := log.Span(ctx, "LiteBuilder.Build",
 		logger_domain.Int("source_count", len(sources)),
@@ -171,49 +182,17 @@ func (b *LiteBuilder) Build(ctx context.Context, sources map[string][]byte) (*Li
 	}
 
 	overlay := newTypeLayer(layerLiteOverlay, "lite-overlay", userPackages, b.stdlibLayer.partials.counters)
-	typeData := mergeLayers(b.stdlibLayer, overlay)
-	querier := NewTypeQuerier(parsedFiles, typeData, b.config)
+	stacked := stackLayers(b.stdlibLayer, overlay)
+	querier := newTypeQuerierFromPackages(parsedFiles, stacked, b.config)
 	querier.layers = newQuerierLayers(b.stdlibLayer, overlay)
 
 	l.Internal(ctx, "Lite build complete",
 		logger_domain.Int("user_package_count", len(userPackages)),
-		logger_domain.Int("total_package_count", len(typeData.Packages)),
+		logger_domain.Int("total_package_count", stacked.Len()),
 		logger_domain.Int64("duration_ms", time.Since(startTime).Milliseconds()),
 	)
 
-	return &LiteBuild{overlay: overlay, typeData: typeData, querier: querier}, nil
-}
-
-// parseLiteSources parses all source files into ASTs, skipping files that fail to parse.
-//
-// Takes fileSet (*token.FileSet) which records the build's positions.
-// Takes sources (map[string][]byte) which maps file paths to their content.
-//
-// Returns map[string]*ast.File which maps file paths to their parsed ASTs.
-// Returns error when the context is cancelled.
-func parseLiteSources(ctx context.Context, fileSet *token.FileSet, sources map[string][]byte) (map[string]*ast.File, error) {
-	ctx, l := logger_domain.From(ctx, log)
-	parsedFiles := make(map[string]*ast.File, len(sources))
-
-	for path, content := range sources {
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		default:
-		}
-
-		file, err := parser.ParseFile(fileSet, path, content, parser.ParseComments)
-		if err != nil {
-			l.Warn(ctx, "Failed to parse source file",
-				logger_domain.String("path", path),
-				logger_domain.Error(err),
-			)
-			continue
-		}
-		parsedFiles[path] = file
-	}
-
-	return parsedFiles, nil
+	return &LiteBuild{overlay: overlay, packages: stacked, querier: querier}, nil
 }
 
 // liteBuildError represents an error from lite building. It implements error and gives
@@ -265,27 +244,107 @@ func (e *liteBuildError) Error() string {
 	return builder.String()
 }
 
-// newTypeRegistry creates a type registry from the given type data.
+// standardLibraryPackages wraps standard library type data in a layer set.
 //
-// Takes data (*inspector_dto.TypeData) which contains the package and type information to
-// index.
+// Takes stdlibData (*inspector_dto.TypeData) which provides the types, or nil.
 //
-// Returns *typeRegistry which provides fast lookups by package path and type name.
-func newTypeRegistry(data *inspector_dto.TypeData) *typeRegistry {
-	r := &typeRegistry{
-		packages:       make(map[string]*inspector_dto.Package, len(data.Packages)),
-		typesByPackage: make(map[string]map[string]*inspector_dto.Type, len(data.Packages)),
+// Returns *layerPackageSet which serves the types, or nil when stdlibData is nil.
+func standardLibraryPackages(stdlibData *inspector_dto.TypeData) *layerPackageSet {
+	if stdlibData == nil {
+		return nil
 	}
+	return newLayerPackageSetFromTypeData(stdlibData)
+}
 
-	for packagePath, pkg := range data.Packages {
-		r.packages[packagePath] = pkg
-		r.typesByPackage[packagePath] = make(map[string]*inspector_dto.Type, len(pkg.NamedTypes))
-		for _, typ := range pkg.NamedTypes {
-			r.typesByPackage[packagePath][typ.Name] = typ
+// layerPackageSetOf returns a package set as a layer set, sharing it when it already is
+// one and otherwise copying its handles and file mapping without materialising packages.
+//
+// Takes packages (PackageSet) which is the set, or nil.
+//
+// Returns *layerPackageSet which serves the same handles, or nil when packages is nil.
+func layerPackageSetOf(packages PackageSet) *layerPackageSet {
+	if packages == nil {
+		return nil
+	}
+	if layer, ok := packages.(*layerPackageSet); ok {
+		return layer
+	}
+	handles := make(map[string]*PackageHandle, packages.Len())
+	fileToPackage := make(map[string]string)
+	for packagePath, handle := range packages.Handles() {
+		handles[packagePath] = handle
+		if handle == nil {
+			continue
+		}
+		for filePath := range handle.FilePaths() {
+			if owner, found := packages.PackageForFile(filePath); found {
+				fileToPackage[filePath] = owner
+			}
 		}
 	}
+	return newLayerPackageSetFromHandles(handles, fileToPackage)
+}
 
-	return r
+// newLiteBuilder creates a lite builder whose standard library layer counts its index
+// partial builds.
+//
+// Takes stdlib (*layerPackageSet) which provides the standard library types.
+// Takes config (inspector_dto.Config) which specifies the builder settings.
+// Takes counters (*typeLayerCounters) which counts index partial builds, or nil to count
+// nothing.
+//
+// Returns *LiteBuilder which is ready to build.
+// Returns error when stdlib is nil.
+func newLiteBuilder(stdlib *layerPackageSet, config inspector_dto.Config, counters *typeLayerCounters) (*LiteBuilder, error) {
+	if stdlib == nil {
+		return nil, errLiteStandardLibraryMissing
+	}
+	return &LiteBuilder{
+		stdlibLayer: newTypeLayerFromPackageSet(layerLiteStandardLibrary, "lite-stdlib", stdlib, counters),
+		registry:    newTypeRegistry(stdlib),
+		config:      config,
+	}, nil
+}
+
+// parseLiteSources parses all source files into ASTs, skipping files that fail to parse.
+//
+// Takes fileSet (*token.FileSet) which records the build's positions.
+// Takes sources (map[string][]byte) which maps file paths to their content.
+//
+// Returns map[string]*ast.File which maps file paths to their parsed ASTs.
+// Returns error when the context is cancelled.
+func parseLiteSources(ctx context.Context, fileSet *token.FileSet, sources map[string][]byte) (map[string]*ast.File, error) {
+	ctx, l := logger_domain.From(ctx, log)
+	parsedFiles := make(map[string]*ast.File, len(sources))
+
+	for path, content := range sources {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		default:
+		}
+
+		file, err := parser.ParseFile(fileSet, path, content, parser.ParseComments)
+		if err != nil {
+			l.Warn(ctx, "Failed to parse source file",
+				logger_domain.String("path", path),
+				logger_domain.Error(err),
+			)
+			continue
+		}
+		parsedFiles[path] = file
+	}
+
+	return parsedFiles, nil
+}
+
+// newTypeRegistry creates a registry over a shared package set.
+//
+// Takes data (PackageSet) which supplies the standard library packages.
+//
+// Returns *typeRegistry which can check for a type without decoding its package.
+func newTypeRegistry(data PackageSet) *typeRegistry {
+	return &typeRegistry{packages: data}
 }
 
 // newLiteBuildError creates a new liteBuildError.

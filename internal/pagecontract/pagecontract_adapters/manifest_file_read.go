@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path/filepath"
 
 	"piko.sh/safedisk"
 )
@@ -79,4 +80,24 @@ func readManifestFile(sandbox safedisk.Sandbox, sandboxErr error, manifestFileNa
 	default:
 		return nil, fmt.Errorf("failed to read manifest file %s: %w", manifestFileName, err)
 	}
+}
+
+// createManifestSandbox creates a read-only sandbox for the directory containing the
+// manifest file. When factory is non-nil it is used to create the sandbox; otherwise a
+// read-only sandbox rooted at that directory is opened directly.
+//
+// Takes manifestPath (string) which is the path to the manifest file. The parent
+// directory is used as the sandbox root.
+// Takes factory (safedisk.Factory) which creates sandboxes with validated paths. May be
+// nil.
+// Takes description (string) which identifies the sandbox in diagnostics.
+//
+// Returns safedisk.Sandbox which provides read access to the manifest directory.
+// Returns error when the sandbox cannot be created.
+func createManifestSandbox(manifestPath string, factory safedisk.Factory, description string) (safedisk.Sandbox, error) {
+	manifestDir := filepath.Dir(manifestPath)
+	if factory != nil {
+		return factory.Create(description, manifestDir, safedisk.ModeReadOnly)
+	}
+	return safedisk.NewSandbox(manifestDir, safedisk.ModeReadOnly)
 }

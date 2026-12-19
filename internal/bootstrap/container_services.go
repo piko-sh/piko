@@ -431,7 +431,18 @@ func (c *Container) createDefaultI18nService() {
 	c.i18nService, c.i18nErr = i18n_adapters.NewService(
 		c.GetAppContext(), i18nSandbox,
 		deref(serverConfig.I18nDefaultLocale, "en"), deref(serverConfig.Paths.I18nSourceDir, "locales"),
+		c.i18nServiceOptions()...,
 	)
+}
+
+// i18nServiceOptions selects the translation manifest and JSON file limits.
+//
+// Returns []i18n_adapters.ServiceOption which uses defaults for unset limits.
+func (c *Container) i18nServiceOptions() []i18n_adapters.ServiceOption {
+	return []i18n_adapters.ServiceOption{
+		i18n_adapters.WithManifestMaxBytes(deref(c.serverConfig.Build.I18nManifestMaxBytes, 0)),
+		i18n_adapters.WithJSONFileMaxBytes(deref(c.serverConfig.Build.I18nJSONFileMaxBytes, 0)),
+	}
 }
 
 // GetImageService returns the image service, creating a default one if none was set.

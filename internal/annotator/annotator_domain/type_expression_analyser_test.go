@@ -1195,7 +1195,7 @@ func TestResolveCallExpr_FunctionViaInspector(t *testing.T) {
 		TypeInfo:       newSimpleTypeInfo(goast.NewIdent(typeFunction)),
 	})
 
-	h.Inspector.FindFuncSignatureFunc = func(packageAlias, functionName, _, _ string) *inspector_dto.FunctionSignature {
+	h.Inspector.FindFuncSignatureFunc = func(_ context.Context, packageAlias, functionName, _, _ string) *inspector_dto.FunctionSignature {
 		if functionName == "doStuff" {
 			return &inspector_dto.FunctionSignature{
 				Params:  []string{"string"},
@@ -1226,7 +1226,7 @@ func TestResolveCallExpr_WrongArgumentCount(t *testing.T) {
 		TypeInfo:       newSimpleTypeInfo(goast.NewIdent(typeFunction)),
 	})
 
-	h.Inspector.FindFuncSignatureFunc = func(packageAlias, functionName, _, _ string) *inspector_dto.FunctionSignature {
+	h.Inspector.FindFuncSignatureFunc = func(_ context.Context, packageAlias, functionName, _, _ string) *inspector_dto.FunctionSignature {
 		if functionName == "doStuff" {
 			return &inspector_dto.FunctionSignature{
 				Params:  []string{"string", "int"},
@@ -1261,7 +1261,7 @@ func TestResolveCallExpr_FunctionWithNoReturnType(t *testing.T) {
 		TypeInfo:       newSimpleTypeInfo(goast.NewIdent(typeFunction)),
 	})
 
-	h.Inspector.FindFuncSignatureFunc = func(packageAlias, functionName, _, _ string) *inspector_dto.FunctionSignature {
+	h.Inspector.FindFuncSignatureFunc = func(_ context.Context, packageAlias, functionName, _, _ string) *inspector_dto.FunctionSignature {
 		if functionName == "sideEffect" {
 			return &inspector_dto.FunctionSignature{
 				Params:  []string{},
@@ -2326,12 +2326,12 @@ func TestTryResolveAsPackageMember_BaseIsPackageAlias(t *testing.T) {
 	t.Parallel()
 
 	h := newTypeResolverTestHarness()
-	h.Inspector.GetImportsForFileFunc = func(_, _ string) map[string]string {
+	h.Inspector.GetImportsForFileFunc = func(_ context.Context, _, _ string) map[string]string {
 		return map[string]string{
 			"fmt": "fmt",
 		}
 	}
-	h.Inspector.FindFuncSignatureFunc = func(packageAlias, functionName, _, _ string) *inspector_dto.FunctionSignature {
+	h.Inspector.FindFuncSignatureFunc = func(_ context.Context, packageAlias, functionName, _, _ string) *inspector_dto.FunctionSignature {
 		if packageAlias == "fmt" && functionName == "Sprintf" {
 			return &inspector_dto.FunctionSignature{
 				Params:  []string{"string", "...any"},
@@ -2362,12 +2362,12 @@ func TestTryResolveAsPackageMember_BaseIsPikoAlias(t *testing.T) {
 			"card": "partials_card_abc123",
 		},
 	}
-	h.Inspector.GetImportsForFileFunc = func(_, _ string) map[string]string {
+	h.Inspector.GetImportsForFileFunc = func(_ context.Context, _, _ string) map[string]string {
 		return map[string]string{
 			"partials_card_abc123": "piko.sh/internal/partials/card",
 		}
 	}
-	h.Inspector.FindPackageVariableFunc = func(packageAlias, varName, _, _ string) *inspector_dto.Variable {
+	h.Inspector.FindPackageVariableFunc = func(_ context.Context, packageAlias, varName, _, _ string) *inspector_dto.Variable {
 		if packageAlias == "partials_card_abc123" && varName == "Title" {
 			return &inspector_dto.Variable{
 				TypeString: "string",
@@ -2432,7 +2432,7 @@ func TestStampBaseAsPackageWithAlias(t *testing.T) {
 	t.Parallel()
 
 	h := newTypeResolverTestHarness()
-	h.Inspector.GetImportsForFileFunc = func(_, _ string) map[string]string {
+	h.Inspector.GetImportsForFileFunc = func(_ context.Context, _, _ string) map[string]string {
 		return map[string]string{
 			"fmt": "fmt",
 		}
@@ -3025,7 +3025,7 @@ func TestResolveCallExpr_FunctionFromInspector(t *testing.T) {
 
 	h := newTypeResolverTestHarness()
 
-	h.Inspector.FindFuncSignatureFunc = func(packageName, functionName, packagePath, filePath string) *inspector_dto.FunctionSignature {
+	h.Inspector.FindFuncSignatureFunc = func(_ context.Context, packageName, functionName, packagePath, filePath string) *inspector_dto.FunctionSignature {
 		if functionName == "Calculate" {
 			return &inspector_dto.FunctionSignature{
 				Results: []string{"float64"},

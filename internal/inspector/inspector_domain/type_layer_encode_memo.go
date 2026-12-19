@@ -44,8 +44,9 @@ type moduleEncodeMemo struct {
 
 // moduleEncodeMemoEntry is one memoised encoding.
 type moduleEncodeMemoEntry struct {
-	// encoded is the package's encoding, or nil when the package encodes to nothing.
-	encoded *inspector_dto.Package
+	// encoded is the handle over the package's encoding, or nil when the package encodes to
+	// nothing.
+	encoded *PackageHandle
 
 	// key is the memo key.
 	key string
@@ -64,10 +65,10 @@ func newModuleEncodeMemo(maxEntries int) *moduleEncodeMemo {
 //
 // Takes key (string) which is the memo key.
 //
-// Returns *inspector_dto.Package which is the encoding, nil when the package encodes to
+// Returns *PackageHandle which serves the encoding, nil when the package encodes to
 // nothing.
 // Returns bool which is false when the key is not memoised.
-func (m *moduleEncodeMemo) get(key string) (*inspector_dto.Package, bool) {
+func (m *moduleEncodeMemo) get(key string) (*PackageHandle, bool) {
 	element, ok := m.entries[key]
 	if !ok {
 		return nil, false
@@ -83,9 +84,9 @@ func (m *moduleEncodeMemo) get(key string) (*inspector_dto.Package, bool) {
 // put memoises an encoding and evicts the least recently used entries beyond the bound.
 //
 // Takes key (string) which is the memo key.
-// Takes encoded (*inspector_dto.Package) which is the encoding, nil for a package that
+// Takes encoded (*PackageHandle) which serves the encoding, nil for a package that
 // encodes to nothing.
-func (m *moduleEncodeMemo) put(key string, encoded *inspector_dto.Package) {
+func (m *moduleEncodeMemo) put(key string, encoded *PackageHandle) {
 	if element, ok := m.entries[key]; ok {
 		m.order.MoveToFront(element)
 		return
@@ -98,6 +99,26 @@ func (m *moduleEncodeMemo) put(key string, encoded *inspector_dto.Package) {
 			delete(m.entries, entry.key)
 		}
 	}
+}
+
+// getOrPut caches an encoding unless another build has already stored one for the key.
+//
+// Takes key (string) which is the memo key.
+// Takes encoded (*inspector_dto.Package) which is the new encoding, nil for a package
+// that encodes to nothing.
+//
+// Returns *PackageHandle which serves the memoised encoding, or nil when the package
+// encodes to nothing.
+func (m *moduleEncodeMemo) getOrPut(key string, encoded *inspector_dto.Package) *PackageHandle {
+	if memoised, ok := m.get(key); ok {
+		return memoised
+	}
+	var handle *PackageHandle
+	if encoded != nil {
+		handle = newEagerPackageHandle(encoded)
+	}
+	m.put(key, handle)
+	return handle
 }
 
 // len counts the resident entries.

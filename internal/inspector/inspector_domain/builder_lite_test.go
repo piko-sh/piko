@@ -21,6 +21,7 @@ package inspector_domain
 import (
 	goast "go/ast"
 	"go/token"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -107,7 +108,7 @@ func buildLite(t *testing.T, sources map[string][]byte) (*LiteBuild, *inspector_
 	build, err := lb.Build(t.Context(), sources)
 	require.NoError(t, err)
 
-	return build, build.TypeData()
+	return build, build.mustTypeData(t)
 }
 
 func TestLiteBuilder_Constructor(t *testing.T) {
@@ -135,21 +136,21 @@ func TestLiteBuilder_BuildsDoNotSeeEarlierBuilds(t *testing.T) {
 		"/project/models/user.go": []byte("package models\n\ntype User struct {\n\tName string\n}\n"),
 	})
 	require.NoError(t, err)
-	require.Contains(t, first.TypeData().Packages, "testproject/models")
+	require.Contains(t, first.mustTypeData(t).Packages, "testproject/models")
 
 	sources := map[string][]byte{
 		"/project/main.go": []byte("package main\n\nimport \"testproject/models\"\n\ntype Page struct {\n\tAuthor models.User\n}\n"),
 	}
 	second, err := lb.Build(t.Context(), sources)
 	require.NoError(t, err)
-	assert.NotContains(t, second.TypeData().Packages, "testproject/models")
+	assert.NotContains(t, second.mustTypeData(t).Packages, "testproject/models")
 
 	fresh, err := NewLiteBuilder(minimalStdlib(), liteConfig())
 	require.NoError(t, err)
 	reference, err := fresh.Build(t.Context(), sources)
 	require.NoError(t, err)
-	assert.Equal(t, reference.TypeData(), second.TypeData())
-	assert.Same(t, first.TypeData().Packages["fmt"], second.TypeData().Packages["fmt"])
+	assert.Equal(t, reference.mustTypeData(t), second.mustTypeData(t))
+	assert.Same(t, first.mustTypeData(t).Packages["fmt"], second.mustTypeData(t).Packages["fmt"])
 }
 
 func TestLiteBuilder_SimpleStruct(t *testing.T) {
@@ -399,7 +400,7 @@ func TestLiteBuilder_EmptySources(t *testing.T) {
 	build, err := lb.Build(t.Context(), map[string][]byte{})
 	require.NoError(t, err)
 
-	td := build.TypeData()
+	td := build.mustTypeData(t)
 
 	assert.Contains(t, td.Packages, "fmt", "stdlib should still be in merged data")
 	assert.Contains(t, td.Packages, "time")
@@ -419,7 +420,7 @@ type User struct {
 	querier := build.Querier()
 	require.NotNil(t, querier)
 
-	pkgs := querier.GetAllPackages()
+	pkgs := slices.Collect(querier.Packages().Paths())
 	assert.Contains(t, pkgs, "testproject")
 	assert.Contains(t, pkgs, "fmt")
 }
@@ -443,7 +444,7 @@ type User struct {
 	})
 	require.NoError(t, err, "build should not fail; generic types are skipped with a warning")
 
-	td := build.TypeData()
+	td := build.mustTypeData(t)
 
 	pkg := td.Packages["testproject"]
 	require.NotNil(t, pkg)
@@ -675,7 +676,7 @@ type User struct {
 
 	require.NoError(t, err, "invalid files should be skipped, not cause build failure")
 
-	td := build.TypeData()
+	td := build.mustTypeData(t)
 
 	pkg := td.Packages["testproject"]
 	require.NotNil(t, pkg)
@@ -729,46 +730,47 @@ func TestLiteBuildError(t *testing.T) {
 }
 
 func TestTypeRegistry(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 	t.Run("LookupType should find registered types", func(t *testing.T) {
 		t.Parallel()
-		reg := newTypeRegistry(minimalStdlib())
+		reg := newTypeRegistry(NewPackageSet(minimalStdlib()))
 
-		typ, ok := reg.LookupType("fmt", "Stringer")
+		typ, ok := reg.LookupType(ctx, "fmt", "Stringer")
 		assert.True(t, ok)
 		assert.Equal(t, "Stringer", typ.Name)
 	})
 
 	t.Run("LookupType should return false for missing package", func(t *testing.T) {
 		t.Parallel()
-		reg := newTypeRegistry(minimalStdlib())
+		reg := newTypeRegistry(NewPackageSet(minimalStdlib()))
 
-		_, ok := reg.LookupType("missing", "Stringer")
+		_, ok := reg.LookupType(ctx, "missing", "Stringer")
 		assert.False(t, ok)
 	})
 
 	t.Run("LookupType should return false for missing type", func(t *testing.T) {
 		t.Parallel()
-		reg := newTypeRegistry(minimalStdlib())
+		reg := newTypeRegistry(NewPackageSet(minimalStdlib()))
 
-		_, ok := reg.LookupType("fmt", "Missing")
+		_, ok := reg.LookupType(ctx, "fmt", "Missing")
 		assert.False(t, ok)
 	})
 
 	t.Run("LookupPackage should find registered packages", func(t *testing.T) {
 		t.Parallel()
-		reg := newTypeRegistry(minimalStdlib())
+		reg := newTypeRegistry(NewPackageSet(minimalStdlib()))
 
-		pkg, ok := reg.LookupPackage("fmt")
+		pkg, ok := reg.LookupPackage(ctx, "fmt")
 		assert.True(t, ok)
 		assert.Equal(t, "fmt", pkg.Name)
 	})
 
 	t.Run("LookupPackage should return false for missing package", func(t *testing.T) {
 		t.Parallel()
-		reg := newTypeRegistry(minimalStdlib())
+		reg := newTypeRegistry(NewPackageSet(minimalStdlib()))
 
-		_, ok := reg.LookupPackage("missing")
+		_, ok := reg.LookupPackage(ctx, "missing")
 		assert.False(t, ok)
 	})
 
@@ -783,11 +785,11 @@ func TestTypeRegistry(t *testing.T) {
 		}
 		reg := registryWithPackage(newPackage)
 
-		pkg, ok := reg.LookupPackage("my/custom")
+		pkg, ok := reg.LookupPackage(ctx, "my/custom")
 		assert.True(t, ok)
 		assert.Equal(t, "custom", pkg.Name)
 
-		typ, ok := reg.LookupType("my/custom", "MyType")
+		typ, ok := reg.LookupType(ctx, "my/custom", "MyType")
 		assert.True(t, ok)
 		assert.Equal(t, "MyType", typ.Name)
 	})
@@ -1481,7 +1483,7 @@ func fakePos(line int) token.Position {
 func registryWithPackage(extra *inspector_dto.Package) *typeRegistry {
 	stdlib := minimalStdlib()
 	stdlib.Packages[extra.Path] = extra
-	return newTypeRegistry(stdlib)
+	return newTypeRegistry(NewPackageSet(stdlib))
 }
 
 func TestLiteBuild_FieldInfoQualifiesOwnPackageTypes(t *testing.T) {

@@ -22,6 +22,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -32,16 +33,26 @@ import (
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/resolver/resolver_adapters"
 	"piko.sh/piko/internal/resolver/resolver_domain"
+	"piko.sh/piko/internal/schemagen/schemagen_domain"
+	"piko.sh/piko/internal/schemagen/schemagen_dto"
 	"piko.sh/piko/internal/sourceset/sourceset_adapters"
 	"piko.sh/piko/internal/sourceset/sourceset_domain"
 	"piko.sh/piko/internal/sourceset/sourceset_dto"
 	"piko.sh/safedisk"
 )
 
+const (
+	// schemaSandboxPurpose names the sandboxes opened on the schemas directory.
+	schemaSandboxPurpose = "schemas"
+)
+
 var (
 	// errNoModuleFound is returned when no go.mod file is found while searching up the
 	// directory tree from a file path.
 	errNoModuleFound = errors.New("no go.mod file found")
+
+	// errNoSchemasDirectory is returned when the module's schemas directory is turned off.
+	errNoSchemasDirectory = errors.New("the schemas directory is turned off")
 )
 
 // ModuleContext holds the resolver and cached entry points for a single Go module. Each
@@ -66,6 +77,16 @@ type ModuleContext struct {
 	// nil.
 	discovery *entryPointDiscovery
 
+	// schemaService checks and generates the module's schemas.
+	schemaService *schemagen_domain.Service
+
+	// schemaFactory creates sandboxes confined to the schemas directory, or is nil until the
+	// schema service is set up.
+	schemaFactory safedisk.Factory
+
+	// schemaServiceErr records any failure to initialise schemaService.
+	schemaServiceErr error
+
 	// ModuleRoot is the absolute path to the directory that contains go.mod.
 	ModuleRoot string
 
@@ -85,6 +106,9 @@ type ModuleContext struct {
 	// mu guards the entry points cache and the discovery in progress. It is never held
 	// across the disk walk.
 	mu sync.Mutex
+
+	// schemaOnce guards initialisation of the schema service.
+	schemaOnce sync.Once
 }
 
 // entryPointDiscovery shares the result of one source directory walk among waiting
@@ -130,6 +154,10 @@ func NewModuleContext(ctx context.Context, moduleRoot string, basePathsConfig *c
 		entryPointsEpoch: 0,
 		entryPointsValid: false,
 		mu:               sync.Mutex{},
+		schemaService:    nil,
+		schemaFactory:    nil,
+		schemaServiceErr: nil,
+		schemaOnce:       sync.Once{},
 	}
 
 	for _, opt := range opts {
@@ -217,6 +245,72 @@ func (mc *ModuleContext) InvalidateEntryPoints() {
 	mc.entryPointsEpoch++
 }
 
+// SchemaService returns the module's schema service.
+//
+// All callers share the first result, including any error. A changed schemas directory
+// setting takes effect when the module context is created again. The service can only
+// access the schemas directory and regenerates only packages with usable recorded
+// options.
+//
+// Returns *schemagen_domain.Service which checks and generates the schemas.
+// Returns error which is errNoSchemasDirectory when schemas are disabled or wraps a
+// sandbox setup failure.
+func (mc *ModuleContext) SchemaService() (*schemagen_domain.Service, error) {
+	mc.schemaOnce.Do(func() {
+		layout := mc.sourceLayout()
+		if layout.Schemas == "" {
+			mc.schemaServiceErr = errNoSchemasDirectory
+			return
+		}
+		schemasRoot := layout.Schemas
+		if !filepath.IsAbs(schemasRoot) {
+			schemasRoot = filepath.Join(mc.ModuleRoot, filepath.FromSlash(schemasRoot))
+		}
+		factory, err := safedisk.NewFactory(safedisk.FactoryConfig{
+			CWD:               schemasRoot,
+			AllowedPaths:      []string{schemasRoot},
+			Enabled:           true,
+			RequireSingleLink: false,
+			NoSymlinks:        false,
+		})
+		if err != nil {
+			mc.schemaServiceErr = fmt.Errorf("creating the schemas sandbox factory for %s: %w", schemasRoot, err)
+			return
+		}
+		mc.schemaFactory = factory
+		mc.schemaService = schemagen_domain.NewService(factory, &schemagen_domain.Config{
+			BaseDirectory:      mc.ModuleRoot,
+			SchemasDirectory:   layout.Schemas,
+			ModuleName:         mc.ModuleName,
+			Options:            schemagen_dto.Options{},
+			Clock:              nil,
+			UseRecordedOptions: true,
+		})
+	})
+	return mc.schemaService, mc.schemaServiceErr
+}
+
+// schemaSandbox opens a read-only sandbox confined to the module's schemas directory.
+//
+// Returns safedisk.Sandbox which reads the schemas directory, or is nil when the
+// directory does not exist yet. The caller closes it.
+// Returns error which is errNoSchemasDirectory when schemas are disabled, or wraps a
+// sandbox setup failure.
+func (mc *ModuleContext) schemaSandbox() (safedisk.Sandbox, error) {
+	service, err := mc.SchemaService()
+	if err != nil {
+		return nil, err
+	}
+	sandbox, err := mc.schemaFactory.Create(schemaSandboxPurpose, service.SchemasRoot(), safedisk.ModeReadOnly)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("opening the schemas directory %s: %w", service.SchemasRoot(), err)
+	}
+	return sandbox, nil
+}
+
 // runDiscovery walks the module's source directories for a shared discovery and caches
 // the result unless the entry points were invalidated meanwhile.
 //
@@ -277,6 +371,7 @@ func (mc *ModuleContext) sourceLayout() sourceset_dto.Layout {
 	overrideDir(&layout.Components, paths.ComponentsSourceDir)
 	overrideDir(&layout.Assets, paths.AssetsSourceDir)
 	overrideDir(&layout.I18n, paths.I18nSourceDir)
+	overrideDir(&layout.Schemas, paths.SchemasSourceDir)
 	return layout
 }
 
@@ -369,8 +464,8 @@ func FindGoModRoot(ctx context.Context, filePath string, factory safedisk.Factor
 
 // clonePathsConfigForModule builds path settings for a module.
 //
-// The new configuration owns its SVG project root slice and shares template and asset
-// directory pointers with basePaths. Serve paths use defaults.
+// The new configuration owns its SVG project root slice and shares template, schema and
+// asset directory pointers with basePaths. Serve paths use defaults.
 //
 // Takes basePaths (*config.PathsConfig) which supplies the source path settings.
 // Takes moduleRoot (string) which is the root directory of the module.
@@ -385,6 +480,7 @@ func clonePathsConfigForModule(basePaths *config.PathsConfig, moduleRoot string)
 		EmailsSourceDir:     basePaths.EmailsSourceDir,
 		AssetsSourceDir:     basePaths.AssetsSourceDir,
 		PdfsSourceDir:       basePaths.PdfsSourceDir,
+		SchemasSourceDir:    basePaths.SchemasSourceDir,
 		E2ESourceDir:        nil,
 		I18nSourceDir:       nil,
 		BaseServePath:       nil,

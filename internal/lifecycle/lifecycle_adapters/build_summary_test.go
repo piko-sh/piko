@@ -370,6 +370,7 @@ func TestFormatGeneratorSummary(t *testing.T) {
 			Pages:     3,
 			Partials:  5,
 			Emails:    2,
+			Schemas:   4,
 			Artefacts: 10,
 			Duration:  1300 * time.Millisecond,
 		}
@@ -381,6 +382,15 @@ func TestFormatGeneratorSummary(t *testing.T) {
 		assert.Contains(t, output, "3 pages")
 		assert.Contains(t, output, "5 partials")
 		assert.Contains(t, output, "2 emails")
+		assert.Contains(t, output, "4 schema packages")
+	})
+
+	t.Run("OneSchemaPackage", func(t *testing.T) {
+		disableColour(t)
+
+		output := FormatGeneratorSummary(&GeneratorResult{Schemas: 1})
+
+		assert.Contains(t, output, "1 schema package\n")
 	})
 
 	t.Run("ZeroCounts", func(t *testing.T) {

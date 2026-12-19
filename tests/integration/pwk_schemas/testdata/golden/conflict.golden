@@ -1,0 +1,27 @@
+packages:
+diagnostics:
+  schemas/order.pwk: error [S002] schema order.pwk and the schema directory order/ would both generate into order/; rename one of them
+  schemas/order/order.pwk: error [S002] schema order.pwk and the schema directory order/ would both generate into order/; rename one of them
+files:
+  schemas/order.pwk
+  schemas/order/order.pwk
+
+--- schemas/order.pwk
+package order
+
+schema order
+
+@root
+type Order record {
+    ID uint64
+}
+
+--- schemas/order/order.pwk
+package order
+
+schema order
+
+@root
+type Order record {
+    ID uint64
+}

@@ -372,33 +372,6 @@ func TestTransport_BusCarriesBinaryReferences(t *testing.T) {
 	}
 }
 
-func TestTransport_BusRunsTaskFromAnOlderReleaseMessage(t *testing.T) {
-	var runs atomic.Int32
-	r := startTransportRig(t, orchestrator_domain.TransportBus, nil, map[string]orchestrator_domain.TaskExecutor{
-		"counts": executorFunc(func(context.Context, map[string]any) (map[string]any, error) {
-			runs.Add(1)
-			return nil, nil
-		}),
-	})
-	require.Eventually(t, func() bool { return r.dispatcher.started.Load() }, time.Second, time.Millisecond)
-
-	task := orchestrator_domain.NewTask("counts", nil)
-	task.Config.Priority = orchestrator_domain.PriorityNormal
-	require.NoError(t, r.store.CreateTask(t.Context(), task))
-	legacy := map[string]any{
-		"id": task.ID, "workflowID": task.WorkflowID, "executor": task.Executor, "attempt": task.Attempt,
-		"status": string(task.Status), "config": map[string]any{"priority": int(task.Config.Priority)},
-	}
-	require.NoError(t, r.bus.Publish(t.Context(), orchestrator_domain.TopicTaskDispatchNormal, orchestrator_domain.Event{
-		Type:    orchestrator_domain.EventType(orchestrator_domain.TopicTaskDispatchNormal),
-		Payload: legacy,
-	}), "an older replica publishes the whole task as a JSON event")
-
-	require.Eventually(t, func() bool {
-		return runs.Load() == 1 && r.status(t, task.ID) == orchestrator_domain.StatusComplete
-	}, 5*time.Second, 5*time.Millisecond, "a replica on this release still runs it")
-}
-
 func TestTransport_RerunOfAReleasedTaskRunsWithoutTheSweep(t *testing.T) {
 	ran := make(chan map[string]any, 2)
 	r := startTransportRig(t, orchestrator_domain.TransportLocal, nil, map[string]orchestrator_domain.TaskExecutor{

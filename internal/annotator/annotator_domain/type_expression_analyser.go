@@ -127,7 +127,7 @@ func (a *typeExpressionAnalyser) tryResolveAsPackageMember(ctx context.Context, 
 
 	l.Trace(ctx, "Base is not a variable in the current scope. Checking if it's a package alias.", logger_domain.Int(logKeyDepth, a.depth), logger_domain.String(logKeyBase, baseIdent.Name))
 
-	imports := a.typeResolver.inspector.GetImportsForFile(a.ctx.CurrentGoFullPackagePath, a.ctx.CurrentGoSourcePath)
+	imports := a.typeResolver.inspector.GetImportsForFile(ctx, a.ctx.CurrentGoFullPackagePath, a.ctx.CurrentGoSourcePath)
 	effectiveAlias := baseIdent.Name
 
 	if _, isPackageAlias := imports[baseIdent.Name]; !isPackageAlias {
@@ -191,7 +191,7 @@ func (a *typeExpressionAnalyser) resolvePackageMemberAccessWithAlias(
 // Takes effectiveAlias (string) which is the actual package alias to use.
 func (a *typeExpressionAnalyser) stampBaseAsPackageWithAlias(ctx context.Context, base ast_domain.Expression, _ *ast_domain.Identifier, effectiveAlias string) {
 	ctx, l := logger_domain.From(ctx, log)
-	imports := a.typeResolver.inspector.GetImportsForFile(a.ctx.CurrentGoFullPackagePath, a.ctx.CurrentGoSourcePath)
+	imports := a.typeResolver.inspector.GetImportsForFile(ctx, a.ctx.CurrentGoFullPackagePath, a.ctx.CurrentGoSourcePath)
 	canonicalPath := imports[effectiveAlias]
 
 	baseAnn := &ast_domain.GoGeneratorAnnotation{}

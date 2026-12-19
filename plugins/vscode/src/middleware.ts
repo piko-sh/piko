@@ -346,15 +346,32 @@ async function runHandler<T>(
 }
 
 /**
- * Creates the LSP middleware that routes requests to the right handler.
+ * Checks the language VS Code assigned to a document.
  *
- * Template and Go script blocks are served by pikopls (which delegates Go to
- * gopls through its bridge). TypeScript script blocks are served by VS Code's
- * TypeScript support through virtual documents. Requests in other blocks
- * (CSS, i18n, plain JavaScript) are not sent to pikopls.
+ * @param document - The document to check.
+ * @returns True when the language ID is `piko`.
+ */
+function isPikoDocument(document: vscode.TextDocument): boolean {
+    return document.languageId === 'piko';
+}
+
+/**
+ * Reports whether to send a request at the cursor to pikopls.
  *
- * Block boundaries come from the shared parser in sfcBlocks.ts, which mirrors
- * the server's parser.
+ * @param document - The document to check.
+ * @param position - The request position in the document.
+ * @returns True for non-Piko documents or for template and Go blocks in Piko files.
+ */
+function sendsToServer(document: vscode.TextDocument, position: vscode.Position): boolean {
+    return !isPikoDocument(document) || isInServerBlock(document, position);
+}
+
+/**
+ * Routes editor requests by language and block.
+ *
+ * Periwinkle requests go straight to pikopls. In Piko documents, pikopls serves
+ * template and Go blocks. VS Code handles definitions, hover, completion and
+ * signature help in TypeScript blocks through virtual documents.
  *
  * @param outputChannel - Optional output channel for logging handler failures.
  * @returns The middleware for the language client.
@@ -362,6 +379,9 @@ async function runHandler<T>(
 export function createPikoLspMiddleware(outputChannel?: vscode.OutputChannel): Middleware {
     return {
         provideDefinition: (document, position, token, next) => runHandler(outputChannel, 'provideDefinition', () => {
+            if (!isPikoDocument(document)) {
+                return next(document, position, token);
+            }
             const block = detectBlockAtPosition(document, position);
             if (block.type === BlockType.Template || block.type === BlockType.Script) {
                 return next(document, position, token);
@@ -373,6 +393,9 @@ export function createPikoLspMiddleware(outputChannel?: vscode.OutputChannel): M
         }),
 
         provideHover: (document, position, token, next) => runHandler(outputChannel, 'provideHover', () => {
+            if (!isPikoDocument(document)) {
+                return next(document, position, token);
+            }
             const block = detectBlockAtPosition(document, position);
             if (block.type === BlockType.Template || block.type === BlockType.Script) {
                 return next(document, position, token);
@@ -384,6 +407,9 @@ export function createPikoLspMiddleware(outputChannel?: vscode.OutputChannel): M
         }),
 
         provideCompletionItem: (document, position, context, token, next) => runHandler(outputChannel, 'provideCompletionItem', () => {
+            if (!isPikoDocument(document)) {
+                return next(document, position, context, token);
+            }
             const block = detectBlockAtPosition(document, position);
             if (block.type === BlockType.Template || block.type === BlockType.Script) {
                 return next(document, position, context, token);
@@ -395,6 +421,9 @@ export function createPikoLspMiddleware(outputChannel?: vscode.OutputChannel): M
         }),
 
         provideSignatureHelp: (document, position, context, token, next) => runHandler(outputChannel, 'provideSignatureHelp', () => {
+            if (!isPikoDocument(document)) {
+                return next(document, position, context, token);
+            }
             const block = detectBlockAtPosition(document, position);
             if (block.type === BlockType.Template || block.type === BlockType.Script) {
                 return next(document, position, context, token);
@@ -406,24 +435,24 @@ export function createPikoLspMiddleware(outputChannel?: vscode.OutputChannel): M
         }),
 
         provideReferences: (document, position, context, token, next) =>
-            isInServerBlock(document, position) ? next(document, position, context, token) : null,
+            sendsToServer(document, position) ? next(document, position, context, token) : null,
         provideDocumentHighlights: (document, position, token, next) =>
-            isInServerBlock(document, position) ? next(document, position, token) : null,
+            sendsToServer(document, position) ? next(document, position, token) : null,
         provideTypeDefinition: (document, position, token, next) =>
-            isInServerBlock(document, position) ? next(document, position, token) : null,
+            sendsToServer(document, position) ? next(document, position, token) : null,
         provideDeclaration: (document, position, token, next) =>
-            isInServerBlock(document, position) ? next(document, position, token) : null,
+            sendsToServer(document, position) ? next(document, position, token) : null,
         provideImplementation: (document, position, token, next) =>
-            isInServerBlock(document, position) ? next(document, position, token) : null,
+            sendsToServer(document, position) ? next(document, position, token) : null,
         prepareRename: (document, position, token, next) =>
-            isInServerBlock(document, position) ? next(document, position, token) : null,
+            sendsToServer(document, position) ? next(document, position, token) : null,
         provideRenameEdits: (document, position, newName, token, next) =>
-            isInServerBlock(document, position) ? next(document, position, newName, token) : null,
+            sendsToServer(document, position) ? next(document, position, newName, token) : null,
         provideCodeActions: (document, range, context, token, next) =>
-            isInServerBlock(document, range.start) ? next(document, range, context, token) : null,
+            sendsToServer(document, range.start) ? next(document, range, context, token) : null,
         provideDocumentLinks: async (document, token, next) => {
             const links = await next(document, token);
-            if (!links) {
+            if (!links || !isPikoDocument(document)) {
                 return links;
             }
             const blocks = getDocumentBlocks(document);

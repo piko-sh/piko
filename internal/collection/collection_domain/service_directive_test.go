@@ -21,9 +21,10 @@ package collection_domain
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/collection/collection_dto"
 	"piko.sh/safedisk"
 )
@@ -43,15 +44,9 @@ func TestResolveContentSource(t *testing.T) {
 
 		directive := &collection_dto.CollectionDirectiveInfo{}
 		source, err := service.resolveContentSource(context.Background(), directive)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if source.IsExternal {
-			t.Error("expected IsExternal=false for empty directive")
-		}
-		if source.Sandbox != sandbox {
-			t.Error("expected default sandbox for local content")
-		}
+		require.NoError(t, err)
+		assert.False(t, source.IsExternal, "expected IsExternal=false for empty directive")
+		assert.Same(t, sandbox, source.Sandbox, "expected default sandbox for local content")
 	})
 
 	t.Run("LocalWithBasePath", func(t *testing.T) {
@@ -65,15 +60,9 @@ func TestResolveContentSource(t *testing.T) {
 			BasePath: "/custom/path",
 		}
 		source, err := service.resolveContentSource(context.Background(), directive)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if source.IsExternal {
-			t.Error("expected IsExternal=false")
-		}
-		if source.BasePath != "/custom/path" {
-			t.Errorf("expected BasePath '/custom/path', got %q", source.BasePath)
-		}
+		require.NoError(t, err)
+		assert.False(t, source.IsExternal)
+		assert.Equal(t, "/custom/path", source.BasePath)
 	})
 
 	t.Run("NilResolverWithModulePath", func(t *testing.T) {
@@ -84,12 +73,8 @@ func TestResolveContentSource(t *testing.T) {
 			ContentModulePath: "piko.sh/piko/docs",
 		}
 		_, err := service.resolveContentSource(context.Background(), directive)
-		if err == nil {
-			t.Fatal("expected error when resolver is nil")
-		}
-		if !strings.Contains(err.Error(), "resolver not configured") {
-			t.Errorf("unexpected error message: %v", err)
-		}
+		require.Error(t, err, "expected error when resolver is nil")
+		assert.ErrorContains(t, err, "resolver not configured")
 	})
 
 	t.Run("FindModuleBoundaryFails", func(t *testing.T) {
@@ -106,12 +91,8 @@ func TestResolveContentSource(t *testing.T) {
 			ContentModulePath: "piko.sh/piko/docs",
 		}
 		_, err := service.resolveContentSource(context.Background(), directive)
-		if err == nil {
-			t.Fatal("expected error from FindModuleBoundary failure")
-		}
-		if !strings.Contains(err.Error(), "finding module boundary") {
-			t.Errorf("unexpected error message: %v", err)
-		}
+		require.Error(t, err, "expected error from FindModuleBoundary failure")
+		assert.ErrorContains(t, err, "finding module boundary")
 	})
 
 	t.Run("GetModuleDirFails", func(t *testing.T) {
@@ -131,12 +112,8 @@ func TestResolveContentSource(t *testing.T) {
 			ContentModulePath: "piko.sh/piko/docs",
 		}
 		_, err := service.resolveContentSource(context.Background(), directive)
-		if err == nil {
-			t.Fatal("expected error from GetModuleDir failure")
-		}
-		if !strings.Contains(err.Error(), "resolving module directory") {
-			t.Errorf("unexpected error message: %v", err)
-		}
+		require.Error(t, err, "expected error from GetModuleDir failure")
+		assert.ErrorContains(t, err, "resolving module directory")
 	})
 
 	t.Run("ExternalModuleSuccess", func(t *testing.T) {
@@ -157,22 +134,12 @@ func TestResolveContentSource(t *testing.T) {
 			ContentModulePath: "piko.sh/piko",
 		}
 		source, err := service.resolveContentSource(context.Background(), directive)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if !source.IsExternal {
-			t.Error("expected IsExternal=true for module content")
-		}
-		if source.Sandbox == nil {
-			t.Error("expected non-nil sandbox for external module")
-		}
-		if source.BasePath != tmpDir {
-			t.Errorf("expected BasePath %q, got %q", tmpDir, source.BasePath)
-		}
+		require.NoError(t, err)
+		assert.True(t, source.IsExternal, "expected IsExternal=true for module content")
+		assert.NotNil(t, source.Sandbox, "expected non-nil sandbox for external module")
+		assert.Equal(t, tmpDir, source.BasePath)
 
-		if len(service.externalSandboxes) != 1 {
-			t.Errorf("expected 1 tracked sandbox, got %d", len(service.externalSandboxes))
-		}
+		assert.Len(t, service.externalSandboxes, 1, "expected 1 tracked sandbox")
 	})
 
 	t.Run("ExternalModuleSandboxTrackedAndClosed", func(t *testing.T) {
@@ -193,16 +160,10 @@ func TestResolveContentSource(t *testing.T) {
 			ContentModulePath: "piko.sh/piko",
 		}
 		_, err := service.resolveContentSource(context.Background(), directive)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		require.NoError(t, err)
 
-		if err := svc.Close(); err != nil {
-			t.Fatalf("Close failed: %v", err)
-		}
-		if len(service.externalSandboxes) != 0 {
-			t.Errorf("expected empty externalSandboxes after Close, got %d", len(service.externalSandboxes))
-		}
+		require.NoError(t, svc.Close(), "Close failed")
+		assert.Empty(t, service.externalSandboxes, "expected empty externalSandboxes after Close")
 	})
 }
 
@@ -210,20 +171,14 @@ func TestCreateModuleSandbox(t *testing.T) {
 	t.Run("ValidPath", func(t *testing.T) {
 		tmpDir := t.TempDir()
 		sandbox, err := createModuleSandbox("piko.sh/piko", tmpDir)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if sandbox == nil {
-			t.Fatal("expected non-nil sandbox")
-		}
+		require.NoError(t, err)
+		require.NotNil(t, sandbox)
 		_ = sandbox.Close()
 	})
 
 	t.Run("InvalidPath", func(t *testing.T) {
 		_, err := createModuleSandbox("piko.sh/piko", "/nonexistent/path/that/does/not/exist")
-		if err == nil {
-			t.Fatal("expected error for invalid path")
-		}
+		require.Error(t, err, "expected error for invalid path")
 	})
 }
 
@@ -250,18 +205,10 @@ func TestFetchAndPrepareHybridContent(t *testing.T) {
 
 		directive := &collection_dto.CollectionDirectiveInfo{CollectionName: "blog"}
 		items, etag, blob, err := service.fetchAndPrepareHybridContent(context.Background(), provider, directive, collection_dto.ContentSource{})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if len(items) != 1 {
-			t.Errorf("expected 1 item, got %d", len(items))
-		}
-		if etag != "etag-1" {
-			t.Errorf("expected etag 'etag-1', got %q", etag)
-		}
-		if len(blob) == 0 {
-			t.Error("expected non-empty blob")
-		}
+		require.NoError(t, err)
+		assert.Len(t, items, 1)
+		assert.Equal(t, "etag-1", etag)
+		assert.NotEmpty(t, blob)
 	})
 
 	t.Run("ETagError", func(t *testing.T) {
@@ -286,9 +233,7 @@ func TestFetchAndPrepareHybridContent(t *testing.T) {
 
 		directive := &collection_dto.CollectionDirectiveInfo{CollectionName: "blog"}
 		_, _, _, err := service.fetchAndPrepareHybridContent(context.Background(), provider, directive, collection_dto.ContentSource{})
-		if err == nil {
-			t.Error("expected error from ETag failure")
-		}
+		assert.Error(t, err, "expected error from ETag failure")
 	})
 
 	t.Run("EncodeError", func(t *testing.T) {
@@ -313,8 +258,7 @@ func TestFetchAndPrepareHybridContent(t *testing.T) {
 
 		directive := &collection_dto.CollectionDirectiveInfo{CollectionName: "blog"}
 		_, _, _, err := service.fetchAndPrepareHybridContent(context.Background(), provider, directive, collection_dto.ContentSource{})
-		if err == nil {
-			t.Error("expected error from encode failure")
-		}
+		assert.Error(t, err, "expected error from encode failure")
+
 	})
 }

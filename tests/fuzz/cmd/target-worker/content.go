@@ -276,10 +276,10 @@ func checkTranslations(ctx context.Context, choices *tape.Tape, _ *casefile.Case
 	if problems := store.AddTranslations(ctx, defaultLocale, map[string]string{"welcome": "Hello ${name}"}); len(problems) > 0 {
 		return property("template", "translation parse: %v", problems)
 	}
-	if got, ok := store.ResolveMessage("welcome", frenchLocale, map[string]any{"name": word}, 0); !ok || got != "Hello "+word {
+	if got, ok := store.ResolveMessage(ctx, "welcome", frenchLocale, map[string]any{"name": word}, 0); !ok || got != "Hello "+word {
 		return property("fallback", "locale fallback and substitution got %q (%v)", got, ok)
 	}
-	if _, ok := store.ResolveMessage("absent", defaultLocale, nil, 0); ok {
+	if _, ok := store.ResolveMessage(ctx, "absent", defaultLocale, nil, 0); ok {
 		return property("missing-key", "missing translation resolved")
 	}
 	count := drawInt(choices, pluralCountRange)
@@ -330,7 +330,7 @@ func checkLocaleSnapshots(ctx context.Context, store *i18n_domain.Store, choices
 		}
 		for _, locale := range locales {
 			expected := modelledMessage(model, locale)
-			got, ok := store.ResolveMessage("colour", locale, nil, 0)
+			got, ok := store.ResolveMessage(ctx, "colour", locale, nil, 0)
 			if got != expected || ok != (expected != "") {
 				return property("locale-chain", "locale %s got %q %t, want %q", locale, got, ok, expected)
 			}

@@ -18,37 +18,30 @@
 
 package inspector_domain
 
-import (
-	"maps"
-
-	"piko.sh/piko/internal/inspector/inspector_dto"
+var (
+	// emptyLayerPackageSet stands in for a missing layer when stacking.
+	emptyLayerPackageSet = newLayerPackageSetFromTypeData(nil)
 )
 
-// mergeLayers combines package maps without copying packages. A later layer takes
-// precedence when paths overlap.
+// stackLayers composes a module layer over a base view without copying either layer. The
+// module layer takes precedence when paths or files overlap.
 //
-// Takes layers (...*TypeLayer) which are composed in order. Nil layers are skipped.
+// Takes view (*TypeLayer) which is the base layer, or nil for none.
+// Takes module (*TypeLayer) which takes precedence, or nil for none.
 //
-// Returns *inspector_dto.TypeData which holds new maps over the layers' packages.
-func mergeLayers(layers ...*TypeLayer) *inspector_dto.TypeData {
-	packageCount, fileCount := 0, 0
-	for _, layer := range layers {
-		if layer == nil {
-			continue
-		}
-		packageCount += len(layer.packages)
-		fileCount += len(layer.fileToPackage)
+// Returns *stackedPackageSet which serves both layers' packages.
+func stackLayers(view, module *TypeLayer) *stackedPackageSet {
+	return newStackedPackageSet(layerPackagesOrEmpty(view), layerPackagesOrEmpty(module))
+}
+
+// layerPackagesOrEmpty returns a layer's package set, or an empty set for a nil layer.
+//
+// Takes layer (*TypeLayer) which is the layer, or nil.
+//
+// Returns *layerPackageSet which is never nil.
+func layerPackagesOrEmpty(layer *TypeLayer) *layerPackageSet {
+	if layer == nil {
+		return emptyLayerPackageSet
 	}
-	merged := &inspector_dto.TypeData{
-		Packages:      make(map[string]*inspector_dto.Package, packageCount),
-		FileToPackage: make(map[string]string, fileCount),
-	}
-	for _, layer := range layers {
-		if layer == nil {
-			continue
-		}
-		maps.Copy(merged.Packages, layer.packages)
-		maps.Copy(merged.FileToPackage, layer.fileToPackage)
-	}
-	return merged
+	return layer.packages
 }

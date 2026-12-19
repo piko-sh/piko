@@ -52,7 +52,7 @@ const (
 var (
 	// watchedFileGlobs are the glob patterns the client is asked to watch when it supports
 	// dynamic registration of workspace/didChangeWatchedFiles.
-	watchedFileGlobs = []string{"**/*.{pk,pkc,go}", "**/go.mod", "**/go.sum", "**/vendor/modules.txt", "**/go.work"}
+	watchedFileGlobs = []string{"**/*.{pk,pkc,go,pwk}", "**/go.mod", "**/go.sum", "**/vendor/modules.txt", "**/go.work"}
 
 	// errWatchedFilesRegistrationTimeout is the cause attached to the bounded registration
 	// context so a client that never answers is distinguishable from a shutdown.

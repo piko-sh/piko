@@ -77,8 +77,8 @@ func (n *TemplateNode) Clone() *TemplateNode {
 //
 // Takes node (*TemplateNode) which may be nil or a shared hoisted node.
 //
-// Returns *TemplateNode which is node itself when it is nil or not hoisted. A hoisted copy
-// has its own child slice but shares the child nodes.
+// Returns *TemplateNode which is node itself when it is nil or not hoisted. A hoisted
+// copy has its own child slice but shares the child nodes.
 func CloneIfHoisted(node *TemplateNode) *TemplateNode {
 	if node == nil || !node.IsHoisted {
 		return node

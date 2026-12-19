@@ -19,38 +19,49 @@
 package inspector_domain
 
 import (
+	"context"
 	"sync"
-
-	"piko.sh/piko/internal/inspector/inspector_dto"
 )
 
-// selfHierarchy resolves a layer's type embeddings once against the supplied lookup.
-// External layers share their result across builds.
+// selfHierarchy resolves and caches the embedded types in a layer.
 //
-// Takes lookup (*inspector_dto.TypeData) which resolves embedded types' definitions. The
-// first call's lookup is used for the layer's lifetime.
+// The first successful lookup fixes the index for the layer's lifetime. External layers
+// share the index across builds.
 //
-// Returns *TypeHierarchyIndex which must not be modified.
-func (l *TypeLayer) selfHierarchy(lookup *inspector_dto.TypeData) *TypeHierarchyIndex {
-	l.partials.hierarchyOnce.Do(func() {
+// Takes lookup (PackageSet) which resolves the definitions of embedded types.
+//
+// Returns *TypeHierarchyIndex which is shared and must not be modified.
+// Returns error when the scan or wait for a shared result fails.
+func (l *TypeLayer) selfHierarchy(ctx context.Context, lookup PackageSet) (*TypeHierarchyIndex, error) {
+	return l.partials.hierarchy.get(ctx, func(ctx context.Context) (*TypeHierarchyIndex, error) {
 		index := newEmptyTypeHierarchyIndex()
-		index.addPackages(l.packages, lookup)
-		l.partials.hierarchy = index
+		index.addPackages(l.packages.All(ctx), lookupInSet(ctx, lookup))
+		if err := materialisationCause(ctx); err != nil {
+			return nil, err
+		}
 		l.partials.counters.countPartialBuild(l.kind)
+		return index, nil
 	})
-	return l.partials.hierarchy
 }
 
 // typeHierarchyIndex combines supertype and subtype relationships from the view and
 // module layers, sorting merged subtype lists.
 //
-// Takes merged (*inspector_dto.TypeData) which resolves the module layer's embedded
-// types.
+// Takes merged (PackageSet) which resolves the module layer's embedded types.
 //
 // Returns *TypeHierarchyIndex which answers hierarchy lookups.
-func (q *querierLayers) typeHierarchyIndex(merged *inspector_dto.TypeData) *TypeHierarchyIndex {
+// Returns error when the context ends before every package is scanned.
+func (q *querierLayers) typeHierarchyIndex(ctx context.Context, merged PackageSet) (*TypeHierarchyIndex, error) {
+	viewHierarchy, err := q.view.selfHierarchy(ctx, q.view.packages)
+	if err != nil {
+		return nil, err
+	}
+	moduleHierarchy, err := q.module.selfHierarchy(ctx, merged)
+	if err != nil {
+		return nil, err
+	}
 	composed := newEmptyTypeHierarchyIndex()
-	for _, part := range []*TypeHierarchyIndex{q.view.selfHierarchy(q.view.typeData()), q.module.selfHierarchy(merged)} {
+	for _, part := range []*TypeHierarchyIndex{viewHierarchy, moduleHierarchy} {
 		for key, embedded := range part.typeToEmbedded {
 			composed.typeToEmbedded[key] = append(composed.typeToEmbedded[key], embedded...)
 		}
@@ -59,7 +70,7 @@ func (q *querierLayers) typeHierarchyIndex(merged *inspector_dto.TypeData) *Type
 		}
 	}
 	composed.sortSubtypes()
-	return composed
+	return composed, nil
 }
 
 // newEmptyTypeHierarchyIndex creates an index with no embeddings.

@@ -51,10 +51,10 @@ func TestCanonicalTypeStringSizeGate(t *testing.T) {
 			continue
 		}
 
-		withBytes := len(inspector_adapters.EncodeTypeDataToFBS(copyTypeData(t, typeData)))
+		withBytes := encodedTypeDataSize(t, copyTypeData(t, typeData))
 		stripped := copyTypeData(t, typeData)
 		stripCanonicalTypeStrings(stripped)
-		withoutBytes := len(inspector_adapters.EncodeTypeDataToFBS(stripped))
+		withoutBytes := encodedTypeDataSize(t, stripped)
 
 		t.Logf("%s: %d bytes with canonical strings, %d without", entry.Name(), withBytes, withoutBytes)
 		withCanonical += withBytes
@@ -67,7 +67,16 @@ func TestCanonicalTypeStringSizeGate(t *testing.T) {
 	require.LessOrEqual(t, growth, canonicalSizeGrowthLimit)
 }
 
+func encodedTypeDataSize(t *testing.T, typeData *inspector_dto.TypeData) int {
+	t.Helper()
+
+	encoded, err := inspector_adapters.EncodeTypeData(typeData)
+	require.NoError(t, err)
+	return len(encoded)
+}
+
 func buildFixtureTypeData(t *testing.T, fixturePath string) *inspector_dto.TypeData {
+	ctx := t.Context()
 	t.Helper()
 
 	specBytes, err := os.ReadFile(filepath.Join(fixturePath, "testspec.json"))
@@ -83,7 +92,7 @@ func buildFixtureTypeData(t *testing.T, fixturePath string) *inspector_dto.TypeD
 
 	manager := newProjectManager(inspector_dto.Config{BaseDir: absSrcDir, ModuleName: spec.ModuleName})
 	require.NoError(t, manager.Build(t.Context(), getAllGoSource(t, absSrcDir), map[string]string{}))
-	typeData, err := manager.GetTypeData()
+	typeData, err := manager.GetTypeData(ctx)
 	require.NoError(t, err)
 	return typeData
 }

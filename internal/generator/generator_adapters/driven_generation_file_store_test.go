@@ -47,6 +47,7 @@ import (
 	"piko.sh/piko/internal/registry/registry_domain"
 	"piko.sh/piko/internal/registry/registry_dto"
 	"piko.sh/piko/internal/resolver/resolver_domain"
+	"piko.sh/piko/internal/search/search_adapters"
 	"piko.sh/piko/internal/search/search_domain"
 	"piko.sh/piko/internal/seo/seo_dto"
 	"piko.sh/safedisk"
@@ -617,8 +618,8 @@ func (s *commitScenario) generator(t *testing.T, variant string, withAbout bool,
 			Resolver:           resolver,
 			RegisterEmitter:    NewRegisterEmitter(),
 			CodeEmitterFactory: s.emitterFactory(variant),
-			CollectionEmitter:  NewDrivenCollectionEmitter(collection_adapters.NewFlatBufferEncoder(), commitTestModule),
-			SearchIndexEmitter: NewDrivenSearchIndexEmitter(search_domain.NewIndexBuilder(), commitTestModule, "flatbuffers"),
+			CollectionEmitter:  NewDrivenCollectionEmitter(collection_adapters.NewPeriwinkleEncoder(), commitTestModule),
+			SearchIndexEmitter: NewDrivenSearchIndexEmitter(search_domain.NewIndexBuilder(search_adapters.NewPeriwinkleIndexEncoder()), commitTestModule),
 			PKJSEmitter:        scripts,
 			I18nEmitter: NewDrivenI18nEmitter(I18nEmitterConfig{
 				BaseDir:       "",
@@ -670,7 +671,9 @@ func (s *commitScenario) build(t *testing.T, variant string, withAbout bool) err
 		SEO:     &recordingSEOService{registry: s.registry},
 	})
 	require.NoError(t, err)
-	manifest := generator_domain.StagedFile{Path: "dist/manifest.bin", Content: pagecontract_adapters.EncodeFlatBufferManifest(staged.Manifest)}
+	encodedManifest, err := pagecontract_adapters.EncodeManifest(staged.Manifest)
+	require.NoError(t, err)
+	manifest := generator_domain.StagedFile{Path: "dist/manifest.bin", Content: encodedManifest}
 	s.lastStaged = staged
 	s.lastManifest = manifest
 	return committer.Commit(ctx, staged, manifest)

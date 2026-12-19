@@ -1,0 +1,7 @@
+package broken
+
+schema broken
+
+@root
+type Broken record {
+    ID uint64

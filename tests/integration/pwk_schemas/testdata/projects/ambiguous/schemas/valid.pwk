@@ -1,0 +1,8 @@
+package valid
+
+schema valid
+
+@root
+type Item record {
+    ID uint64
+}

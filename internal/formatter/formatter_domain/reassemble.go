@@ -40,8 +40,10 @@ const (
 
 	// quote is the quotation mark used to wrap attribute values.
 	quote = `"`
+
 	// tagEnd is the character that closes an HTML start tag.
 	tagEnd = ">"
+
 	// attributeAssign is the sign placed between an attribute name and its value.
 	attributeAssign = "="
 )

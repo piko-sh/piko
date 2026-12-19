@@ -28,6 +28,7 @@ import (
 
 	"piko.sh/piko/internal/bootstrap/runtimeservices"
 	"piko.sh/piko/internal/collection/collection_domain"
+	"piko.sh/piko/internal/collection/collection_dto"
 	"piko.sh/piko/internal/markdown/markdown_dto"
 	"piko.sh/piko/internal/templater/templater_dto"
 )
@@ -51,7 +52,7 @@ func (s *capturingSearchService) Search(
 	s.configs = append(s.configs, config)
 	s.modes = append(s.modes, searchMode)
 	return []collection_domain.SearchResult{
-		{Item: map[string]any{"title": "Getting started"}, Score: 2.5, FieldScores: map[string]float64{"title": 2.5}},
+		{Item: collection_dto.MetadataMap{"title": "Getting started"}, Score: 2.5, FieldScores: map[string]float64{"title": 2.5}},
 	}, nil
 }
 
@@ -162,7 +163,7 @@ func TestBuildNavigationFromMetadata_GroupsItems(t *testing.T) {
 func TestGetAllCollectionItems_ReportsAnUnknownCollection(t *testing.T) {
 	t.Parallel()
 
-	items, err := GetAllCollectionItems("collections-test-unknown")
+	items, err := GetAllCollectionItems(t.Context(), "collections-test-unknown")
 
 	require.Error(t, err)
 	assert.Nil(t, items)

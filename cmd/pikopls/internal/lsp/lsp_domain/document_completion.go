@@ -189,10 +189,10 @@ func (d *document) GetCompletions(ctx context.Context, position protocol.Positio
 		return d.getRefCompletions(completionCtx.Prefix)
 
 	case triggerStateAccessJS:
-		return d.getStateFieldCompletionsJS(completionCtx.Prefix)
+		return d.getStateFieldCompletionsJS(ctx, completionCtx.Prefix)
 
 	case triggerPropsAccessJS:
-		return d.getPropsFieldCompletionsJS(completionCtx.Prefix)
+		return d.getPropsFieldCompletionsJS(ctx, completionCtx.Prefix)
 
 	case triggerPikoNamespace:
 		return d.getPikoNamespaceCompletions(completionCtx.Prefix)
@@ -407,7 +407,7 @@ func (d *document) resolveToNamedType(
 	baseAnnotation *ast_domain.GoGeneratorAnnotation,
 	analysisCtx *annotator_dto.EditorScope,
 ) *inspector_dto.Type {
-	if namedType := lookupTypeByCanonicalIdentity(d.TypeInspector, baseAnnotation.ResolvedType); namedType != nil {
+	if namedType := lookupTypeByCanonicalIdentity(ctx, d.TypeInspector, baseAnnotation.ResolvedType); namedType != nil {
 		return namedType
 	}
 
@@ -418,7 +418,7 @@ func (d *document) resolveToNamedType(
 	)
 
 	namedType, _ := d.TypeInspector.ResolveExprToNamedType(
-		resolvedType,
+		ctx, resolvedType,
 		analysisCtx.CurrentGoFullPackagePath,
 		analysisCtx.CurrentGoSourcePath,
 	)
@@ -426,7 +426,7 @@ func (d *document) resolveToNamedType(
 		return namedType
 	}
 
-	return lookupTypeByCanonicalPath(d.TypeInspector, baseAnnotation.ResolvedType)
+	return lookupTypeByCanonicalPath(ctx, d.TypeInspector, baseAnnotation.ResolvedType)
 }
 
 // lookupTypeByCanonicalIdentity finds the named type a resolved annotation refers to
@@ -438,11 +438,11 @@ func (d *document) resolveToNamedType(
 //
 // Returns *inspector_dto.Type which is the declared type, or nil when the annotation has
 // no usable canonical identity.
-func lookupTypeByCanonicalIdentity(ti TypeInspectorPort, resolvedType *ast_domain.ResolvedTypeInfo) *inspector_dto.Type {
+func lookupTypeByCanonicalIdentity(ctx context.Context, ti TypeInspectorPort, resolvedType *ast_domain.ResolvedTypeInfo) *inspector_dto.Type {
 	if resolvedType == nil {
 		return nil
 	}
-	namedType, _, ok := ti.ResolveCanonicalNamedType(resolvedType.TypeExpression, resolvedType.CanonicalTypeString)
+	namedType, _, ok := ti.ResolveCanonicalNamedType(ctx, resolvedType.TypeExpression, resolvedType.CanonicalTypeString)
 	if !ok {
 		return nil
 	}
@@ -457,7 +457,7 @@ func lookupTypeByCanonicalIdentity(ti TypeInspectorPort, resolvedType *ast_domai
 // path from the original type resolution.
 //
 // Returns *inspector_dto.Type which is the declared type, or nil if lookup fails.
-func lookupTypeByCanonicalPath(ti TypeInspectorPort, resolvedType *ast_domain.ResolvedTypeInfo) *inspector_dto.Type {
+func lookupTypeByCanonicalPath(ctx context.Context, ti TypeInspectorPort, resolvedType *ast_domain.ResolvedTypeInfo) *inspector_dto.Type {
 	if resolvedType == nil || resolvedType.CanonicalPackagePath == "" {
 		return nil
 	}
@@ -467,7 +467,7 @@ func lookupTypeByCanonicalPath(ti TypeInspectorPort, resolvedType *ast_domain.Re
 		return nil
 	}
 
-	return ti.LookupNamed(resolvedType.CanonicalPackagePath, typeName)
+	return ti.LookupNamed(ctx, resolvedType.CanonicalPackagePath, typeName)
 }
 
 // directiveCompletionInfo holds completion details for a directive.
@@ -695,14 +695,14 @@ func (d *document) getRefCompletions(prefix string) (*protocol.CompletionList, e
 //
 // Returns *protocol.CompletionList which contains matching state field completions.
 // Returns error when resolution fails.
-func (d *document) getStateFieldCompletionsJS(prefix string) (*protocol.CompletionList, error) {
+func (d *document) getStateFieldCompletionsJS(ctx context.Context, prefix string) (*protocol.CompletionList, error) {
 	comp := d.findCurrentComponent()
 	if comp == nil || comp.Source == nil || comp.Source.Script == nil || comp.Source.Script.RenderReturnTypeExpression == nil {
 		return emptyCompletionList(), nil
 	}
 
 	return d.getFieldCompletionsJS(
-		comp,
+		ctx, comp,
 		comp.Source.Script.RenderReturnTypeExpression,
 		prefix,
 		formatStateFieldDoc,
@@ -717,14 +717,14 @@ func (d *document) getStateFieldCompletionsJS(prefix string) (*protocol.Completi
 //
 // Returns *protocol.CompletionList which contains matching prop field completions.
 // Returns error when resolution fails.
-func (d *document) getPropsFieldCompletionsJS(prefix string) (*protocol.CompletionList, error) {
+func (d *document) getPropsFieldCompletionsJS(ctx context.Context, prefix string) (*protocol.CompletionList, error) {
 	comp := d.findCurrentComponent()
 	if comp == nil || comp.Source == nil || comp.Source.Script == nil || comp.Source.Script.PropsTypeExpression == nil {
 		return emptyCompletionList(), nil
 	}
 
 	return d.getFieldCompletionsJS(
-		comp,
+		ctx, comp,
 		comp.Source.Script.PropsTypeExpression,
 		prefix,
 		formatPropsFieldDoc,
@@ -745,6 +745,7 @@ type fieldDocFormatter func(field *inspector_dto.Field, tsType string) string
 // Returns *protocol.CompletionList which contains matching field completions.
 // Returns error when resolution fails.
 func (d *document) getFieldCompletionsJS(
+	ctx context.Context,
 	comp *annotator_dto.VirtualComponent,
 	typeExpr goast.Expr,
 	prefix string,
@@ -755,7 +756,7 @@ func (d *document) getFieldCompletionsJS(
 	}
 
 	namedType, _ := d.TypeInspector.ResolveExprToNamedType(
-		typeExpr,
+		ctx, typeExpr,
 		comp.CanonicalGoPackagePath,
 		comp.VirtualGoFilePath,
 	)

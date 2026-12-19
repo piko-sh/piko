@@ -32,6 +32,7 @@ import (
 )
 
 func TestPrepareForBuildResolvesTypesThroughAGenericAlias(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 	sources := map[string]string{
 		"main.go": `
@@ -85,7 +86,7 @@ type Doc struct {
 	provider := inspector_adapters.NewInMemoryProvider(nil)
 	manager := inspector_domain.NewTypeBuilder(config, inspector_domain.WithProvider(provider))
 
-	prepared, err := manager.PrepareForBuild(t.Context(), inspector_dto.TypeBuildRequest{Config: config, Overlay: sourceContents})
+	prepared, err := manager.PrepareForBuild(t.Context(), &inspector_dto.TypeBuildRequest{Config: config, Overlay: sourceContents})
 	require.NoError(t, err)
 
 	inspector, ok := prepared.Querier(), prepared.Querier() != nil
@@ -96,7 +97,7 @@ type Doc struct {
 		FilterPackagePrefixes: []string{"testproject"},
 		Format:                inspector_domain.DumpFormatReadable,
 	}
-	dump, err := inspector_domain.DumpTypeData(prepared, opts)
+	dump, err := inspector_domain.DumpTypeData(ctx, prepared, opts)
 	require.NoError(t, err)
 	fmt.Println("=== TYPE DATA DUMP ===")
 	fmt.Println(dump)

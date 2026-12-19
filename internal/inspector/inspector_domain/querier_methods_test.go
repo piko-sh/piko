@@ -59,7 +59,7 @@ func setupMethodsInspector(t *testing.T, sourceFiles map[string]string) (*inspec
 	provider := inspector_adapters.NewInMemoryProvider(nil)
 	manager := inspector_domain.NewTypeBuilder(config, inspector_domain.WithProvider(provider))
 
-	prepared, err := manager.PrepareForBuild(ctx, inspector_dto.TypeBuildRequest{Config: config, Overlay: sourceContents})
+	prepared, err := manager.PrepareForBuild(ctx, &inspector_dto.TypeBuildRequest{Config: config, Overlay: sourceContents})
 	require.NoError(t, err, "Inspector build should not fail")
 
 	inspector, ok := prepared.Querier(), prepared.Querier() != nil

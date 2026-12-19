@@ -19,75 +19,49 @@
 package persistence
 
 import (
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"time"
 
-	"piko.sh/json"
+	"piko.sh/periwinkle/wire"
 	"piko.sh/piko/internal/orchestrator/orchestrator_domain"
+	"piko.sh/piko/internal/persistence/persistence_schema/wal_records_pwk"
 	"piko.sh/piko/internal/registry/registry_dto"
+	"piko.sh/piko/internal/registry/registry_schema"
 	"piko.sh/piko/internal/wal/wal_domain"
+	"piko.sh/safeconv"
 )
 
 const (
-	// taskCodecVersion2 identifies binary task records, distinguishing them from legacy JSON
-	// records.
-	taskCodecVersion2 byte = 0x02
+	// DefaultMaxRecordBytes bounds a stored artefact or task record unless the codec sets
+	// another limit.
+	DefaultMaxRecordBytes int64 = 64 << 20
 
-	// taskVarintEstimate is the number of varints reserved when allocating a task encoding
-	// buffer.
-	taskVarintEstimate = 12
+	// taskValueFields counts the payload, result and rerun payload in a task record.
+	taskValueFields = 3
 
-	// rerunVarintEstimate is the number of further varints room is reserved for when a task
-	// carries a rerun request.
-	rerunVarintEstimate = 4
-)
+	// taskRecordDepth counts the task and its nested rerun before any payloads.
+	taskRecordDepth = 2
 
-const (
-	// taskFlagFatal records the fatal-task flag.
-	taskFlagFatal uint64 = 1 << iota
-
-	// taskFlagBackground records the background-task flag.
-	taskFlagBackground
-
-	// taskFlagExecuteAt marks an encoded execution time.
-	taskFlagExecuteAt
-
-	// taskFlagCreatedAt marks an encoded creation time.
-	taskFlagCreatedAt
-
-	// taskFlagUpdatedAt marks an encoded update time.
-	taskFlagUpdatedAt
-
-	// taskFlagScheduledAt marks an encoded scheduled execution time.
-	taskFlagScheduledAt
-
-	// taskFlagPublishedAt marks an encoded publication time.
-	taskFlagPublishedAt
-
-	// taskFlagPayload marks an encoded task payload.
-	taskFlagPayload
-
-	// taskFlagResult marks an encoded task result.
-	taskFlagResult
-
-	// taskFlagRerun marks an encoded rerun request.
-	taskFlagRerun
-
-	// taskFlagRerunPayload marks an encoded rerun payload.
-	taskFlagRerunPayload
+	// taskRecordAllowance reserves space for records outside the dynamic fields.
+	taskRecordAllowance = 8
 )
 
 var (
-	// errTaskTruncated is returned when an encoded task ends before all of its fields.
-	errTaskTruncated = errors.New("decoding task: encoding is truncated")
+	// errNilArtefact is returned when a nil artefact is encoded.
+	errNilArtefact = errors.New("encoding artefact: artefact is nil")
+
+	// errInvalidRecord is returned when stored bytes do not hold a valid record.
+	errInvalidRecord = errors.New("invalid write-ahead log record")
 
 	_ wal_domain.KeyCodec[string] = StringKeyCodec{}
 
 	_ wal_domain.ValueCodec[*registry_dto.ArtefactMeta] = ArtefactMetaCodec{}
 
 	_ wal_domain.ValueCodec[*orchestrator_domain.Task] = TaskCodec{}
+
+	// recordEncodeOptions enables a checksum on each write-ahead log record.
+	recordEncodeOptions = wire.ApplyEncodeOptions(wire.WithChecksum(true))
 )
 
 // StringKeyCodec implements wal_domain.KeyCodec for string keys. Uses simple byte
@@ -114,351 +88,235 @@ func (StringKeyCodec) DecodeKey(data []byte) (string, error) {
 	return string(data), nil
 }
 
-// ArtefactMetaCodec implements wal_domain.ValueCodec for *registry_dto.ArtefactMeta. It
-// uses Sonic for fast JSON marshalling, consistent with the DTO's internal serialisation.
+// ArtefactMetaCodec stores artefact metadata and its release ID in a log record.
 type ArtefactMetaCodec struct{}
 
-// EncodeValue serialises an ArtefactMeta to JSON bytes.
+// EncodeValue encodes an ArtefactMeta.
 //
 // Takes v (*registry_dto.ArtefactMeta) which is the artefact to encode.
 //
-// Returns []byte which is the JSON-encoded artefact.
-// Returns error when marshalling fails.
+// Returns []byte which is the encoded artefact.
+// Returns error when the artefact is nil or cannot be encoded.
 func (ArtefactMetaCodec) EncodeValue(v *registry_dto.ArtefactMeta) ([]byte, error) {
-	return json.Marshal(v)
+	if v == nil {
+		return nil, errNilArtefact
+	}
+	metadata, err := registry_schema.EncodeArtefactMeta(v)
+	if err != nil {
+		return nil, fmt.Errorf("encoding artefact %q: %w", v.ID, err)
+	}
+	artefactRecordDefault.Ensure()
+	frame, err := wal_records_pwk.EncodeArtefactRecordWithOptions(nil,
+		&wal_records_pwk.ArtefactRecord{ReleaseID: v.ReleaseID, Metadata: metadata}, recordEncodeOptions)
+	if err != nil {
+		return nil, fmt.Errorf("encoding artefact record %q: %w", v.ID, err)
+	}
+	return frame, nil
 }
 
-// DecodeValue deserialises JSON bytes to an ArtefactMeta.
+// DecodeValue decodes an ArtefactMeta encoded by EncodeValue.
 //
-// Takes data ([]byte) which is the JSON-encoded artefact.
+// Takes data ([]byte) which is the encoded artefact.
 //
 // Returns *registry_dto.ArtefactMeta which is the decoded artefact.
-// Returns error when unmarshalling fails.
+// Returns error which wraps errInvalidRecord if the frame fails verification or
+// describes why the embedded metadata could not be decoded.
 func (ArtefactMetaCodec) DecodeValue(data []byte) (*registry_dto.ArtefactMeta, error) {
-	var v registry_dto.ArtefactMeta
-	if err := json.Unmarshal(data, &v); err != nil {
+	artefactRecordDefault.Ensure()
+	view, err := wal_records_pwk.OpenArtefactRecordLatest(data, nil)
+	if err != nil {
+		return nil, fmt.Errorf("%w: artefact: %w", errInvalidRecord, err)
+	}
+	artefact, err := registry_schema.DecodeArtefactMeta(view.Metadata())
+	if err != nil {
 		return nil, fmt.Errorf("decoding artefact meta: %w", err)
 	}
-	return &v, nil
+	artefact.ReleaseID = view.ReleaseID()
+	return artefact, nil
 }
 
-// TaskCodec encodes tasks in binary with JSON payload and result maps.
+// TaskCodec stores an orchestrator task in a single Periwinkle frame.
 //
-// It also decodes legacy JSON task records.
-type TaskCodec struct{}
+// Data limits the nesting depth and value count of each payload and result.
+// Its zero value selects the defaults. ConfigureFrameLimits sets the byte limit
+// for the whole record, so Data.MaxDataBytes does not apply to individual fields.
+type TaskCodec struct {
+	// Data bounds the depth and values of the payload, result and rerun payload.
+	Data orchestrator_domain.TaskDataCodec
+}
 
-// EncodeValue serialises a Task in the binary form.
+// EncodeValue encodes a task.
 //
-// Takes v (*orchestrator_domain.Task) which is the task to encode; nil encodes an empty
+// Takes v (*orchestrator_domain.Task) which is the task to store. Nil encodes an empty
 // task.
 //
 // Returns []byte which is the encoded task.
-// Returns error when the payload or result cannot be marshalled.
-func (TaskCodec) EncodeValue(v *orchestrator_domain.Task) ([]byte, error) {
+// Returns error when a field cannot be encoded or the record exceeds its limits.
+func (c TaskCodec) EncodeValue(v *orchestrator_domain.Task) ([]byte, error) {
 	if v == nil {
 		v = &orchestrator_domain.Task{}
 	}
-	payload, result, rerunPayload, err := marshalTaskMaps(v)
+	record, err := taskRecord(c.Data, v)
 	if err != nil {
 		return nil, err
 	}
-	flags := taskFlags(v)
-
-	size := 1 + binary.MaxVarintLen64*taskVarintEstimate + len(v.ID) + len(v.WorkflowID) + len(v.Executor) + len(v.Status) +
-		len(v.LastError) + len(v.DeduplicationKey) + len(v.BuildTag) + len(v.OwnerInstance) +
-		len(payload) + len(result) + len(rerunPayload)
-	if v.Rerun != nil {
-		size += len(v.Rerun.ID) + binary.MaxVarintLen64*rerunVarintEstimate
+	taskRecordDefault.Ensure()
+	frame, err := wal_records_pwk.EncodeTaskRecordWithOptions(nil, record, recordEncodeOptions)
+	if err != nil {
+		return nil, fmt.Errorf("encoding task %q: %w", v.ID, err)
 	}
-	buffer := make([]byte, 0, size)
-	buffer = append(buffer, taskCodecVersion2)
-	buffer = binary.AppendUvarint(buffer, flags)
-	for _, field := range [...]string{v.ID, v.WorkflowID, v.Executor, string(v.Status), v.LastError,
-		v.DeduplicationKey, v.BuildTag, v.OwnerInstance} {
-		buffer = appendString(buffer, field)
-	}
-	buffer = binary.AppendVarint(buffer, int64(v.Attempt))
-	buffer = appendTaskConfig(buffer, v.Config)
-	for _, at := range [...]time.Time{v.ExecuteAt, v.CreatedAt, v.UpdatedAt, v.ScheduledExecuteAt, v.LastPublishedAt} {
-		if !at.IsZero() {
-			buffer = binary.AppendVarint(buffer, at.UnixNano())
-		}
-	}
-	if flags&taskFlagPayload != 0 {
-		buffer = appendBytes(buffer, payload)
-	}
-	if flags&taskFlagResult != 0 {
-		buffer = appendBytes(buffer, result)
-	}
-	if v.Rerun != nil {
-		buffer = appendString(buffer, v.Rerun.ID)
-		buffer = appendTaskConfig(buffer, v.Rerun.Config)
-		if flags&taskFlagRerunPayload != 0 {
-			buffer = appendBytes(buffer, rerunPayload)
-		}
-	}
-	return buffer, nil
+	return frame, nil
 }
 
-// marshalTaskMaps marshals the maps a task embeds in its encoding as JSON.
-//
-// Takes v (*orchestrator_domain.Task) which is the task being encoded.
-//
-// Returns payload ([]byte) which is the encoded payload, or nil when the task has none.
-// Returns result ([]byte) which is the encoded result, or nil when the task has none.
-// Returns rerunPayload ([]byte) which is the encoded rerun payload, or nil when the task
-// has none.
-// Returns error when a map cannot be marshalled.
-func marshalTaskMaps(v *orchestrator_domain.Task) (payload []byte, result []byte, rerunPayload []byte, err error) {
-	if v.Payload != nil {
-		if payload, err = json.Marshal(v.Payload); err != nil {
-			return nil, nil, nil, fmt.Errorf("encoding task %s payload: %w", v.ID, err)
-		}
-	}
-	if v.Result != nil {
-		if result, err = json.Marshal(v.Result); err != nil {
-			return nil, nil, nil, fmt.Errorf("encoding task %s result: %w", v.ID, err)
-		}
-	}
-	if v.Rerun != nil && v.Rerun.Payload != nil {
-		if rerunPayload, err = json.Marshal(v.Rerun.Payload); err != nil {
-			return nil, nil, nil, fmt.Errorf("encoding task %s rerun payload: %w", v.ID, err)
-		}
-	}
-	return payload, result, rerunPayload, nil
-}
-
-// taskFlags returns the flag word recording which optional parts of a task its encoding
-// holds.
-//
-// Takes v (*orchestrator_domain.Task) which is the task being encoded.
-//
-// Returns uint64 which is the flag word.
-func taskFlags(v *orchestrator_domain.Task) uint64 {
-	return boolFlag(v.Payload != nil, taskFlagPayload) | boolFlag(v.Result != nil, taskFlagResult) |
-		boolFlag(v.Rerun != nil, taskFlagRerun) |
-		boolFlag(v.Rerun != nil && v.Rerun.Payload != nil, taskFlagRerunPayload) |
-		boolFlag(v.IsFatal, taskFlagFatal) | boolFlag(v.Background, taskFlagBackground) |
-		timeFlag(v.ExecuteAt, taskFlagExecuteAt) | timeFlag(v.CreatedAt, taskFlagCreatedAt) |
-		timeFlag(v.UpdatedAt, taskFlagUpdatedAt) | timeFlag(v.ScheduledExecuteAt, taskFlagScheduledAt) |
-		timeFlag(v.LastPublishedAt, taskFlagPublishedAt)
-}
-
-// DecodeValue deserialises a Task written in the binary form, or as JSON by an earlier
-// release.
+// DecodeValue decodes a task encoded by EncodeValue.
 //
 // Takes data ([]byte) which is the encoded task.
 //
 // Returns *orchestrator_domain.Task which is the decoded task.
-// Returns error when the encoding is malformed.
-func (TaskCodec) DecodeValue(data []byte) (*orchestrator_domain.Task, error) {
-	if len(data) == 0 || data[0] != taskCodecVersion2 {
-		var v orchestrator_domain.Task
-		if err := json.Unmarshal(data, &v); err != nil {
-			return nil, fmt.Errorf("decoding task: %w", err)
+// Returns error which wraps errInvalidRecord if the frame fails verification or
+// orchestrator_domain.ErrInvalidTaskData if a payload or result cannot be decoded.
+func (c TaskCodec) DecodeValue(data []byte) (*orchestrator_domain.Task, error) {
+	taskRecordDefault.Ensure()
+	view, err := wal_records_pwk.OpenTaskRecordLatest(data, nil)
+	if err != nil {
+		return nil, fmt.Errorf("%w: task: %w", errInvalidRecord, err)
+	}
+	task := &orchestrator_domain.Task{
+		ID:                 view.ID(),
+		WorkflowID:         view.WorkflowID(),
+		Executor:           view.Executor(),
+		Status:             orchestrator_domain.TaskStatus(view.Status()),
+		LastError:          view.LastError(),
+		DeduplicationKey:   view.DeduplicationKey(),
+		BuildTag:           view.BuildTag(),
+		OwnerInstance:      view.OwnerInstance(),
+		Attempt:            safeconv.Int64ToInt(view.Attempt()),
+		Config:             taskConfig(view.Settings()),
+		ExecuteAt:          optionalTime(view.ExecuteAtNanoseconds()),
+		CreatedAt:          optionalTime(view.CreatedAtNanoseconds()),
+		UpdatedAt:          optionalTime(view.UpdatedAtNanoseconds()),
+		ScheduledExecuteAt: optionalTime(view.ScheduledExecuteAtNanoseconds()),
+		LastPublishedAt:    optionalTime(view.LastPublishedAtNanoseconds()),
+		IsFatal:            view.IsFatal(),
+		Background:         view.Background(),
+		Payload:            nil,
+		Result:             nil,
+		Rerun:              nil,
+	}
+	payload, _ := view.Payload()
+	if task.Payload, err = c.Data.DataMap(payload); err != nil {
+		return nil, fmt.Errorf("decoding task %q payload: %w", task.ID, err)
+	}
+	result, _ := view.Result()
+	if task.Result, err = c.Data.DataMap(result); err != nil {
+		return nil, fmt.Errorf("decoding task %q result: %w", task.ID, err)
+	}
+	if rerun, found := view.Rerun(); found {
+		request := &orchestrator_domain.RerunRequest{ID: rerun.ID(), Config: taskConfig(rerun.Settings()), Payload: nil}
+		rerunPayload, _ := rerun.Payload()
+		if request.Payload, err = c.Data.DataMap(rerunPayload); err != nil {
+			return nil, fmt.Errorf("decoding task %q rerun payload: %w", task.ID, err)
 		}
-		return &v, nil
-	}
-	return decodeTaskV2(data[1:])
-}
-
-// decodeTaskV2 decodes the binary form after its version byte.
-//
-// Takes data ([]byte) which is the encoding after the version byte.
-//
-// Returns *orchestrator_domain.Task which is the decoded task.
-// Returns error when the encoding is malformed.
-func decodeTaskV2(data []byte) (*orchestrator_domain.Task, error) {
-	r := taskReader{data: data, err: nil}
-	flags := r.uvarint()
-	task := &orchestrator_domain.Task{}
-	task.ID = r.string()
-	task.WorkflowID = r.string()
-	task.Executor = r.string()
-	task.Status = orchestrator_domain.TaskStatus(r.string())
-	task.LastError = r.string()
-	task.DeduplicationKey = r.string()
-	task.BuildTag = r.string()
-	task.OwnerInstance = r.string()
-	task.Attempt = int(r.varint())
-	task.Config = r.taskConfig()
-	task.IsFatal = flags&taskFlagFatal != 0
-	task.Background = flags&taskFlagBackground != 0
-	for _, field := range [...]struct {
-		at   *time.Time
-		flag uint64
-	}{
-		{at: &task.ExecuteAt, flag: taskFlagExecuteAt},
-		{at: &task.CreatedAt, flag: taskFlagCreatedAt},
-		{at: &task.UpdatedAt, flag: taskFlagUpdatedAt},
-		{at: &task.ScheduledExecuteAt, flag: taskFlagScheduledAt},
-		{at: &task.LastPublishedAt, flag: taskFlagPublishedAt},
-	} {
-		if flags&field.flag != 0 {
-			*field.at = time.Unix(0, r.varint()).UTC()
-		}
-	}
-	if flags&taskFlagPayload != 0 {
-		r.jsonMap(&task.Payload)
-	}
-	if flags&taskFlagResult != 0 {
-		r.jsonMap(&task.Result)
-	}
-	if flags&taskFlagRerun != 0 {
-		rerun := &orchestrator_domain.RerunRequest{ID: r.string(), Config: r.taskConfig(), Payload: nil}
-		if flags&taskFlagRerunPayload != 0 {
-			r.jsonMap(&rerun.Payload)
-		}
-		task.Rerun = rerun
-	}
-	if r.err != nil {
-		return nil, fmt.Errorf("decoding task %q: %w", task.ID, r.err)
+		task.Rerun = request
 	}
 	return task, nil
 }
 
-// taskReader reads the fields of a binary task, remembering the first error.
-type taskReader struct {
-	// err is the first decoding error, after which every read returns zero.
-	err error
-
-	// data is the unread remainder of the encoding.
-	data []byte
+// taskRecord converts a task to its stored record.
+//
+// Takes codec (orchestrator_domain.TaskDataCodec) which bounds the payloads.
+// Takes v (*orchestrator_domain.Task) which is the task.
+//
+// Returns *wal_records_pwk.TaskRecord which omits nil payloads and results.
+// Returns error when the payload, result or rerun payload cannot be encoded.
+func taskRecord(codec orchestrator_domain.TaskDataCodec, v *orchestrator_domain.Task) (*wal_records_pwk.TaskRecord, error) {
+	payload, err := codec.DataValue(v.Payload)
+	if err != nil {
+		return nil, fmt.Errorf("encoding task %q payload: %w", v.ID, err)
+	}
+	result, err := codec.DataValue(v.Result)
+	if err != nil {
+		return nil, fmt.Errorf("encoding task %q result: %w", v.ID, err)
+	}
+	record := &wal_records_pwk.TaskRecord{
+		ExecuteAtNanoseconds:          nanosecondsOrNil(v.ExecuteAt),
+		CreatedAtNanoseconds:          nanosecondsOrNil(v.CreatedAt),
+		UpdatedAtNanoseconds:          nanosecondsOrNil(v.UpdatedAt),
+		ScheduledExecuteAtNanoseconds: nanosecondsOrNil(v.ScheduledExecuteAt),
+		LastPublishedAtNanoseconds:    nanosecondsOrNil(v.LastPublishedAt),
+		Rerun:                         nil,
+		ID:                            v.ID,
+		WorkflowID:                    v.WorkflowID,
+		Executor:                      v.Executor,
+		Status:                        string(v.Status),
+		LastError:                     v.LastError,
+		DeduplicationKey:              v.DeduplicationKey,
+		BuildTag:                      v.BuildTag,
+		OwnerInstance:                 v.OwnerInstance,
+		Payload:                       payload,
+		Result:                        result,
+		Settings:                      taskSettings(v.Config),
+		Attempt:                       int64(v.Attempt),
+		IsFatal:                       v.IsFatal,
+		Background:                    v.Background,
+	}
+	if v.Rerun != nil {
+		rerunPayload, err := codec.DataValue(v.Rerun.Payload)
+		if err != nil {
+			return nil, fmt.Errorf("encoding task %q rerun payload: %w", v.ID, err)
+		}
+		record.Rerun = &wal_records_pwk.TaskRerun{ID: v.Rerun.ID, Settings: taskSettings(v.Rerun.Config), Payload: rerunPayload}
+	}
+	return record, nil
 }
 
-// uvarint reads an unsigned varint.
+// taskSettings converts a task config to its stored form.
 //
-// Returns uint64 which is the value, or zero after an error.
-func (r *taskReader) uvarint() uint64 {
-	if r.err != nil {
-		return 0
+// Takes config (orchestrator_domain.TaskConfig) which is the config.
+//
+// Returns wal_records_pwk.TaskSettings which is the stored form.
+func taskSettings(config orchestrator_domain.TaskConfig) wal_records_pwk.TaskSettings {
+	return wal_records_pwk.TaskSettings{
+		TimeoutNanoseconds: int64(config.Timeout),
+		MaxRetries:         int64(config.MaxRetries),
+		Priority:           int64(config.Priority),
 	}
-	value, n := binary.Uvarint(r.data)
-	if n <= 0 {
-		r.err = errTaskTruncated
-		return 0
-	}
-	r.data = r.data[n:]
-	return value
 }
 
-// varint reads a signed varint.
+// taskConfig converts stored task settings back to a task config.
 //
-// Returns int64 which is the value, or zero after an error.
-func (r *taskReader) varint() int64 {
-	if r.err != nil {
-		return 0
-	}
-	value, n := binary.Varint(r.data)
-	if n <= 0 {
-		r.err = errTaskTruncated
-		return 0
-	}
-	r.data = r.data[n:]
-	return value
-}
-
-// bytes reads a length-prefixed byte slice, which aliases the encoding.
+// Takes settings (wal_records_pwk.TaskSettingsView) which is the stored form.
 //
-// Returns []byte which is the slice, or nil after an error.
-func (r *taskReader) bytes() []byte {
-	length := r.uvarint()
-	if r.err != nil {
-		return nil
-	}
-	if length > uint64(len(r.data)) {
-		r.err = errTaskTruncated
-		return nil
-	}
-	value := r.data[:length]
-	r.data = r.data[length:]
-	return value
-}
-
-// string reads a length-prefixed string.
-//
-// Returns string which is the value, or empty after an error.
-func (r *taskReader) string() string {
-	return string(r.bytes())
-}
-
-// taskConfig reads a task's execution settings.
-//
-// Returns orchestrator_domain.TaskConfig which is the settings.
-func (r *taskReader) taskConfig() orchestrator_domain.TaskConfig {
+// Returns orchestrator_domain.TaskConfig which is the config.
+func taskConfig(settings wal_records_pwk.TaskSettingsView) orchestrator_domain.TaskConfig {
 	return orchestrator_domain.TaskConfig{
-		Timeout:    time.Duration(r.varint()),
-		MaxRetries: int(r.varint()),
-		Priority:   orchestrator_domain.TaskPriority(r.varint()),
+		Timeout:    time.Duration(settings.TimeoutNanoseconds()),
+		MaxRetries: safeconv.Int64ToInt(settings.MaxRetries()),
+		Priority:   orchestrator_domain.TaskPriority(safeconv.Int64ToInt(settings.Priority())),
 	}
 }
 
-// jsonMap reads a length-prefixed JSON object into target.
-//
-// Takes target (*map[string]any) which receives the map.
-func (r *taskReader) jsonMap(target *map[string]any) {
-	encoded := r.bytes()
-	if r.err != nil {
-		return
-	}
-	if err := json.Unmarshal(encoded, target); err != nil {
-		r.err = err
-	}
-}
-
-// appendTaskConfig appends a task's execution settings.
-//
-// Takes buffer ([]byte) which is the encoding so far.
-// Takes config (orchestrator_domain.TaskConfig) which is the settings.
-//
-// Returns []byte which is the extended encoding.
-func appendTaskConfig(buffer []byte, config orchestrator_domain.TaskConfig) []byte {
-	buffer = binary.AppendVarint(buffer, int64(config.Timeout))
-	buffer = binary.AppendVarint(buffer, int64(config.MaxRetries))
-	return binary.AppendVarint(buffer, int64(config.Priority))
-}
-
-// appendString appends a length-prefixed string.
-//
-// Takes buffer ([]byte) which is the encoding so far.
-// Takes value (string) which is the string.
-//
-// Returns []byte which is the extended encoding.
-func appendString(buffer []byte, value string) []byte {
-	buffer = binary.AppendUvarint(buffer, uint64(len(value)))
-	return append(buffer, value...)
-}
-
-// appendBytes appends a length-prefixed byte slice.
-//
-// Takes buffer ([]byte) which is the encoding so far.
-// Takes value ([]byte) which is the slice.
-//
-// Returns []byte which is the extended encoding.
-func appendBytes(buffer, value []byte) []byte {
-	buffer = binary.AppendUvarint(buffer, uint64(len(value)))
-	return append(buffer, value...)
-}
-
-// boolFlag returns flag when set is true.
-//
-// Takes set (bool) which selects the flag.
-// Takes flag (uint64) which is the flag bit.
-//
-// Returns uint64 which is flag or zero.
-func boolFlag(set bool, flag uint64) uint64 {
-	if set {
-		return flag
-	}
-	return 0
-}
-
-// timeFlag returns flag when at is not the zero time.
+// nanosecondsOrNil returns a time in nanoseconds since the epoch, or nil for the zero time.
 //
 // Takes at (time.Time) which is the time.
-// Takes flag (uint64) which is the flag bit.
 //
-// Returns uint64 which is flag or zero.
-func timeFlag(at time.Time, flag uint64) uint64 {
-	return boolFlag(!at.IsZero(), flag)
+// Returns *int64 which is the nanoseconds, or nil.
+func nanosecondsOrNil(at time.Time) *int64 {
+	if at.IsZero() {
+		return nil
+	}
+	return new(at.UnixNano())
+}
+
+// optionalTime restores a time stored as nanoseconds since the epoch, in UTC.
+//
+// Takes nanoseconds (int64) which is the stored time.
+// Takes present (bool) which is false when no time was stored.
+//
+// Returns time.Time which is the time, or the zero time.
+func optionalTime(nanoseconds int64, present bool) time.Time {
+	if !present {
+		return time.Time{}
+	}
+	return time.Unix(0, nanoseconds).UTC()
 }

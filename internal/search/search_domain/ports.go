@@ -20,46 +20,46 @@ package search_domain
 
 import (
 	"context"
+	"iter"
 
 	"piko.sh/piko/internal/collection/collection_dto"
 	"piko.sh/piko/internal/search/search_dto"
-	search_fb "piko.sh/piko/internal/search/search_schema/search_schema_gen"
 )
 
-// IndexBuilderPort defines the contract for building search indexes from collection
-// items. Implementations generate FlatBuffer-encoded inverted indexes for either Fast or
-// Smart mode.
+// IndexBuilderPort builds Fast or Smart indexes from collection items.
 type IndexBuilderPort interface {
-	// BuildIndex analyses collection items and generates a search index. The mode determines
-	// the level of linguistic analysis applied.
+	// BuildIndex analyses collection items and encodes an index using the requested mode.
 	//
 	// Takes collectionName (string) which identifies the collection to index.
 	// Takes items ([]collection_dto.ContentItem) which contains the content to analyse.
-	// Takes mode (search_fb.SearchMode) which sets the linguistic analysis level.
+	// Takes mode (search_dto.SearchMode) which sets the linguistic analysis level.
 	// Takes config (IndexBuildConfig) which provides build settings.
 	//
-	// Returns []byte which is the serialised FlatBuffer binary ready for disk.
+	// Returns []byte which is the serialised index ready for disk.
 	// Returns error when indexing fails.
 	BuildIndex(
 		ctx context.Context,
 		collectionName string,
 		items []collection_dto.ContentItem,
-		mode search_fb.SearchMode,
+		mode search_dto.SearchMode,
 		config IndexBuildConfig,
 	) ([]byte, error)
 }
 
-// IndexReaderPort defines the contract for reading and querying search indexes.
-// Implementations provide zero-copy access to FlatBuffer-encoded index data.
-type IndexReaderPort interface {
-	// LoadIndex sets up the reader with a FlatBuffer binary blob. The blob should come from
-	// //go:embed or a similar zero-copy source.
+// IndexEncoderPort encodes a completed index in binary form.
+type IndexEncoderPort interface {
+	// EncodeIndex serialises a built search index.
 	//
-	// Takes data ([]byte) which is the FlatBuffer binary data to load.
+	// Takes index (*search_dto.BuiltIndex) which is the built index, with terms sorted by
+	// text, postings sorted by document ID and phonetic mappings sorted by code.
 	//
-	// Returns error when the data cannot be parsed.
-	LoadIndex(data []byte) error
+	// Returns []byte which is the encoded index ready for disk.
+	// Returns error when the index cannot be encoded.
+	EncodeIndex(index *search_dto.BuiltIndex) ([]byte, error)
+}
 
+// IndexReaderPort supports concurrent, read-only queries on a loaded search index.
+type IndexReaderPort interface {
 	// GetTermPostings returns the posting list for a given term.
 	//
 	// Takes term (string) which is the word to look up in the index.
@@ -69,6 +69,28 @@ type IndexReaderPort interface {
 	// Returns error when the lookup fails.
 	// Returns nil for the posting list if the term is not found in the index.
 	GetTermPostings(term string) ([]PostingInfo, float64, error)
+
+	// LookupPosting finds a term in one document without copying the posting list.
+	//
+	// Takes term (string) which is the word to look up in the index.
+	// Takes documentID (uint32) which identifies the document to find.
+	//
+	// Returns PostingInfo which is the document's posting when found.
+	// Returns float64 which is the inverse document frequency of the term, or zero when the
+	// term is not in the index.
+	// Returns bool which is true when the term occurs in the document.
+	// Returns error when the lookup fails.
+	LookupPosting(term string, documentID uint32) (posting PostingInfo, idf float64, found bool, err error)
+
+	// Postings returns a read-only view of a term's posting list.
+	//
+	// Takes term (string) which is the word to look up in the index.
+	//
+	// Returns PostingList which reads the term's postings in document ID order, or nil when
+	// the term is not in the index.
+	// Returns float64 which is the inverse document frequency of the term.
+	// Returns error when the lookup fails.
+	Postings(term string) (PostingList, float64, error)
 
 	// GetDocMetadata returns scoring metadata for a specific document.
 	//
@@ -85,8 +107,8 @@ type IndexReaderPort interface {
 
 	// GetMode returns the search mode this index was built with.
 	//
-	// Returns search_fb.SearchMode which is the mode the index was built with.
-	GetMode() search_fb.SearchMode
+	// Returns search_dto.SearchMode which is the mode the index was built with.
+	GetMode() search_dto.SearchMode
 
 	// GetLanguage returns the language this index was built with.
 	//
@@ -102,14 +124,18 @@ type IndexReaderPort interface {
 	// Returns error when the search fails.
 	FindPhoneticTerms(phoneticCode string) ([]string, error)
 
-	// GetAllTerms returns all terms in the index vocabulary. Used for fuzzy matching
-	// fallback strategies.
+	// Vocabulary iterates over every term in the index in sorted order without copying the
+	// vocabulary.
 	//
-	// Returns []string which contains all terms in the vocabulary.
-	// Returns error when retrieval fails.
+	// Returns iter.Seq[string] which yields each term once.
+	// Returns error when the index is not loaded.
+	Vocabulary() (iter.Seq[string], error)
+
+	// GetIndexParameters returns the settings the index was built with.
 	//
-	// This is NOT zero-copy as it builds a slice of strings.
-	GetAllTerms() ([]string, error)
+	// Returns IndexParametersInformation which holds the stored build settings.
+	// Returns bool which is false when the index does not store its settings.
+	GetIndexParameters() (IndexParametersInformation, bool)
 
 	// FindTermsWithPrefix returns all terms in the index that start with the given prefix.
 	//
@@ -136,7 +162,7 @@ type ScoreResult struct {
 	Score float64
 }
 
-// ScorerPort defines the contract for scoring documents against a query.
+// ScorerPort scores documents against a query and must support concurrent searches.
 type ScorerPort interface {
 	// Score calculates how relevant a document is for the given query terms.
 	//
@@ -156,7 +182,7 @@ type ScorerPort interface {
 	) (ScoreResult, error)
 }
 
-// QueryProcessorPort defines the contract for executing search queries.
+// QueryProcessorPort runs queries and must support concurrent searches on the same index.
 type QueryProcessorPort interface {
 	// Search runs a query against an index and returns ranked results. The results contain
 	// document IDs that can be used to fetch full documents from the collection.
@@ -186,10 +212,6 @@ type IndexBuildConfig struct {
 	// "spanish", "french", "russian", "swedish", "norwegian", and "hungarian".
 	Language string
 
-	// Format specifies the output encoding. Supported values are "flatbuffers" (default, for
-	// production) and "json" (for debugging).
-	Format string
-
 	// SearchableMetadataFields specifies which metadata fields to index for search. The
 	// index builder checks both lowercase and capitalised variants of each field name.
 	//
@@ -214,7 +236,7 @@ type IndexBuildConfig struct {
 	MaxTokenLength int
 
 	// AnalysisMode specifies how text is processed during indexing.
-	AnalysisMode search_fb.SearchMode
+	AnalysisMode search_dto.SearchMode
 
 	// StopWordsEnabled controls whether to filter out stop words; default is true.
 	StopWordsEnabled bool
@@ -232,22 +254,51 @@ type PostingInfo struct {
 	FieldID uint8
 }
 
+// PostingList provides a read-only view of postings sorted by document ID.
+//
+// Concurrent reads are safe. Keep the reader alive while using the list.
+type PostingList interface {
+	// Len returns the number of postings in the list.
+	//
+	// Returns int which is the posting count.
+	Len() int
+
+	// At reads one posting by position.
+	//
+	// An out-of-range index can panic.
+	//
+	// Takes index (int) which is a position in [0, Len()).
+	//
+	// Returns PostingInfo which is the posting at that position.
+	At(index int) PostingInfo
+}
+
 // DocMetadataInfo holds metadata about a document in the search index.
 type DocMetadataInfo struct {
-	// FieldLengths maps field names to their length in characters.
-	FieldLengths map[string]uint32
-
-	// Route is the path used to fetch the collection item.
+	// Route is the URL path of the collection item.
 	Route string
 
-	// DocumentID is the unique identifier for the document.
+	// Slug is the lookup key of the collection item.
+	Slug string
+
+	// DocumentID is the document's position in the index.
 	DocumentID uint32
 
-	// FieldLength is the number of tokens in the document field.
+	// FieldLength is the number of tokens in the document.
 	FieldLength uint32
+}
 
-	// FieldLengthsPacked stores field lengths in a compact binary format.
-	FieldLengthsPacked uint32
+// IndexParametersInformation holds the analysis settings an index was built with, so
+// queries can be analysed the same way.
+type IndexParametersInformation struct {
+	// MinTokenLength is the shortest token, in runes, the index keeps.
+	MinTokenLength int
+
+	// MaxTokenLength is the longest token, in runes, the index keeps.
+	MaxTokenLength int
+
+	// StopWordsEnabled reports whether stop words were removed while indexing.
+	StopWordsEnabled bool
 }
 
 // CorpusStats holds statistics about the full document collection for search scoring.
@@ -315,8 +366,7 @@ func DefaultIndexBuildConfigForLanguage(language string) IndexBuildConfig {
 			"content": DefaultFieldWeightContent,
 			"excerpt": DefaultFieldWeightExcerpt,
 		},
-		AnalysisMode: search_fb.SearchModeFast,
-		Format:       "flatbuffers",
+		AnalysisMode: search_dto.SearchModeFast,
 		SearchableMetadataFields: []string{
 			"title",
 			"description",

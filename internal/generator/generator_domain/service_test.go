@@ -366,7 +366,7 @@ func TestGenerateSearchIndexes(t *testing.T) {
 	}
 }
 
-func TestGenerateI18nFlatBuffer(t *testing.T) {
+func TestGenerateI18nManifest(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
@@ -389,10 +389,10 @@ func TestGenerateI18nFlatBuffer(t *testing.T) {
 			name: "translations are staged as dist/i18n.bin",
 			setup: func(s *generatorService) {
 				s.i18nEmitter = &mockI18nEmitter{
-					EmitI18nFunc: func(context.Context) ([]byte, error) { return []byte("fb"), nil },
+					EmitI18nFunc: func(context.Context) ([]byte, error) { return []byte("i18n"), nil },
 				}
 			},
-			wantFiles: []StagedFile{{Path: "dist/i18n.bin", Content: []byte("fb")}},
+			wantFiles: []StagedFile{{Path: "dist/i18n.bin", Content: []byte("i18n")}},
 		},
 		{
 			name: "error propagates",
@@ -411,7 +411,7 @@ func TestGenerateI18nFlatBuffer(t *testing.T) {
 			t.Parallel()
 			s := newTestService(tc.setup)
 			stage := newGenerationStage(1, "/test")
-			err := s.generateI18nFlatBuffer(ctx, stage)
+			err := s.generateI18nManifest(ctx, stage)
 			if tc.wantErr != "" {
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), tc.wantErr)

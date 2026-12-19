@@ -42,6 +42,7 @@ func newLayout(sc *ServerConfig, moduleName string) sourceset_dto.Layout {
 	layout.Components = deref(sc.Paths.ComponentsSourceDir, layout.Components)
 	layout.Assets = deref(sc.Paths.AssetsSourceDir, layout.Assets)
 	layout.I18n = deref(sc.Paths.I18nSourceDir, layout.I18n)
+	layout.Schemas = deref(sc.Paths.SchemasSourceDir, layout.Schemas)
 	layout.E2E.Dir = deref(sc.Paths.E2ESourceDir, layout.E2E.Dir)
 	layout.E2E.Enabled = deref(sc.Build.E2EMode, false)
 	return layout
@@ -64,6 +65,7 @@ func NewLifecyclePathsConfig(sc *ServerConfig) lifecycle_domain.LifecyclePathsCo
 		PdfsSourceDir:       layout.Pdfs,
 		AssetsSourceDir:     layout.Assets,
 		I18nSourceDir:       layout.I18n,
+		SchemasSourceDir:    layout.Schemas,
 		E2ESourceDir:        layout.E2E.Dir,
 		E2EEnabled:          layout.E2E.Enabled,
 	}

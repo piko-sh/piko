@@ -90,25 +90,31 @@ func TestMaybeAddTemplateOnlyUseDecl_PicksSmallestNonCallMember(t *testing.T) {
 	}
 }
 
-func TestFindPackagePathDefiningType_PicksSmallestPath(t *testing.T) {
+func TestFindPackageDefiningType_PicksSmallestPath(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
-	packages := newAmbiguousModelPackages()
+	packages := packageLookupOf(newAmbiguousModelPackages())
 
 	for range annotatorDeterminismRuns {
-		require.Equal(t, "example.com/a/models", findPackagePathDefiningType(packages, "models", "User"))
+		packagePath, found := packages.FindPackageDefiningType(ctx, "models", "User")
+		require.True(t, found)
+		require.Equal(t, "example.com/a/models", packagePath)
 	}
-	require.Empty(t, findPackagePathDefiningType(packages, "models", "Missing"))
-	require.Empty(t, findPackagePathDefiningType(packages, "absent", "User"))
+	_, found := packages.FindPackageDefiningType(ctx, "models", "Missing")
+	require.False(t, found)
+	_, found = packages.FindPackageDefiningType(ctx, "absent", "User")
+	require.False(t, found)
 }
 
 func TestExtractTypeInfoFromString_AmbiguousAliasIsDeterministic(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	packages := newAmbiguousModelPackages()
 
 	for range annotatorDeterminismRuns {
-		typeInfo := extractTypeInfoFromString("*models.User", "", packages)
+		typeInfo := extractTypeInfoFromString(ctx, "*models.User", "", packageLookupOf(packages))
 
 		require.Equal(t, "User", typeInfo.Name)
 		require.Equal(t, "example.com/a/models", typeInfo.PackagePath, "an exact package name match on the smallest path must win on every run")
@@ -117,6 +123,7 @@ func TestExtractTypeInfoFromString_AmbiguousAliasIsDeterministic(t *testing.T) {
 }
 
 func TestExtractTypeInfoFromString_SuffixMatchUsedWhenNoNameMatches(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	packages := newAmbiguousModelPackages()
@@ -127,7 +134,7 @@ func TestExtractTypeInfoFromString_SuffixMatchUsedWhenNoNameMatches(t *testing.T
 		}
 	}
 
-	typeInfo := extractTypeInfoFromString("models.User", "", packages)
+	typeInfo := extractTypeInfoFromString(ctx, "models.User", "", packageLookupOf(packages))
 
 	require.Equal(t, "example.com/0/models", typeInfo.PackagePath)
 	require.Equal(t, "legacymodels", typeInfo.PackageName)

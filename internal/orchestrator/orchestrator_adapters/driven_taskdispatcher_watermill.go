@@ -30,11 +30,11 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otel/trace/noop"
-	"piko.sh/json"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/orchestrator/orchestrator_domain"
 	clockpkg "piko.sh/piko/wdk/clock"
 	"piko.sh/piko/wdk/goroutine"
+	"piko.sh/safeconv"
 )
 
 const (
@@ -1259,20 +1259,14 @@ func (d *watermillTaskDispatcher) handleTaskEvent(ctx context.Context, event orc
 	return d.handleDelivery(ctx, task, err)
 }
 
-// handleTaskMessage processes binary task references and legacy JSON task events.
+// handleTaskMessage processes a binary task reference.
 //
-// Takes payload ([]byte) which is the message body, valid until the call returns.
+// Malformed messages count as failures and are acknowledged to prevent redelivery.
 //
-// Returns error when the task should be delivered again; malformed messages are
-// acknowledged and counted as failed.
+// Takes payload ([]byte) which holds the message until the call returns.
+//
+// Returns error when the dispatcher should retry delivery.
 func (d *watermillTaskDispatcher) handleTaskMessage(ctx context.Context, payload []byte) error {
-	if len(payload) > 0 && payload[0] == '{' {
-		var event orchestrator_domain.Event
-		if err := json.Unmarshal(payload, &event); err != nil {
-			return d.handleDelivery(ctx, nil, fmt.Errorf("decoding task event: %w", err))
-		}
-		return d.handleTaskEvent(ctx, event, 0)
-	}
 	ref, err := orchestrator_domain.DecodeTaskRef(payload)
 	if err != nil {
 		return d.handleDelivery(ctx, nil, err)
@@ -1465,17 +1459,13 @@ func (d *watermillTaskDispatcher) taskFromPayload(ctx context.Context, payload m
 	return task, nil
 }
 
-// parseTaskPriorityField reads the priority a task reference carries. A message from an
-// older release carries it inside its config instead, which parseTaskConfigField reads.
+// parseTaskPriorityField overrides the configured priority for an integer priority field.
 //
 // Takes payload (map[string]any) which contains the message fields.
 // Takes task (*orchestrator_domain.Task) which receives the priority.
 func parseTaskPriorityField(payload map[string]any, task *orchestrator_domain.Task) {
-	switch priority := payload[payloadKeyPriority].(type) {
-	case int:
+	if priority, ok := payloadInt(payload, payloadKeyPriority); ok {
 		task.Config.Priority = orchestrator_domain.TaskPriority(priority)
-	case float64:
-		task.Config.Priority = orchestrator_domain.TaskPriority(int(priority))
 	}
 }
 
@@ -1493,20 +1483,23 @@ func (d *watermillTaskDispatcher) parseTaskConfigField(payload map[string]any, t
 	}
 }
 
-// parseTaskConfig decodes a JSON map using TaskConfig's JSON field tags.
+// parseTaskConfig reads the timeout, retry limit and priority from a task message.
 //
-// Takes configMap (map[string]any) which contains the raw task configuration.
+// Takes configMap (map[string]any) which supplies integer settings and a timeout in
+// nanoseconds.
 //
-// Returns orchestrator_domain.TaskConfig which holds the parsed settings, or the zero
-// config when the map cannot be decoded.
+// Returns orchestrator_domain.TaskConfig which leaves each missing or non-integer
+// setting at zero.
 func (*watermillTaskDispatcher) parseTaskConfig(configMap map[string]any) orchestrator_domain.TaskConfig {
 	var config orchestrator_domain.TaskConfig
-	raw, err := json.Marshal(configMap)
-	if err != nil {
-		return orchestrator_domain.TaskConfig{}
+	if timeout, ok := payloadInt(configMap, "timeout"); ok {
+		config.Timeout = time.Duration(timeout)
 	}
-	if err := json.Unmarshal(raw, &config); err != nil {
-		return orchestrator_domain.TaskConfig{}
+	if maxRetries, ok := payloadInt(configMap, "max_retries"); ok {
+		config.MaxRetries = maxRetries
+	}
+	if priority, ok := payloadInt(configMap, payloadKeyPriority); ok {
+		config.Priority = orchestrator_domain.TaskPriority(priority)
 	}
 	return config
 }
@@ -1596,6 +1589,24 @@ func payloadString(payload map[string]any, key string) string {
 	return ""
 }
 
+// payloadInt reads an int or int64 from a task message.
+//
+// Takes payload (map[string]any) which contains the message fields.
+// Takes key (string) which names the field to read.
+//
+// Returns int which is the number clamped to the range of int, or zero on failure.
+// Returns bool which reports whether the field held an int or int64.
+func payloadInt(payload map[string]any, key string) (int, bool) {
+	switch value := payload[key].(type) {
+	case int:
+		return value, true
+	case int64:
+		return safeconv.Int64ToInt(value), true
+	default:
+		return 0, false
+	}
+}
+
 // payloadMap extracts a map value from a payload map.
 //
 // Takes payload (map[string]any) which is the source map to extract from.
@@ -1668,16 +1679,12 @@ func parseTaskStatusField(payload map[string]any, task *orchestrator_domain.Task
 	}
 }
 
-// parseTaskAttemptField parses the attempt field from payload into task.
+// parseTaskAttemptField sets the attempt number from an int or int64 field.
 //
-// Takes payload (map[string]any) which contains the raw task data.
-// Takes task (*orchestrator_domain.Task) which receives the parsed attempt value.
+// Takes payload (map[string]any) which contains the message fields.
+// Takes task (*orchestrator_domain.Task) which receives the attempt number.
 func parseTaskAttemptField(payload map[string]any, task *orchestrator_domain.Task) {
-	if attempt, ok := payload[attributeKeyAttempt].(int); ok {
+	if attempt, ok := payloadInt(payload, attributeKeyAttempt); ok {
 		task.Attempt = attempt
-		return
-	}
-	if attempt, ok := payload[attributeKeyAttempt].(float64); ok {
-		task.Attempt = int(attempt)
 	}
 }

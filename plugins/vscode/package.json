@@ -1,7 +1,7 @@
 {
   "name": "piko",
   "displayName": "Piko Language Support",
-  "description": "Language support for Piko single-file components (.pk and .pkc): template intelligence, Go script blocks through gopls, and TypeScript client scripts",
+  "description": "Language support for Piko single-file components (.pk and .pkc): template intelligence, Go script blocks through gopls, TypeScript client scripts, and Periwinkle schema (.pwk) diagnostics",
   "version": "0.0.0",
   "publisher": "politepixels",
   "license": "Apache-2.0",
@@ -25,12 +25,15 @@
     "piko",
     "pk",
     "pkc",
+    "periwinkle",
+    "pwk",
     "template",
     "go",
     "lsp"
   ],
   "activationEvents": [
-    "onLanguage:piko"
+    "onLanguage:piko",
+    "onLanguage:periwinkle"
   ],
   "capabilities": {
     "untrustedWorkspaces": {
@@ -68,6 +71,17 @@
           "light": "./icons/piko.svg",
           "dark": "./icons/piko.svg"
         }
+      },
+      {
+        "id": "periwinkle",
+        "aliases": [
+          "Periwinkle",
+          "PWK"
+        ],
+        "extensions": [
+          ".pwk"
+        ],
+        "configuration": "./periwinkle-language-configuration.json"
       }
     ],
     "grammars": [
@@ -90,6 +104,11 @@
         "injectTo": [
           "source.piko"
         ]
+      },
+      {
+        "language": "periwinkle",
+        "scopeName": "source.periwinkle",
+        "path": "./syntaxes/periwinkle.tmLanguage.json"
       }
     ],
     "breakpoints": [
@@ -300,7 +319,7 @@
     "release": "cd ../.. && make plugin-vscode-build",
     "release:install": "cd ../.. && make plugin-vscode-install",
     "release:clean": "cd ../.. && make plugin-vscode-clean",
-    "test:grammar": "vscode-tmgrammar-test -g test/grammar/stubs/html.tmLanguage.json -g test/grammar/stubs/go.tmLanguage.json -g test/grammar/stubs/ts.tmLanguage.json -g test/grammar/stubs/js.tmLanguage.json -g test/grammar/stubs/css.tmLanguage.json -g test/grammar/stubs/json.tmLanguage.json -g test/grammar/stubs/yaml.tmLanguage.json \"test/grammar/**/*.test.pk\""
+    "test:grammar": "vscode-tmgrammar-test -g test/grammar/stubs/html.tmLanguage.json -g test/grammar/stubs/go.tmLanguage.json -g test/grammar/stubs/ts.tmLanguage.json -g test/grammar/stubs/js.tmLanguage.json -g test/grammar/stubs/css.tmLanguage.json -g test/grammar/stubs/json.tmLanguage.json -g test/grammar/stubs/yaml.tmLanguage.json \"test/grammar/**/*.test.pk\" \"test/grammar/**/*.test.pwk\""
   },
   "dependencies": {
     "vscode-languageclient": "^11.0.0"

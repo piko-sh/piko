@@ -653,8 +653,8 @@ func TestFindBestCompressedVariant_ReturnsBrotli_WhenAccepted(t *testing.T) {
 	artefact := &registry_dto.ArtefactMeta{
 		ActualVariants: []registry_dto.Variant{
 			{VariantID: "source"},
-			{VariantID: "source_br"},
-			{VariantID: "source_gzip"},
+			{VariantID: "source_br", MetadataTags: registry_dto.TagsFromMap(map[string]string{"contentEncoding": "br"})},
+			{VariantID: "source_gzip", MetadataTags: registry_dto.TagsFromMap(map[string]string{"contentEncoding": "gzip"})},
 		},
 	}
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
@@ -672,8 +672,8 @@ func TestFindBestCompressedVariant_ReturnsGzip_WhenOnlyGzipAccepted(t *testing.T
 	artefact := &registry_dto.ArtefactMeta{
 		ActualVariants: []registry_dto.Variant{
 			{VariantID: "source"},
-			{VariantID: "source_br"},
-			{VariantID: "source_gzip"},
+			{VariantID: "source_br", MetadataTags: registry_dto.TagsFromMap(map[string]string{"contentEncoding": "br"})},
+			{VariantID: "source_gzip", MetadataTags: registry_dto.TagsFromMap(map[string]string{"contentEncoding": "gzip"})},
 		},
 	}
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
@@ -1357,7 +1357,7 @@ func TestSelectStaticVariant_WithCompression_ReturnsBestCompressed(t *testing.T)
 	artefact := &registry_dto.ArtefactMeta{
 		ActualVariants: []registry_dto.Variant{
 			{VariantID: "source"},
-			{VariantID: "source_br"},
+			{VariantID: "source_br", MetadataTags: registry_dto.TagsFromMap(map[string]string{"contentEncoding": "br"})},
 		},
 	}
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)

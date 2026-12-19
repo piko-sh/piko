@@ -204,7 +204,7 @@ func setupTestEnvironment(t *testing.T, tc testCase) (*annotator_dto.VirtualModu
 		inspector_dto.Config{BaseDir: absSrcPath, ModuleName: resolver.GetModuleName()},
 		inspector_domain.WithProvider(inspector_adapters.NewInMemoryProvider(nil)),
 	)
-	prepared, err := manager.PrepareForBuild(t.Context(), inspector_dto.TypeBuildRequest{Config: inspector_dto.Config{BaseDir: absSrcPath, ModuleName: resolver.GetModuleName()}, Overlay: virtualModule.SourceOverlay})
+	prepared, err := manager.PrepareForBuild(t.Context(), &inspector_dto.TypeBuildRequest{Config: inspector_dto.Config{BaseDir: absSrcPath, ModuleName: resolver.GetModuleName()}, Overlay: virtualModule.SourceOverlay})
 	require.NoError(t, err, "TypeInspectorManager failed to build from virtualised module")
 
 	inspector := prepared.Querier()

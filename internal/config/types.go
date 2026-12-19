@@ -55,6 +55,9 @@ type PathsConfig struct {
 	// I18nSourceDir is the directory containing locale and translation JSON files.
 	I18nSourceDir *string `json:"i18nSourceDir" yaml:"i18nSourceDir" default:"locales" env:"PIKO_I18N_SOURCE_DIR" flag:"i18nSourceDir" usage:"Directory containing locale/translation files."`
 
+	// SchemasSourceDir locates Periwinkle schema files relative to BaseDir.
+	SchemasSourceDir *string `json:"schemasSourceDir" yaml:"schemasSourceDir" default:"schemas" env:"PIKO_SCHEMAS_SOURCE_DIR" flag:"schemasDir" usage:"Directory for Periwinkle schema (.pwk) files."`
+
 	// BaseServePath is the URL path prefix for serving pages.
 	BaseServePath *string `json:"baseServePath" yaml:"baseServePath" default:"" env:"PIKO_BASE_SERVE_PATH" flag:"baseServePath" usage:"URL path prefix for serving pages."`
 
@@ -152,6 +155,93 @@ type BuildModeConfig struct {
 	// read back. Larger files are treated as cache misses.
 	TypeCacheMaxFileBytes *int64 `json:"typeCacheMaxFileBytes" yaml:"typeCacheMaxFileBytes" default:"268435456" env:"PIKO_TYPE_CACHE_MAX_FILE_BYTES" flag:"typeCacheMaxFileBytes" usage:"Maximum bytes of one persisted Go type cache file read back."`
 
+	// TypeCacheCompression compresses the type data in persisted Go type cache files.
+	// Compressed and plain files are read either way.
+	TypeCacheCompression *bool `json:"typeCacheCompression" yaml:"typeCacheCompression" default:"true" env:"PIKO_TYPE_CACHE_COMPRESSION" flag:"typeCacheCompression" usage:"Compress persisted Go type cache files."`
+
+	// ASTCacheMaxFrameBytes limits the size in bytes of one persisted template AST cache
+	// frame, both when writing and when reading.
+	ASTCacheMaxFrameBytes *int64 `json:"astCacheMaxFrameBytes" yaml:"astCacheMaxFrameBytes" default:"268435456" env:"PIKO_AST_CACHE_MAX_FRAME_BYTES" flag:"astCacheMaxFrameBytes" usage:"Maximum bytes of one persisted template AST cache frame."`
+
+	// ASTCacheMaxPruneEntries limits startup checks for stale temporary files.
+	// Directories and current cache files do not count towards the limit.
+	ASTCacheMaxPruneEntries *int `json:"astCacheMaxPruneEntries" yaml:"astCacheMaxPruneEntries" default:"100000" env:"PIKO_AST_CACHE_MAX_PRUNE_ENTRIES" flag:"astCacheMaxPruneEntries" usage:"Maximum stale entries visited by the template AST cache startup prune."`
+
+	// ASTCacheCompression compresses persisted template AST cache frames.
+	ASTCacheCompression *bool `json:"astCacheCompression" yaml:"astCacheCompression" default:"true" env:"PIKO_AST_CACHE_COMPRESSION" flag:"astCacheCompression" usage:"Compress persisted template AST cache frames."`
+
+	// SearchIndexMaxBytes limits the size in bytes of one search index the server reads.
+	SearchIndexMaxBytes *int64 `json:"searchIndexMaxBytes" yaml:"searchIndexMaxBytes" default:"536870912" env:"PIKO_SEARCH_INDEX_MAX_BYTES" flag:"searchIndexMaxBytes" usage:"Maximum bytes of one search index."`
+
+	// SearchIndexMaxRecords limits the combined count of records and posting entries in one
+	// search index.
+	SearchIndexMaxRecords *int64 `json:"searchIndexMaxRecords" yaml:"searchIndexMaxRecords" default:"64000000" env:"PIKO_SEARCH_INDEX_MAX_RECORDS" flag:"searchIndexMaxRecords" usage:"Maximum records and posting entries in one search index."`
+
+	// SearchIndexMaxStrings limits the number of strings in one search index.
+	SearchIndexMaxStrings *int `json:"searchIndexMaxStrings" yaml:"searchIndexMaxStrings" default:"16000000" env:"PIKO_SEARCH_INDEX_MAX_STRINGS" flag:"searchIndexMaxStrings" usage:"Maximum strings in one search index."`
+
+	// SearchMaxPrefixTerms limits how many terms one prefix lookup returns.
+	SearchMaxPrefixTerms *int `json:"searchMaxPrefixTerms" yaml:"searchMaxPrefixTerms" default:"1000" env:"PIKO_SEARCH_MAX_PREFIX_TERMS" flag:"searchMaxPrefixTerms" usage:"Maximum terms returned by one search prefix lookup."`
+
+	// SearchMaxQueryBytes limits the length in bytes of one search query.
+	SearchMaxQueryBytes *int `json:"searchMaxQueryBytes" yaml:"searchMaxQueryBytes" default:"4096" env:"PIKO_SEARCH_MAX_QUERY_BYTES" flag:"searchMaxQueryBytes" usage:"Maximum bytes of one search query."`
+
+	// SearchMaxQueryTerms limits how many analysed terms one search query may contain.
+	SearchMaxQueryTerms *int `json:"searchMaxQueryTerms" yaml:"searchMaxQueryTerms" default:"64" env:"PIKO_SEARCH_MAX_QUERY_TERMS" flag:"searchMaxQueryTerms" usage:"Maximum analysed terms in one search query."`
+
+	// CollectionMaxBytes limits the size in bytes of one static collection blob.
+	CollectionMaxBytes *int64 `json:"collectionMaxBytes" yaml:"collectionMaxBytes" default:"1073741824" env:"PIKO_COLLECTION_MAX_BYTES" flag:"collectionMaxBytes" usage:"Maximum bytes of one static collection blob."`
+
+	// CollectionMaxItems limits the number of items in one static collection.
+	CollectionMaxItems *int `json:"collectionMaxItems" yaml:"collectionMaxItems" default:"100000" env:"PIKO_COLLECTION_MAX_ITEMS" flag:"collectionMaxItems" usage:"Maximum items in one static collection."`
+
+	// TaskDataMaxBytes limits the encoded size in bytes of one stored task payload or
+	// result.
+	TaskDataMaxBytes *int64 `json:"taskDataMaxBytes" yaml:"taskDataMaxBytes" default:"67108864" env:"PIKO_TASK_DATA_MAX_BYTES" flag:"taskDataMaxBytes" usage:"Maximum bytes of one stored task payload or result."`
+
+	// TaskConfigMaxBytes limits the encoded size in bytes of one stored task config.
+	TaskConfigMaxBytes *int64 `json:"taskConfigMaxBytes" yaml:"taskConfigMaxBytes" default:"4096" env:"PIKO_TASK_CONFIG_MAX_BYTES" flag:"taskConfigMaxBytes" usage:"Maximum bytes of one stored task config."`
+
+	// TaskDataMaxDepth limits how deeply a stored task payload or result may nest.
+	TaskDataMaxDepth *int `json:"taskDataMaxDepth" yaml:"taskDataMaxDepth" default:"128" env:"PIKO_TASK_DATA_MAX_DEPTH" flag:"taskDataMaxDepth" usage:"Maximum nesting depth of a stored task payload or result."`
+
+	// TaskDataMaxValues limits the number of values in a stored task payload or result.
+	TaskDataMaxValues *int `json:"taskDataMaxValues" yaml:"taskDataMaxValues" default:"1048576" env:"PIKO_TASK_DATA_MAX_VALUES" flag:"taskDataMaxValues" usage:"Maximum values in a stored task payload or result."`
+
+	// PersistenceMaxRecordBytes limits one artefact or task record in the embedded
+	// persistence log.
+	PersistenceMaxRecordBytes *int64 `json:"persistenceMaxRecordBytes" yaml:"persistenceMaxRecordBytes" default:"67108864" env:"PIKO_PERSISTENCE_MAX_RECORD_BYTES" flag:"persistenceMaxRecordBytes" usage:"Maximum bytes of one record in the embedded persistence log."`
+
+	// RegistryMetadataMaxBytes limits one stored artefact metadata or profile settings frame
+	// in the registry.
+	RegistryMetadataMaxBytes *int64 `json:"registryMetadataMaxBytes" yaml:"registryMetadataMaxBytes" default:"67108864" env:"PIKO_REGISTRY_METADATA_MAX_BYTES" flag:"registryMetadataMaxBytes" usage:"Maximum bytes of one stored registry artefact metadata or profile settings frame."`
+
+	// StorageObjectMetadataMaxBytes limits the metadata sidecar kept beside one stored
+	// object.
+	StorageObjectMetadataMaxBytes *int64 `json:"storageObjectMetadataMaxBytes" yaml:"storageObjectMetadataMaxBytes" default:"1048576" env:"PIKO_STORAGE_OBJECT_METADATA_MAX_BYTES" flag:"storageObjectMetadataMaxBytes" usage:"Maximum bytes of the metadata sidecar of one stored object."`
+
+	// StorageTransformerChainMaxBytes limits the encoded list of transformers recorded in
+	// the metadata of one stored object.
+	StorageTransformerChainMaxBytes *int64 `json:"storageTransformerChainMaxBytes" yaml:"storageTransformerChainMaxBytes" default:"16384" env:"PIKO_STORAGE_TRANSFORMER_CHAIN_MAX_BYTES" flag:"storageTransformerChainMaxBytes" usage:"Maximum bytes of the transformer list recorded for one stored object."`
+
+	// AnnotationCacheCompression compresses persisted annotation cache entries.
+	AnnotationCacheCompression *bool `json:"annotationCacheCompression" yaml:"annotationCacheCompression" default:"true" env:"PIKO_ANNOTATION_CACHE_COMPRESSION" flag:"annotationCacheCompression" usage:"Compress persisted annotation cache entries."`
+
+	// AnnotationCacheMaxStringBytes limits one string inside a persisted annotation cache
+	// entry. Zero keeps the default, which places no limit below the entry size.
+	AnnotationCacheMaxStringBytes *int `json:"annotationCacheMaxStringBytes" yaml:"annotationCacheMaxStringBytes" default:"0" env:"PIKO_ANNOTATION_CACHE_MAX_STRING_BYTES" flag:"annotationCacheMaxStringBytes" usage:"Maximum bytes of one string in a persisted annotation cache entry; zero keeps the default."`
+
+	// AnnotationCacheMaxDepth limits how deeply a persisted annotation cache entry may nest.
+	// Zero keeps the default.
+	AnnotationCacheMaxDepth *int `json:"annotationCacheMaxDepth" yaml:"annotationCacheMaxDepth" default:"0" env:"PIKO_ANNOTATION_CACHE_MAX_DEPTH" flag:"annotationCacheMaxDepth" usage:"Maximum nesting depth of a persisted annotation cache entry; zero keeps the default."`
+
+	// I18nManifestMaxBytes limits the size in bytes of the binary i18n manifest the server
+	// reads.
+	I18nManifestMaxBytes *int64 `json:"i18nManifestMaxBytes" yaml:"i18nManifestMaxBytes" default:"67108864" env:"PIKO_I18N_MANIFEST_MAX_BYTES" flag:"i18nManifestMaxBytes" usage:"Maximum bytes of the binary i18n manifest."`
+
+	// I18nJSONFileMaxBytes limits the size in bytes of one JSON translation file.
+	I18nJSONFileMaxBytes *int64 `json:"i18nJSONFileMaxBytes" yaml:"i18nJSONFileMaxBytes" default:"16777216" env:"PIKO_I18N_JSON_FILE_MAX_BYTES" flag:"i18nJSONFileMaxBytes" usage:"Maximum bytes of one JSON translation file."`
+
 	// TypeExportCacheDirectory is the directory the Go package loader keeps dependency
 	// export data in, reused across builds and processes. Empty selects piko/exportdata
 	// under the user cache directory.
@@ -168,6 +258,10 @@ type BuildModeConfig struct {
 	// TypeLoadMaxGoListOutputBytes limits the JSON one go list run may write while loading
 	// Go packages. A larger listing fails the load.
 	TypeLoadMaxGoListOutputBytes *int `json:"typeLoadMaxGoListOutputBytes" yaml:"typeLoadMaxGoListOutputBytes" default:"1073741824" env:"PIKO_TYPE_LOAD_MAX_GO_LIST_OUTPUT_BYTES" flag:"typeLoadMaxGoListOutputBytes" usage:"Maximum bytes of JSON one go list run may write."`
+
+	// TypeLoadMaxExportEntryBytes limits the export data of one cached dependency package. A
+	// larger entry is not cached, and the package is checked from source instead.
+	TypeLoadMaxExportEntryBytes *int64 `json:"typeLoadMaxExportEntryBytes" yaml:"typeLoadMaxExportEntryBytes" default:"268435456" env:"PIKO_TYPE_LOAD_MAX_EXPORT_ENTRY_BYTES" flag:"typeLoadMaxExportEntryBytes" usage:"Maximum bytes of cached export data for one Go dependency package."`
 
 	// TypeLoadWorkers limits the goroutines that load Go packages concurrently for type
 	// inspection.

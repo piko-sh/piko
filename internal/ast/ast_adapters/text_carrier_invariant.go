@@ -43,8 +43,8 @@ func checkSingleTextCarrier(node *ast_domain.TemplateNode) error {
 	}
 	if carriers > 1 {
 		return fmt.Errorf(
-			"node type %d %q carries text in %d fields at once; TextContent, RichText and "+
-				"TextContentWriter are mutually exclusive", node.NodeType, node.TagName, carriers)
+			"%w: node type %d %q carries text in %d fields at once; TextContent, RichText and "+
+				"TextContentWriter are mutually exclusive", errCorruptAST, node.NodeType, node.TagName, carriers)
 	}
 	return nil
 }

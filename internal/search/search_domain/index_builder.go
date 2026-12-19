@@ -21,20 +21,17 @@ package search_domain
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
 	"slices"
 	"strings"
 
-	flatbuffers "github.com/google/flatbuffers/go"
-	"piko.sh/json"
 	"piko.sh/piko/internal/collection/collection_dto"
-	"piko.sh/piko/internal/fbs"
 	"piko.sh/piko/internal/linguistics/linguistics_domain"
+	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/search/search_dto"
-	"piko.sh/piko/internal/search/search_schema"
-	search_fb "piko.sh/piko/internal/search/search_schema/search_schema_gen"
 	"piko.sh/safeconv"
 )
 
@@ -43,37 +40,54 @@ const (
 	// frequency ratio so rare and common terms stay finite.
 	idfSmoothing = 0.5
 
-	// initialIndexBuilderBytes is the starting capacity of the FlatBuffer builder used to
-	// encode a search index.
-	initialIndexBuilderBytes = 1024 * 1024
+	// maxSkippedDocumentExamples bounds the number of skipped document routes logged after a
+	// build.
+	maxSkippedDocumentExamples = 5
 )
 
-// IndexBuilder creates search indexes from collection items.
-//
-// Concurrent BuildIndex calls use separate analysers.
-type IndexBuilder struct{}
+var (
+	// errNoIndexEncoder reports an attempt to encode an index without an encoder.
+	errNoIndexEncoder = errors.New("index builder has no binary index encoder")
 
-// NewIndexBuilder creates a new index builder.
+	// errNoSearchableText is returned when a content item has no text to index.
+	errNoSearchableText = errors.New("no searchable text found")
+)
+
+// IndexBuilder builds search indexes from collection items.
+//
+// BuildIndex supports concurrent calls when the supplied encoder does.
+type IndexBuilder struct {
+	// encoder writes the binary index.
+	encoder IndexEncoderPort
+}
+
+// NewIndexBuilder creates an index builder backed by a binary encoder.
+//
+// Takes encoder (IndexEncoderPort) which writes binary indexes.
 //
 // Returns *IndexBuilder which is ready for use.
-func NewIndexBuilder() *IndexBuilder {
-	return &IndexBuilder{}
+func NewIndexBuilder(encoder IndexEncoderPort) *IndexBuilder {
+	return &IndexBuilder{encoder: encoder}
 }
 
 // BuildIndex constructs a search index from collection items.
 //
+// Items keep their positions as document IDs even when they have no searchable text.
+// If config.Language is empty, the first item's metadata selects the language with
+// English as the fallback.
+//
 // Takes collectionName (string) which identifies the collection being indexed.
 // Takes items ([]collection_dto.ContentItem) which provides the content to index.
-// Takes mode (search_fb.SearchMode) which specifies the search mode to use.
+// Takes mode (search_dto.SearchMode) which specifies the search mode to use.
 // Takes config (IndexBuildConfig) which controls indexing behaviour.
 //
 // Returns []byte which contains the serialised index data.
-// Returns error when building or serialising the index fails.
+// Returns error when indexing detects cancellation or the index cannot be encoded.
 func (ib *IndexBuilder) BuildIndex(
 	ctx context.Context,
 	collectionName string,
 	items []collection_dto.ContentItem,
-	mode search_fb.SearchMode,
+	mode search_dto.SearchMode,
 	config IndexBuildConfig,
 ) ([]byte, error) {
 	if config.Language == "" {
@@ -85,49 +99,43 @@ func (ib *IndexBuilder) BuildIndex(
 	stemmer := linguistics_domain.CreateStemmer(config.Language)
 	analyser := linguistics_domain.NewAnalyser(analysisConfig, linguistics_domain.WithStemmer(stemmer))
 
-	index, docMeta, err := ib.buildInvertedIndex(ctx, items, config, analyser)
+	index, docMeta, skipped, err := ib.buildInvertedIndex(ctx, items, analyser)
 	if err != nil {
 		return nil, fmt.Errorf("building inverted index: %w", err)
 	}
+	reportSkippedDocuments(ctx, collectionName, skipped)
 
 	corpusStats := ib.calculateCorpusStats(docMeta)
 
 	ib.calculateIDF(index, corpusStats.TotalDocuments)
 
+	termTexts := sortedTermKeys(index)
+
 	var phoneticMap map[string][]uint32
-	if mode == search_fb.SearchModeSmart {
-		phoneticMap = ib.buildPhoneticMap(index)
+	if mode == search_dto.SearchModeSmart {
+		phoneticMap = ib.buildPhoneticMap(index, termTexts)
 	}
 
-	var data []byte
-
-	if config.Format == "json" {
-		data, err = ib.encodeIndexToJSON(
-			collectionName,
-			mode,
-			index,
-			docMeta,
-			phoneticMap,
-			corpusStats,
-			config,
-		)
-	} else {
-		data, err = ib.encodeIndex(
-			collectionName,
-			mode,
-			index,
-			docMeta,
-			phoneticMap,
-			corpusStats,
-			config,
-		)
-	}
-
+	built := buildIndexDTO(collectionName, mode, indexTerms{byText: index, sorted: termTexts}, docMeta, phoneticMap, corpusStats, config)
+	data, err := ib.encodeIndex(&built)
 	if err != nil {
 		return nil, fmt.Errorf("encoding index: %w", err)
 	}
 
 	return data, nil
+}
+
+// encodeIndex serialises a built index with the builder's encoder.
+//
+// Takes built (*search_dto.BuiltIndex) which is the built index.
+//
+// Returns []byte which contains the encoded index.
+// Returns error when the builder has no encoder or the encoder fails.
+func (ib *IndexBuilder) encodeIndex(built *search_dto.BuiltIndex) ([]byte, error) {
+	if ib.encoder == nil {
+		return nil, errNoIndexEncoder
+	}
+	return ib.encoder.EncodeIndex(built)
 }
 
 // detectLanguage finds the language from content items.
@@ -161,14 +169,13 @@ func (*IndexBuilder) detectLanguage(items []collection_dto.ContentItem) string {
 	return LanguageEnglish
 }
 
-// createAnalysisConfig creates a text analysis configuration based on search mode.
+// createAnalysisConfig selects text analysis settings for the requested search mode.
 //
-// Takes mode (search_fb.SearchMode) which specifies the search mode for analysis.
+// Takes mode (search_dto.SearchMode) which specifies the search mode for analysis.
 // Takes config (IndexBuildConfig) which provides language and token settings.
 //
-// Returns linguistics_domain.AnalyserConfig which is the configured analyser ready for
-// use.
-func (*IndexBuilder) createAnalysisConfig(mode search_fb.SearchMode, config IndexBuildConfig) linguistics_domain.AnalyserConfig {
+// Returns linguistics_domain.AnalyserConfig which controls tokenisation and filtering.
+func (*IndexBuilder) createAnalysisConfig(mode search_dto.SearchMode, config IndexBuildConfig) linguistics_domain.AnalyserConfig {
 	return createAnalyserConfigFromSearchConfig(
 		mode,
 		config.Language,
@@ -216,81 +223,117 @@ type docMetadata struct {
 	// route is the URL path to access this document's page.
 	route string
 
-	// documentID is the unique document identifier used for serialisation.
+	// slug is the lookup key of the document's collection item.
+	slug string
+
+	// documentID is the document's position in the index.
 	documentID uint32
 
 	// fieldLength is the total number of tokens across all fields in this document.
 	fieldLength uint32
-
-	// fieldLengthsPacked stores field lengths as a packed uint32 for serialisation.
-	fieldLengthsPacked uint32
 }
 
-// buildInvertedIndex processes all items and builds the inverted index structure.
+// indexTerms holds the built terms together with their texts in sorted order.
+type indexTerms struct {
+	// byText maps each term text to its data.
+	byText map[string]*termInfo
+
+	// sorted lists the term texts in lexical order.
+	sorted []string
+}
+
+// skippedDocuments records the documents that had no searchable text.
+type skippedDocuments struct {
+	// examples holds the routes of the first skipped documents.
+	examples []string
+
+	// count is the number of skipped documents.
+	count int
+}
+
+// record notes one skipped document, keeping its route as an example while there is room.
+//
+// Takes route (string) which is the skipped document's route.
+func (s *skippedDocuments) record(route string) {
+	s.count++
+	if len(s.examples) < maxSkippedDocumentExamples {
+		s.examples = append(s.examples, route)
+	}
+}
+
+// buildInvertedIndex maps terms to the documents that contain them.
+//
+// Every item keeps its position as its document ID. An item without searchable text is
+// indexed with no terms and reported in the returned skippedDocuments.
 //
 // Takes items ([]collection_dto.ContentItem) which contains the documents to index.
-// Takes config (IndexBuildConfig) which specifies tokenisation and field settings.
 // Takes analyser (linguistics_domain.AnalyserPort) which provides text analysis for
 // tokenisation.
 //
 // Returns map[string]*termInfo which maps terms to their frequency data.
 // Returns []docMetadata which contains metadata for each indexed document.
+// Returns skippedDocuments which records the items without searchable text.
 // Returns error when the context is cancelled.
 func (ib *IndexBuilder) buildInvertedIndex(
 	ctx context.Context,
 	items []collection_dto.ContentItem,
-	config IndexBuildConfig,
 	analyser linguistics_domain.AnalyserPort,
-) (map[string]*termInfo, []docMetadata, error) {
+) (map[string]*termInfo, []docMetadata, skippedDocuments, error) {
 	index := make(map[string]*termInfo)
 	docMeta := make([]docMetadata, len(items))
+	var skipped skippedDocuments
 
 	for documentID := range items {
-		select {
-		case <-ctx.Done():
-			return nil, nil, ctx.Err()
-		default:
+		if ctx.Err() != nil {
+			return nil, nil, skippedDocuments{}, context.Cause(ctx)
 		}
 
-		ib.processDocument(documentID, items[documentID], config, index, docMeta, analyser)
+		if err := ib.processDocument(documentID, &items[documentID], index, docMeta, analyser); err != nil {
+			skipped.record(items[documentID].URL)
+		}
 	}
 
-	return index, docMeta, nil
+	return index, docMeta, skipped, nil
 }
 
 // processDocument prepares a single document for the search index.
 //
+// The document's metadata is recorded even when it has no searchable text, so its
+// document ID always matches its position.
+//
 // Takes documentID (int) which is the unique number for this document.
-// Takes item (collection_dto.ContentItem) which holds the document content.
-// Takes _ (IndexBuildConfig) which is reserved for future use.
+// Takes item (*collection_dto.ContentItem) which holds the document content.
 // Takes index (map[string]*termInfo) which stores the term data being built.
 // Takes docMeta ([]docMetadata) which stores details about each document.
 // Takes analyser (linguistics_domain.AnalyserPort) which tokenises the document text.
+//
+// Returns error which wraps errNoSearchableText when the item has no text to index.
 func (ib *IndexBuilder) processDocument(
 	documentID int,
-	item collection_dto.ContentItem,
-	_ IndexBuildConfig,
+	item *collection_dto.ContentItem,
 	index map[string]*termInfo,
 	docMeta []docMetadata,
 	analyser linguistics_domain.AnalyserPort,
-) {
+) error {
+	docMeta[documentID] = docMetadata{
+		documentID:  safeconv.IntToUint32(documentID),
+		route:       item.URL,
+		slug:        item.Slug,
+		fieldLength: 0,
+	}
+
 	fields, err := ib.extractSearchableFields(item)
 	if err != nil {
-		return
+		return err
 	}
 
 	totalTokens, termCounts := ib.processDocumentFields(documentID, fields, index, analyser)
-
-	docMeta[documentID] = docMetadata{
-		documentID:         safeconv.IntToUint32(documentID),
-		fieldLength:        totalTokens,
-		fieldLengthsPacked: 0,
-		route:              item.URL,
-	}
+	docMeta[documentID].fieldLength = totalTokens
 
 	for termKey, posting := range termCounts {
 		index[termKey].postings[safeconv.IntToUint32(documentID)] = posting
 	}
+	return nil
 }
 
 // processDocumentFields processes all fields for a document.
@@ -342,7 +385,9 @@ func (ib *IndexBuilder) processToken(
 	termKey, originalForm, phoneticForm := ib.extractTokenKey(token, analyser)
 
 	if existingPosting, exists := termCounts[termKey]; exists {
-		existingPosting.termFrequency++
+		if existingPosting.termFrequency < math.MaxUint16 {
+			existingPosting.termFrequency++
+		}
 		return
 	}
 	termCounts[termKey] = &posting{
@@ -393,15 +438,16 @@ func (*IndexBuilder) updateGlobalIndex(
 	}
 }
 
-// extractSearchableFields extracts field-tagged text segments from a content item for
-// indexing.
+// extractSearchableFields selects the title, body and excerpt for indexing.
 //
-// Takes item (collection_dto.ContentItem) which is the content to extract searchable
-// fields from.
+// Plain content takes precedence over Markdown, and a description takes precedence
+// over an excerpt.
+//
+// Takes item (*collection_dto.ContentItem) which supplies the content and metadata.
 //
 // Returns []fieldText which contains text segments with their source field IDs.
-// Returns error when no searchable text is found in the item.
-func (ib *IndexBuilder) extractSearchableFields(item collection_dto.ContentItem) ([]fieldText, error) {
+// Returns error which wraps errNoSearchableText when the item has no text.
+func (ib *IndexBuilder) extractSearchableFields(item *collection_dto.ContentItem) ([]fieldText, error) {
 	var fields []fieldText
 
 	if item.Metadata != nil {
@@ -437,7 +483,7 @@ func (ib *IndexBuilder) extractSearchableFields(item collection_dto.ContentItem)
 	}
 
 	if len(fields) == 0 {
-		return nil, fmt.Errorf("no searchable text found for item: %s", item.URL)
+		return nil, fmt.Errorf("%w for item %q", errNoSearchableText, item.URL)
 	}
 
 	return fields, nil
@@ -520,12 +566,11 @@ func (*IndexBuilder) calculateIDF(index map[string]*termInfo, totalDocuments uin
 // buildPhoneticMap creates a mapping from phonetic codes to term indices.
 //
 // Takes index (map[string]*termInfo) which provides the terms to process.
+// Takes terms ([]string) which lists the vocabulary in sorted order.
 //
-// Returns map[string][]uint32 which maps phonetic codes to their term indices.
-func (*IndexBuilder) buildPhoneticMap(index map[string]*termInfo) map[string][]uint32 {
+// Returns map[string][]uint32 which maps each non-empty code to positions in terms.
+func (*IndexBuilder) buildPhoneticMap(index map[string]*termInfo, terms []string) map[string][]uint32 {
 	phoneticMap := make(map[string][]uint32)
-
-	terms := slices.Sorted(maps.Keys(index))
 
 	for termIndex, termText := range terms {
 		term := index[termText]
@@ -537,326 +582,41 @@ func (*IndexBuilder) buildPhoneticMap(index map[string]*termInfo) map[string][]u
 	return phoneticMap
 }
 
-// encodeIndex encodes the index to FlatBuffer format.
+// buildIndexDTO prepares a search index for encoding.
+//
+// Terms are sorted by text and postings by document ID. The phonetic map is kept only in
+// Smart mode, sorted by code, and its term indices refer to positions in the sorted term
+// list.
 //
 // Takes collectionName (string) which identifies the search collection.
-// Takes mode (search_fb.SearchMode) which specifies the search mode.
-// Takes index (map[string]*termInfo) which contains the term data to encode.
-// Takes docMeta ([]docMetadata) which provides document metadata.
-// Takes phoneticMap (map[string][]uint32) which maps phonetic keys to term indices.
-// Takes corpusStats (CorpusStats) which contains corpus-level statistics.
-// Takes config (IndexBuildConfig) which specifies build configuration options.
-//
-// Returns []byte which contains the encoded FlatBuffer data.
-// Returns error when encoding fails.
-func (ib *IndexBuilder) encodeIndex(
-	collectionName string,
-	mode search_fb.SearchMode,
-	index map[string]*termInfo,
-	docMeta []docMetadata,
-	phoneticMap map[string][]uint32,
-	corpusStats CorpusStats,
-	config IndexBuildConfig,
-) ([]byte, error) {
-	builder := flatbuffers.NewBuilder(initialIndexBuilderBytes)
-
-	termTexts := sortedTermKeys(index)
-	termsVectorOffset := ib.encodeTermsVector(builder, index, termTexts, mode)
-
-	docsVectorOffset := ib.encodeDocumentsVector(builder, docMeta)
-
-	var phoneticMapOffset flatbuffers.UOffsetT
-	if mode == search_fb.SearchModeSmart && len(phoneticMap) > 0 {
-		phoneticMapOffset = ib.encodePhoneticMap(builder, phoneticMap)
-	}
-
-	return ib.buildSearchIndex(builder, searchIndexParams{
-		mode:              mode,
-		termsVectorOffset: termsVectorOffset,
-		docsVectorOffset:  docsVectorOffset,
-		phoneticMapOffset: phoneticMapOffset,
-		corpusStats:       corpusStats,
-		vocabSize:         safeconv.IntToUint32(len(termTexts)),
-		collectionName:    collectionName,
-		config:            config,
-	})
-}
-
-// searchIndexParams holds parameters for building the root SearchIndex table.
-type searchIndexParams struct {
-	// collectionName is the name of the collection for this search index.
-	collectionName string
-
-	// config holds the index building settings, including language and parameters.
-	config IndexBuildConfig
-
-	// corpusStats holds document count and average field length for BM25 scoring.
-	corpusStats CorpusStats
-
-	// termsVectorOffset is the FlatBuffers offset for the terms vector.
-	termsVectorOffset flatbuffers.UOffsetT
-
-	// docsVectorOffset is the FlatBuffers offset for the documents vector.
-	docsVectorOffset flatbuffers.UOffsetT
-
-	// phoneticMapOffset points to the phonetic map, or is zero if the map is absent.
-	phoneticMapOffset flatbuffers.UOffsetT
-
-	// vocabSize is the number of unique terms in the search index vocabulary.
-	vocabSize uint32
-
-	// mode specifies the type of search used for the index.
-	mode search_fb.SearchMode
-}
-
-// encodeTermsVector encodes all terms and returns the vector offset.
-//
-// Takes builder (*flatbuffers.Builder) which writes the encoded data.
-// Takes index (map[string]*termInfo) which maps term text to term metadata.
-// Takes termTexts ([]string) which lists the terms to encode.
-// Takes mode (search_fb.SearchMode) which controls the encoding format.
-//
-// Returns flatbuffers.UOffsetT which is the offset of the terms vector.
-func (ib *IndexBuilder) encodeTermsVector(
-	builder *flatbuffers.Builder,
-	index map[string]*termInfo,
-	termTexts []string,
-	mode search_fb.SearchMode,
-) flatbuffers.UOffsetT {
-	termOffsets := make([]flatbuffers.UOffsetT, len(termTexts))
-	for i, termText := range termTexts {
-		termOffsets[i] = ib.encodeTerm(builder, index[termText], mode)
-	}
-
-	search_fb.SearchIndexStartTermsVector(builder, len(termOffsets))
-	for _, termOffset := range slices.Backward(termOffsets) {
-		builder.PrependUOffsetT(termOffset)
-	}
-	return builder.EndVector(len(termOffsets))
-}
-
-// encodeDocumentsVector encodes document metadata and returns the vector offset.
-//
-// Takes builder (*flatbuffers.Builder) which builds the output buffer.
-// Takes docMeta ([]docMetadata) which holds the document metadata entries.
-//
-// Returns flatbuffers.UOffsetT which is the offset of the encoded vector.
-func (*IndexBuilder) encodeDocumentsVector(
-	builder *flatbuffers.Builder,
-	docMeta []docMetadata,
-) flatbuffers.UOffsetT {
-	docMetaOffsets := make([]flatbuffers.UOffsetT, len(docMeta))
-	for i, meta := range docMeta {
-		routeOffset := builder.CreateString(meta.route)
-
-		search_fb.DocumentMetadataStart(builder)
-		search_fb.DocumentMetadataAddDocumentId(builder, meta.documentID)
-		search_fb.DocumentMetadataAddFieldLength(builder, meta.fieldLength)
-		search_fb.DocumentMetadataAddFieldLengthsPacked(builder, meta.fieldLengthsPacked)
-		search_fb.DocumentMetadataAddRoute(builder, routeOffset)
-		docMetaOffsets[i] = search_fb.DocumentMetadataEnd(builder)
-	}
-
-	search_fb.SearchIndexStartDocumentsVector(builder, len(docMetaOffsets))
-	for _, docMetaOffset := range slices.Backward(docMetaOffsets) {
-		builder.PrependUOffsetT(docMetaOffset)
-	}
-	return builder.EndVector(len(docMetaOffsets))
-}
-
-// buildSearchIndex creates the root SearchIndex table and returns the finished buffer.
-//
-// Takes builder (*flatbuffers.Builder) which builds the binary index.
-// Takes params (searchIndexParams) which holds the index data and settings.
-//
-// Returns []byte which is the packed buffer with the schema version hash.
-// Returns error when encoding fails.
-func (ib *IndexBuilder) buildSearchIndex(
-	builder *flatbuffers.Builder,
-	params searchIndexParams,
-) ([]byte, error) {
-	paramsOffset := ib.encodeIndexParams(builder, params.config)
-	collectionNameOffset := builder.CreateString(params.collectionName)
-	languageOffset := builder.CreateString(params.config.Language)
-
-	search_fb.SearchIndexStart(builder)
-	search_fb.SearchIndexAddMode(builder, params.mode)
-	search_fb.SearchIndexAddTerms(builder, params.termsVectorOffset)
-	search_fb.SearchIndexAddDocuments(builder, params.docsVectorOffset)
-	if params.phoneticMapOffset > 0 {
-		search_fb.SearchIndexAddPhoneticMap(builder, params.phoneticMapOffset)
-	}
-	search_fb.SearchIndexAddTotalDocuments(builder, params.corpusStats.TotalDocuments)
-	search_fb.SearchIndexAddAverageFieldLength(builder, params.corpusStats.AverageFieldLength)
-	search_fb.SearchIndexAddVocabularySize(builder, params.vocabSize)
-	search_fb.SearchIndexAddCollectionName(builder, collectionNameOffset)
-	search_fb.SearchIndexAddLanguage(builder, languageOffset)
-	search_fb.SearchIndexAddVersion(builder, 1)
-	search_fb.SearchIndexAddParams(builder, paramsOffset)
-
-	indexOffset := search_fb.SearchIndexEnd(builder)
-	builder.Finish(indexOffset)
-
-	payload := builder.FinishedBytes()
-	result := make([]byte, fbs.PackedSize(len(payload)))
-	search_schema.PackInto(result, payload)
-
-	return result, nil
-}
-
-// encodeTerm writes a single term to FlatBuffer format.
-//
-// Takes builder (*flatbuffers.Builder) which collects the output data.
-// Takes term (*termInfo) which holds the term data and postings to write.
-// Takes mode (search_fb.SearchMode) which controls whether to include extra fields like
-// original text and phonetic data.
-//
-// Returns flatbuffers.UOffsetT which is the offset of the written Term table in the
-// buffer.
-func (*IndexBuilder) encodeTerm(builder *flatbuffers.Builder, term *termInfo, mode search_fb.SearchMode) flatbuffers.UOffsetT {
-	textOffset := builder.CreateString(term.text)
-	var originalOffset flatbuffers.UOffsetT
-	var phoneticOffset flatbuffers.UOffsetT
-
-	if mode == search_fb.SearchModeSmart {
-		if term.original != "" {
-			originalOffset = builder.CreateString(term.original)
-		}
-		if term.phonetic != "" {
-			phoneticOffset = builder.CreateString(term.phonetic)
-		}
-	}
-
-	postingsList := make([]*posting, 0, len(term.postings))
-	for _, p := range term.postings {
-		postingsList = append(postingsList, p)
-	}
-	slices.SortFunc(postingsList, func(a, b *posting) int {
-		return cmp.Compare(a.documentID, b.documentID)
-	})
-
-	search_fb.TermStartPostingsVector(builder, len(postingsList))
-	for _, post := range slices.Backward(postingsList) {
-		search_fb.CreatePosting(builder, post.documentID, post.termFrequency, post.fieldID, 0)
-	}
-	postingsOffset := builder.EndVector(len(postingsList))
-
-	search_fb.TermStart(builder)
-	search_fb.TermAddText(builder, textOffset)
-	if originalOffset > 0 {
-		search_fb.TermAddOriginal(builder, originalOffset)
-	}
-	if phoneticOffset > 0 {
-		search_fb.TermAddPhonetic(builder, phoneticOffset)
-	}
-	search_fb.TermAddPostings(builder, postingsOffset)
-	search_fb.TermAddInverseDocumentFrequency(builder, float32(term.idf))
-
-	return search_fb.TermEnd(builder)
-}
-
-// encodePhoneticMap converts the phonetic code map to binary format.
-//
-// Takes builder (*flatbuffers.Builder) which writes the binary data.
-// Takes phoneticMap (map[string][]uint32) which links phonetic codes to term indices.
-//
-// Returns flatbuffers.UOffsetT which is the offset of the phonetic map vector.
-func (*IndexBuilder) encodePhoneticMap(builder *flatbuffers.Builder, phoneticMap map[string][]uint32) flatbuffers.UOffsetT {
-	codes := slices.Sorted(maps.Keys(phoneticMap))
-
-	mappingOffsets := make([]flatbuffers.UOffsetT, len(codes))
-	for i, code := range codes {
-		codeOffset := builder.CreateString(code)
-
-		indices := phoneticMap[code]
-		search_fb.PhoneticMappingStartTermIndicesVector(builder, len(indices))
-		for _, index := range slices.Backward(indices) {
-			builder.PrependUint32(index)
-		}
-		indicesOffset := builder.EndVector(len(indices))
-
-		search_fb.PhoneticMappingStart(builder)
-		search_fb.PhoneticMappingAddCode(builder, codeOffset)
-		search_fb.PhoneticMappingAddTermIndices(builder, indicesOffset)
-		mappingOffsets[i] = search_fb.PhoneticMappingEnd(builder)
-	}
-
-	search_fb.SearchIndexStartPhoneticMapVector(builder, len(mappingOffsets))
-	for _, mappingOffset := range slices.Backward(mappingOffsets) {
-		builder.PrependUOffsetT(mappingOffset)
-	}
-
-	return builder.EndVector(len(mappingOffsets))
-}
-
-// encodeIndexParams writes the index build settings to a FlatBuffer.
-//
-// Takes builder (*flatbuffers.Builder) which writes the binary data.
-// Takes config (IndexBuildConfig) which holds the settings to write.
-//
-// Returns flatbuffers.UOffsetT which is the offset to the IndexParams table.
-func (*IndexBuilder) encodeIndexParams(builder *flatbuffers.Builder, config IndexBuildConfig) flatbuffers.UOffsetT {
-	weights := make([]float32, numSearchableFields)
-	weights[0] = float32(config.FieldWeights["title"])
-	weights[1] = float32(config.FieldWeights["content"])
-	weights[2] = float32(config.FieldWeights["excerpt"])
-
-	search_fb.IndexParamsStartFieldWeightsVector(builder, len(weights))
-	for _, weight := range slices.Backward(weights) {
-		builder.PrependFloat32(weight)
-	}
-	weightsOffset := builder.EndVector(len(weights))
-
-	search_fb.IndexParamsStart(builder)
-	search_fb.IndexParamsAddBm25K1(builder, float32(config.BM25K1))
-	search_fb.IndexParamsAddBm25B(builder, float32(config.BM25B))
-	search_fb.IndexParamsAddMinTokenLength(builder, safeconv.IntToUint16(config.MinTokenLength))
-	search_fb.IndexParamsAddMaxTokenLength(builder, safeconv.IntToUint16(config.MaxTokenLength))
-	search_fb.IndexParamsAddStopWordsEnabled(builder, config.StopWordsEnabled)
-	search_fb.IndexParamsAddFieldWeights(builder, weightsOffset)
-
-	return search_fb.IndexParamsEnd(builder)
-}
-
-// encodeIndexToJSON encodes the index to JSON format for debugging.
-//
-// Takes collectionName (string) which identifies the search collection.
-// Takes mode (search_fb.SearchMode) which specifies the search mode.
-// Takes index (map[string]*termInfo) which contains the term index data.
+// Takes mode (search_dto.SearchMode) which specifies the search mode.
+// Takes terms (indexTerms) which holds the term data and the sorted term texts.
 // Takes docMeta ([]docMetadata) which provides document metadata.
 // Takes phoneticMap (map[string][]uint32) which maps phonetic codes to term indices.
 // Takes corpusStats (CorpusStats) which provides corpus-level statistics.
 // Takes config (IndexBuildConfig) which specifies index build settings.
 //
-// Returns []byte which contains the pretty-printed JSON representation.
-// Returns error when JSON marshalling fails.
-func (*IndexBuilder) encodeIndexToJSON(
+// Returns search_dto.BuiltIndex which holds the complete index.
+func buildIndexDTO(
 	collectionName string,
-	mode search_fb.SearchMode,
-	index map[string]*termInfo,
+	mode search_dto.SearchMode,
+	terms indexTerms,
 	docMeta []docMetadata,
 	phoneticMap map[string][]uint32,
 	corpusStats CorpusStats,
 	config IndexBuildConfig,
-) ([]byte, error) {
-	termTexts := sortedTermKeys(index)
-	jsonTerms := convertTermsToJSON(index, termTexts)
-	jsonDocuments := convertDocumentsToJSON(docMeta)
-	jsonPhoneticMap := convertPhoneticMapToJSON(mode, phoneticMap)
-	modeString := modeToString(mode)
-
-	jsonIndex := search_dto.JSONSearchIndex{
+) search_dto.BuiltIndex {
+	return search_dto.BuiltIndex{
 		CollectionName:     collectionName,
-		Mode:               modeString,
+		Mode:               mode,
 		Language:           config.Language,
-		Version:            1,
 		TotalDocuments:     corpusStats.TotalDocuments,
 		AverageFieldLength: corpusStats.AverageFieldLength,
-		VocabSize:          safeconv.IntToUint32(len(termTexts)),
-		Terms:              jsonTerms,
-		Documents:          jsonDocuments,
-		PhoneticMap:        jsonPhoneticMap,
-		Params: search_dto.JSONIndexParams{
+		VocabSize:          safeconv.IntToUint32(len(terms.sorted)),
+		Terms:              convertTerms(terms.byText, terms.sorted),
+		Documents:          convertDocuments(docMeta),
+		PhoneticMap:        convertPhoneticMap(mode, phoneticMap),
+		Params: search_dto.BuiltIndexParameters{
 			BM25K1:           float32(config.BM25K1),
 			BM25B:            float32(config.BM25B),
 			MinTokenLength:   safeconv.IntToUint16(config.MinTokenLength),
@@ -869,8 +629,6 @@ func (*IndexBuilder) encodeIndexToJSON(
 			},
 		},
 	}
-
-	return json.ConfigStd.MarshalIndent(jsonIndex, "", "  ")
 }
 
 // mapLanguageCode converts an ISO 639-1 language code to a Snowball stemmer language
@@ -1138,46 +896,45 @@ func sortedTermKeys(index map[string]*termInfo) []string {
 	return slices.Sorted(maps.Keys(index))
 }
 
-// convertTermsToJSON converts a list of terms into JSON data transfer objects.
+// convertTerms prepares vocabulary entries in the supplied order.
 //
 // Takes index (map[string]*termInfo) which maps term text to its details.
 // Takes termTexts ([]string) which lists the terms to convert.
 //
-// Returns []search_dto.JSONTerm which holds the converted term objects.
-func convertTermsToJSON(index map[string]*termInfo, termTexts []string) []search_dto.JSONTerm {
-	jsonTerms := make([]search_dto.JSONTerm, len(termTexts))
+// Returns []search_dto.BuiltTerm which holds the converted terms.
+func convertTerms(index map[string]*termInfo, termTexts []string) []search_dto.BuiltTerm {
+	terms := make([]search_dto.BuiltTerm, len(termTexts))
 
 	for i, termText := range termTexts {
-		jsonTerms[i] = convertTermToJSON(index[termText])
+		terms[i] = convertTerm(index[termText])
 	}
 
-	return jsonTerms
+	return terms
 }
 
-// convertTermToJSON converts a single term to its JSON DTO form.
+// convertTerm sorts a term's postings by document ID and rounds its IDF to float32.
 //
 // Takes term (*termInfo) which holds the term data to convert.
 //
-// Returns search_dto.JSONTerm which is the converted term ready for JSON output.
-func convertTermToJSON(term *termInfo) search_dto.JSONTerm {
+// Returns search_dto.BuiltTerm which holds the term and its sorted postings.
+func convertTerm(term *termInfo) search_dto.BuiltTerm {
 	postingsList := sortedPostings(term.postings)
-	jsonPostings := make([]search_dto.JSONPosting, len(postingsList))
+	postings := make([]search_dto.BuiltPosting, len(postingsList))
 
 	for j, p := range postingsList {
-		jsonPostings[j] = search_dto.JSONPosting{
+		postings[j] = search_dto.BuiltPosting{
 			DocumentID:    p.documentID,
 			TermFrequency: p.termFrequency,
 			FieldID:       p.fieldID,
-			Positions:     0,
 		}
 	}
 
-	return search_dto.JSONTerm{
+	return search_dto.BuiltTerm{
 		Text:     term.text,
 		Original: term.original,
 		Phonetic: term.phonetic,
 		IDF:      float32(term.idf),
-		Postings: jsonPostings,
+		Postings: postings,
 	}
 }
 
@@ -1197,58 +954,60 @@ func sortedPostings(postings map[uint32]*posting) []*posting {
 	return postingsList
 }
 
-// convertDocumentsToJSON converts document metadata to JSON transfer objects.
+// convertDocuments copies document metadata in input order.
 //
 // Takes docMeta ([]docMetadata) which contains the metadata to convert.
 //
-// Returns []search_dto.JSONDocMetadata which contains the converted metadata ready for
-// JSON output.
-func convertDocumentsToJSON(docMeta []docMetadata) []search_dto.JSONDocMetadata {
-	jsonDocuments := make([]search_dto.JSONDocMetadata, len(docMeta))
+// Returns []search_dto.BuiltDocument which holds the metadata in document ID order.
+func convertDocuments(docMeta []docMetadata) []search_dto.BuiltDocument {
+	documents := make([]search_dto.BuiltDocument, len(docMeta))
 	for i, document := range docMeta {
-		jsonDocuments[i] = search_dto.JSONDocMetadata{
-			DocumentID:         document.documentID,
-			Route:              document.route,
-			FieldLength:        document.fieldLength,
-			FieldLengthsPacked: document.fieldLengthsPacked,
+		documents[i] = search_dto.BuiltDocument{
+			Route:       document.route,
+			Slug:        document.slug,
+			FieldLength: document.fieldLength,
 		}
 	}
-	return jsonDocuments
+	return documents
 }
 
-// convertPhoneticMapToJSON converts a phonetic map to JSON data transfer objects.
+// convertPhoneticMap sorts Smart mode phonetic mappings by code.
 //
-// Takes mode (search_fb.SearchMode) which specifies the search mode.
+// Takes mode (search_dto.SearchMode) which specifies the search mode.
 // Takes phoneticMap (map[string][]uint32) which maps phonetic codes to term indices.
 //
-// Returns []search_dto.JSONPhoneticMapping which contains the sorted phonetic mappings
-// ready for JSON output.
-func convertPhoneticMapToJSON(mode search_fb.SearchMode, phoneticMap map[string][]uint32) []search_dto.JSONPhoneticMapping {
-	if mode != search_fb.SearchModeSmart || len(phoneticMap) == 0 {
+// Returns []search_dto.BuiltPhoneticMapping which shares term indices with phoneticMap,
+// or nil for an empty map or a mode other than Smart.
+func convertPhoneticMap(mode search_dto.SearchMode, phoneticMap map[string][]uint32) []search_dto.BuiltPhoneticMapping {
+	if mode != search_dto.SearchModeSmart || len(phoneticMap) == 0 {
 		return nil
 	}
 
 	codes := slices.Sorted(maps.Keys(phoneticMap))
 
-	jsonPhoneticMap := make([]search_dto.JSONPhoneticMapping, len(codes))
+	mappings := make([]search_dto.BuiltPhoneticMapping, len(codes))
 	for i, code := range codes {
-		jsonPhoneticMap[i] = search_dto.JSONPhoneticMapping{
+		mappings[i] = search_dto.BuiltPhoneticMapping{
 			Code:        code,
 			TermIndices: phoneticMap[code],
 		}
 	}
 
-	return jsonPhoneticMap
+	return mappings
 }
 
-// modeToString converts a SearchMode to its string form.
+// reportSkippedDocuments logs one warning summarising the documents indexed without
+// searchable text.
 //
-// Takes mode (search_fb.SearchMode) which is the search mode to convert.
-//
-// Returns string which is "smart" for SearchModeSmart, or "fast" otherwise.
-func modeToString(mode search_fb.SearchMode) string {
-	if mode == search_fb.SearchModeSmart {
-		return "smart"
+// Takes collectionName (string) which identifies the collection being indexed.
+// Takes skipped (skippedDocuments) which records the skipped documents.
+func reportSkippedDocuments(ctx context.Context, collectionName string, skipped skippedDocuments) {
+	if skipped.count == 0 {
+		return
 	}
-	return "fast"
+	ctx, l := logger_domain.From(ctx, log)
+	l.Warn(ctx, "Indexed documents without searchable text",
+		logger_domain.String("collection", collectionName),
+		logger_domain.Int("skipped_count", skipped.count),
+		logger_domain.Strings("examples", skipped.examples))
 }

@@ -40,13 +40,10 @@ import (
 )
 
 const (
-	lineFidelityPkPath = "/project/pages/main.pk"
-
-	lineFidelityGeneratedPath = "/project/dist/pages/test_hash/generated.go"
-
+	lineFidelityPkPath          = "/project/pages/main.pk"
+	lineFidelityGeneratedPath   = "/project/dist/pages/test_hash/generated.go"
 	lineFidelityScriptStartLine = 7
-
-	lineFidelityScript = `package main
+	lineFidelityScript          = `package main
 
 import "fmt"
 

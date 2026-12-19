@@ -19,6 +19,8 @@
 package inspector_domain
 
 import (
+	"context"
+
 	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/typefacts"
 )
@@ -29,8 +31,8 @@ import (
 // Takes typeName (string) which is the type's name within that package.
 //
 // Returns *inspector_dto.Type which is the declared type, or nil when it is not known.
-func (ti *TypeQuerier) LookupNamed(packagePath, typeName string) *inspector_dto.Type {
-	return ti.getNamedTypeByPackageAndName(packagePath, typeName)
+func (ti *TypeQuerier) LookupNamed(ctx context.Context, packagePath, typeName string) *inspector_dto.Type {
+	return ti.getNamedTypeByPackageAndName(ctx, packagePath, typeName)
 }
 
 // LookupCanonical looks up the declaration named by a canonical type string. It ignores
@@ -40,12 +42,12 @@ func (ti *TypeQuerier) LookupNamed(packagePath, typeName string) *inspector_dto.
 //
 // Returns *inspector_dto.Type which is the declared type, or nil when the string names no
 // known named type.
-func (ti *TypeQuerier) LookupCanonical(canonical string) *inspector_dto.Type {
+func (ti *TypeQuerier) LookupCanonical(ctx context.Context, canonical string) *inspector_dto.Type {
 	key, ok := typefacts.KeyOfCanonical(canonical)
 	if !ok {
 		return nil
 	}
-	return ti.LookupNamed(key.PackagePath, key.Name)
+	return ti.LookupNamed(ctx, key.PackagePath, key.Name)
 }
 
 // fieldQualifierPath finds a qualifier's import path in a field's canonical identity

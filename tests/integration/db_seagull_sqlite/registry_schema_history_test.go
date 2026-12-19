@@ -49,6 +49,10 @@ const (
 	registryHistoryTable      = "piko_registry_migrations"
 )
 
+var (
+	registryMigrationsApplied = []string{"1:clean", "2:clean"}
+)
+
 type registryHistoryRow struct {
 	table   string
 	name    string
@@ -118,8 +122,7 @@ func TestRegistryBoot_ReachesTheCurrentSchemaFromEveryHistoricalShape(t *testing
 
 			assert.Equal(t, want, registryColumns(t, database), "the registry tables reach the current schema")
 			recorded := historyRows(t, database, registryHistoryTable)
-			require.Len(t, recorded, 1, "the registry history records its one migration")
-			assert.Equal(t, "1:clean", recorded[0], "the registry migration is recorded as applied and clean")
+			assert.Equal(t, registryMigrationsApplied, recorded, "the registry history records every migration as applied and clean")
 			assert.Equal(t, applicationRowsBefore, historyRows(t, database, sharedHistoryTable),
 				"the shared history keeps every row it had")
 			assertHistoryTableHasCurrentColumns(t, database, registryHistoryTable)
@@ -278,4 +281,26 @@ func checksumOf(t *testing.T, content []byte) string {
 	t.Helper()
 	sum := sha256.Sum256(content)
 	return hex.EncodeToString(sum[:])
+}
+
+func TestRegistryBoot_PeriwinkleHardCutDiscardsFlatBuffersRows(t *testing.T) {
+	database := openBusyTolerantDatabase(t)
+	era := registryHistoryEras[len(registryHistoryEras)-1]
+	buildRegistryHistoryEra(t, database, era)
+	execFixture(t, database, filepath.Join("registry_data", "2026-07-19_f0d3cba4e_flatbuffers_rows.sql"))
+	require.Equal(t, "1", queryStrings(t, database, "SELECT COUNT(*) FROM artefact")[0], "the fixture holds a FlatBuffers row")
+
+	bootRegistry(t, database)
+
+	for _, table := range []string{"artefact", "variant", "variant_tag", "variant_chunk", "desired_profile"} {
+		assert.Equal(t, "0", queryStrings(t, database, "SELECT COUNT(*) FROM "+table)[0], "the hard cut empties %s", table)
+	}
+	assert.Empty(t, queryStrings(t, database, "SELECT release_id FROM release_lease WHERE release_id = 'rel-1'"),
+		"the hard cut drops the FlatBuffers-era lease, so its release can be republished")
+	assert.Equal(t, []string{"blobs/hero:0"},
+		queryStrings(t, database, "SELECT storage_key || ':' || ref_count FROM blob_reference"),
+		"the blob stays known with its references reset")
+	columns := queryStrings(t, database, "SELECT name FROM pragma_table_info('artefact')")
+	assert.Contains(t, columns, "data_pwk")
+	assert.NotContains(t, columns, "data_fbs")
 }

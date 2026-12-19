@@ -19,76 +19,66 @@
 package collection_domain
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"piko.sh/piko/internal/collection/collection_dto"
 )
 
-func TestMockCollectionItemsLoader_GetAllItems(t *testing.T) {
+func TestMockCollectionItemsLoader_GetItemMetadata(t *testing.T) {
 	t.Parallel()
 
-	t.Run("nil GetAllItemsFunc returns zero values", func(t *testing.T) {
+	t.Run("nil GetItemMetadataFunc returns zero values", func(t *testing.T) {
 		t.Parallel()
 		m := &MockCollectionItemsLoader{}
 
-		got, err := m.GetAllItems("blog")
+		got, err := m.GetItemMetadata(t.Context(), "blog", "hello")
 
 		assert.NoError(t, err)
 		assert.Nil(t, got)
-		assert.Equal(t, int64(1), m.GetAllItemsCallCount.Load())
+		assert.Equal(t, int64(1), m.GetItemMetadataCallCount.Load())
 	})
 
-	t.Run("delegates to GetAllItemsFunc", func(t *testing.T) {
+	t.Run("delegates to GetItemMetadataFunc", func(t *testing.T) {
 		t.Parallel()
-		expected := []map[string]any{
-			{"title": "Hello", "slug": "hello"},
-			{"title": "World", "slug": "world"},
-		}
+		expected := collection_dto.MetadataMap{"title": "Hello"}
 		m := &MockCollectionItemsLoader{
-			GetAllItemsFunc: func(collectionName string) ([]map[string]any, error) {
+			GetItemMetadataFunc: func(_ context.Context, collectionName, slug string) (collection_dto.ItemMetadata, error) {
 				assert.Equal(t, "blog", collectionName)
+				assert.Equal(t, "hello", slug)
 				return expected, nil
 			},
 		}
 
-		got, err := m.GetAllItems("blog")
+		got, err := m.GetItemMetadata(t.Context(), "blog", "hello")
 
 		require.NoError(t, err)
 		assert.Equal(t, expected, got)
 	})
 
-	t.Run("propagates error from GetAllItemsFunc", func(t *testing.T) {
+	t.Run("propagates error from GetItemMetadataFunc", func(t *testing.T) {
 		t.Parallel()
 		wantErr := errors.New("collection not found")
 		m := &MockCollectionItemsLoader{
-			GetAllItemsFunc: func(_ string) ([]map[string]any, error) { return nil, wantErr },
+			GetItemMetadataFunc: func(context.Context, string, string) (collection_dto.ItemMetadata, error) { return nil, wantErr },
 		}
 
-		_, err := m.GetAllItems("missing")
+		_, err := m.GetItemMetadata(t.Context(), "missing", "hello")
 
 		assert.ErrorIs(t, err, wantErr)
 	})
-}
-
-func TestMockCollectionItemsLoader_ZeroValueIsUsable(t *testing.T) {
-	t.Parallel()
-
-	m := &MockCollectionItemsLoader{}
-
-	got, err := m.GetAllItems("blog")
-
-	assert.NoError(t, err)
-	assert.Nil(t, got)
 }
 
 func TestMockCollectionItemsLoader_ConcurrentAccess(t *testing.T) {
 	t.Parallel()
 
 	m := &MockCollectionItemsLoader{
-		GetAllItemsFunc: func(_ string) ([]map[string]any, error) { return nil, nil },
+		GetItemMetadataFunc: func(context.Context, string, string) (collection_dto.ItemMetadata, error) { return nil, nil },
 	}
 
 	const goroutines = 50
@@ -96,11 +86,11 @@ func TestMockCollectionItemsLoader_ConcurrentAccess(t *testing.T) {
 
 	for range goroutines {
 		wg.Go(func() {
-			_, _ = m.GetAllItems("blog")
+			_, _ = m.GetItemMetadata(t.Context(), "blog", "hello")
 		})
 	}
 
 	wg.Wait()
 
-	assert.Equal(t, int64(goroutines), m.GetAllItemsCallCount.Load())
+	assert.Equal(t, int64(goroutines), m.GetItemMetadataCallCount.Load())
 }

@@ -169,7 +169,7 @@ func BenchmarkStore_Get(b *testing.B) {
 		i := 0
 		for b.Loop() {
 			key := keys[i%len(keys)]
-			entry, found := store.Get("en-GB", key)
+			entry, found := store.Get(b.Context(), "en-GB", key)
 			if !found || entry == nil {
 				b.Fatal("Expected to find entry")
 			}
@@ -181,7 +181,7 @@ func BenchmarkStore_Get(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		for b.Loop() {
-			_, found := store.Get("en-GB", "nonexistent.key")
+			_, found := store.Get(b.Context(), "en-GB", "nonexistent.key")
 			if found {
 				b.Fatal("Expected not to find entry")
 			}
@@ -193,7 +193,7 @@ func BenchmarkStore_Get(b *testing.B) {
 		b.ResetTimer()
 		for b.Loop() {
 
-			entry, found := store.Get("en-AU", "common.hello")
+			entry, found := store.Get(b.Context(), "en-AU", "common.hello")
 			if !found || entry == nil {
 				b.Fatal("Expected to find entry via fallback")
 			}
@@ -209,7 +209,7 @@ func BenchmarkStore_ResolveMessage(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		for b.Loop() {
-			result, found := store.ResolveMessage("common.brand", "en-GB", scope, 0)
+			result, found := store.ResolveMessage(b.Context(), "common.brand", "en-GB", scope, 0)
 			if !found || result == "" {
 				b.Fatal("Expected to resolve message")
 			}
@@ -220,7 +220,7 @@ func BenchmarkStore_ResolveMessage(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		for b.Loop() {
-			result, found := store.ResolveMessage("greeting.personal", "en-GB", scope, 0)
+			result, found := store.ResolveMessage(b.Context(), "greeting.personal", "en-GB", scope, 0)
 			if !found || result == "" {
 				b.Fatal("Expected to resolve message")
 			}
@@ -296,7 +296,7 @@ func BenchmarkRender(b *testing.B) {
 	buffer := i18n_domain.NewStrBuf(256)
 
 	b.Run("literal_only", func(b *testing.B) {
-		entry, _ := store.Get("en-GB", "common.hello")
+		entry, _ := store.Get(b.Context(), "en-GB", "common.hello")
 		b.ReportAllocs()
 		b.ResetTimer()
 		for b.Loop() {
@@ -308,7 +308,7 @@ func BenchmarkRender(b *testing.B) {
 	})
 
 	b.Run("single_var", func(b *testing.B) {
-		entry, _ := store.Get("en-GB", "greeting.personal")
+		entry, _ := store.Get(b.Context(), "en-GB", "greeting.personal")
 		vars := map[string]any{"name": "John"}
 		b.ReportAllocs()
 		b.ResetTimer()
@@ -321,7 +321,7 @@ func BenchmarkRender(b *testing.B) {
 	})
 
 	b.Run("multiple_vars", func(b *testing.B) {
-		entry, _ := store.Get("en-GB", "order.summary")
+		entry, _ := store.Get(b.Context(), "en-GB", "order.summary")
 		vars := map[string]any{
 			"orderId":   "ORD-12345",
 			"itemCount": 5,
@@ -338,7 +338,7 @@ func BenchmarkRender(b *testing.B) {
 	})
 
 	b.Run("with_plural_singular", func(b *testing.B) {
-		entry, _ := store.Get("en-GB", "items.count")
+		entry, _ := store.Get(b.Context(), "en-GB", "items.count")
 		count := 1
 		b.ReportAllocs()
 		b.ResetTimer()
@@ -351,7 +351,7 @@ func BenchmarkRender(b *testing.B) {
 	})
 
 	b.Run("with_plural_many", func(b *testing.B) {
-		entry, _ := store.Get("en-GB", "items.count")
+		entry, _ := store.Get(b.Context(), "en-GB", "items.count")
 		vars := map[string]any{"count": 42}
 		count := 42
 		b.ReportAllocs()
@@ -365,7 +365,7 @@ func BenchmarkRender(b *testing.B) {
 	})
 
 	b.Run("complex_template", func(b *testing.B) {
-		entry, _ := store.Get("en-GB", "email.confirmation")
+		entry, _ := store.Get(b.Context(), "en-GB", "email.confirmation")
 		vars := map[string]any{
 			"customerName": "John Smith",
 			"orderId":      "ORD-98765",
@@ -629,7 +629,7 @@ func BenchmarkTranslation_String(b *testing.B) {
 	pool := i18n_domain.NewStrBufPool(256)
 
 	b.Run("literal_only", func(b *testing.B) {
-		entry, _ := store.Get("en-GB", "common.hello")
+		entry, _ := store.Get(b.Context(), "en-GB", "common.hello")
 		b.ReportAllocs()
 		b.ResetTimer()
 		for b.Loop() {
@@ -642,7 +642,7 @@ func BenchmarkTranslation_String(b *testing.B) {
 	})
 
 	b.Run("with_string_var", func(b *testing.B) {
-		entry, _ := store.Get("en-GB", "greeting.personal")
+		entry, _ := store.Get(b.Context(), "en-GB", "greeting.personal")
 		b.ReportAllocs()
 		b.ResetTimer()
 		for b.Loop() {
@@ -656,7 +656,7 @@ func BenchmarkTranslation_String(b *testing.B) {
 	})
 
 	b.Run("with_int_var", func(b *testing.B) {
-		entry, _ := store.Get("en-GB", "notifications.count")
+		entry, _ := store.Get(b.Context(), "en-GB", "notifications.count")
 		b.ReportAllocs()
 		b.ResetTimer()
 		for b.Loop() {
@@ -671,7 +671,7 @@ func BenchmarkTranslation_String(b *testing.B) {
 	})
 
 	b.Run("with_multiple_vars", func(b *testing.B) {
-		entry, _ := store.Get("en-GB", "order.summary")
+		entry, _ := store.Get(b.Context(), "en-GB", "order.summary")
 		b.ReportAllocs()
 		b.ResetTimer()
 		for b.Loop() {
@@ -687,7 +687,7 @@ func BenchmarkTranslation_String(b *testing.B) {
 	})
 
 	b.Run("with_datetime_var", func(b *testing.B) {
-		entry, _ := store.Get("en-GB", "date.event")
+		entry, _ := store.Get(b.Context(), "en-GB", "date.event")
 		testTime := time.Date(2025, 1, 15, 14, 30, 0, 0, time.UTC)
 		b.ReportAllocs()
 		b.ResetTimer()
@@ -702,7 +702,7 @@ func BenchmarkTranslation_String(b *testing.B) {
 	})
 
 	b.Run("with_money_var", func(b *testing.B) {
-		entry, _ := store.Get("en-GB", "price.formatted")
+		entry, _ := store.Get(b.Context(), "en-GB", "price.formatted")
 		price := maths.NewMoneyFromFloat(149.99, "GBP")
 		b.ReportAllocs()
 		b.ResetTimer()
@@ -717,7 +717,7 @@ func BenchmarkTranslation_String(b *testing.B) {
 	})
 
 	b.Run("complex_email", func(b *testing.B) {
-		entry, _ := store.Get("en-GB", "email.confirmation")
+		entry, _ := store.Get(b.Context(), "en-GB", "email.confirmation")
 		deliveryDate := i18n_domain.NewDateTime(time.Date(2025, 1, 20, 0, 0, 0, 0, time.UTC)).
 			Long().DateOnly()
 		b.ReportAllocs()
@@ -743,7 +743,7 @@ func BenchmarkTranslation_Count(b *testing.B) {
 	counts := []int{0, 1, 2, 5, 10, 21, 22, 100}
 
 	b.Run("english_varying", func(b *testing.B) {
-		entry, _ := store.Get("en-GB", "items.count")
+		entry, _ := store.Get(b.Context(), "en-GB", "items.count")
 		b.ReportAllocs()
 		b.ResetTimer()
 		i := 0
@@ -761,7 +761,7 @@ func BenchmarkTranslation_Count(b *testing.B) {
 	})
 
 	b.Run("russian_varying", func(b *testing.B) {
-		entry, _ := store.Get("ru-RU", "items.count")
+		entry, _ := store.Get(b.Context(), "ru-RU", "items.count")
 		b.ReportAllocs()
 		b.ResetTimer()
 		i := 0
@@ -933,7 +933,7 @@ func BenchmarkStore_GetParallel(b *testing.B) {
 		i := 0
 		for pb.Next() {
 			key := keys[i%len(keys)]
-			_, _ = store.Get("en-GB", key)
+			_, _ = store.Get(b.Context(), "en-GB", key)
 			i++
 		}
 	})
@@ -942,7 +942,7 @@ func BenchmarkStore_GetParallel(b *testing.B) {
 func BenchmarkTranslation_StringParallel(b *testing.B) {
 	store := setupStore(b.Context())
 	pool := i18n_domain.NewStrBufPool(256)
-	entry, _ := store.Get("en-GB", "greeting.personal")
+	entry, _ := store.Get(b.Context(), "en-GB", "greeting.personal")
 
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {

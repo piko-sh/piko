@@ -1,0 +1,19 @@
+{
+  "description": "Generates a Go package from a Periwinkle schema and round-trips an order through it in a page and an action",
+  "requestURL": "/",
+  "expectedStatus": 200,
+  "browserSteps": [
+    { "action": "waitForSelector", "selector": "#app" },
+    { "action": "checkText", "selector": "#render-customer", "expected": "Ada Lovelace" },
+    { "action": "checkText", "selector": "#render-lines", "expected": "2" },
+    { "action": "checkText", "selector": "#render-state", "expected": "Pending" },
+    { "action": "fill", "selector": "#customer", "value": "Grace Hopper" },
+    { "action": "fill", "selector": "#sku", "value": "COB-1" },
+    { "action": "fill", "selector": "#quantity", "value": "3" },
+    { "action": "click", "selector": "#order-form button[type='submit']" },
+    { "action": "waitForVisible", "selector": "[p-ref='result_container']", "timeout": 5000 },
+    { "action": "checkText", "selector": "[p-ref='result_customer']", "expected": "Grace Hopper" },
+    { "action": "checkText", "selector": "[p-ref='result_line']", "expected": "3 x COB-1" },
+    { "action": "checkText", "selector": "[p-ref='result_state']", "expected": "Paid" }
+  ]
+}

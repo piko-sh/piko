@@ -53,9 +53,7 @@ const (
 	// any user-authored slug.
 	rootIndexSlug = "index"
 
-	// maxSlugBytes caps the length of a generated slug. Slugs become FlatBuffer keys, log
-	// fields and URL captures, so the cap acts as defence-in-depth against pathological
-	// filenames.
+	// maxSlugBytes limits the length of a generated slug in bytes.
 	maxSlugBytes = 1024
 
 	// maxSlugDepth caps the number of path segments in a generated slug.
@@ -142,20 +140,13 @@ func (pa *pathAnalyser) Analyse(relativePath, collectionName string) *pathInfo {
 	}
 }
 
-// sanitiseRelativePath strips path-traversal segments, NUL bytes and ASCII control
-// characters from a slash-separated relative path. Backslashes are also normalised to
-// forward slashes so a Windows-style segment like "..\\x" does not survive as a single
-// token.
-//
-// The scanner already operates inside a safedisk sandbox so these segments cannot escape
-// the filesystem, but they must not survive into the slug since the slug becomes a URL
-// key and the FlatBuffer lookup token.
+// sanitiseRelativePath converts backslashes to slashes and removes ASCII controls.
 //
 // Takes relativePath (string) which is a slash-separated path relative to a collection
 // root.
 //
-// Returns string which is the path with "..", "." segments, NUL bytes, backslashes and
-// control characters removed.
+// Returns string which joins the remaining segments with slashes, skipping empty
+// segments, "." and "..".
 func sanitiseRelativePath(relativePath string) string {
 	if relativePath == "" {
 		return ""

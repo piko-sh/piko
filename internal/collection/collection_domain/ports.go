@@ -259,19 +259,7 @@ type CollectionProvider interface {
 	// Returns err (error) when validation fails.
 	ValidateETag(ctx context.Context, collectionName string, expectedETag string, source collection_dto.ContentSource) (currentETag string, changed bool, err error)
 
-	// GenerateRevalidator generates Go code for runtime ETag validation and refresh.
-	//
-	// Called at build time for hybrid providers to generate the code that runs in background
-	// goroutines to revalidate stale content.
-	//
-	// The generated function should:
-	//  1. Call ValidateETag() to check for changes
-	//  2. If unchanged: Return early (no-op)
-	//  3. If changed: Fetch fresh content via FetchStaticContent()
-	//  4. Serialise new content to FlatBuffer
-	//  5. Update the hybrid registry
-	//
-	// Pure static or dynamic providers may return (nil, ErrNotSupported).
+	// GenerateRevalidator generates code to refresh a hybrid collection.
 	//
 	// Takes collectionName (string) which is the collection to revalidate.
 	// Takes targetType (ast.Expr) which is the Go AST expression for the user's target
@@ -279,8 +267,9 @@ type CollectionProvider interface {
 	// Takes config (collection_dto.HybridConfig) which holds the hybrid settings such as TTL
 	// and stale-if-error.
 	//
-	// Returns *collection_dto.RuntimeFetcherCode which holds the revalidation function.
-	// Returns error when code generation fails.
+	// Returns *collection_dto.RuntimeFetcherCode which holds the refresh function, or nil
+	// when the registry handles revalidation at runtime.
+	// Returns error when generation fails or the provider lacks hybrid support.
 	GenerateRevalidator(
 		ctx context.Context,
 		collectionName string,
@@ -337,58 +326,30 @@ type RuntimeProvider interface {
 	) error
 }
 
-// CollectionEncoderPort is the driven port for encoding collection data to binary format.
-// It abstracts the encoding mechanism from domain logic, allowing the collection hexagon
-// to pack data into a binary blob suitable for embedding via //go:embed.
-//
-// Design philosophy:
-//   - Decoupling: Domain does not depend on FlatBuffers directly.
-//   - Zero-copy: Implementations must produce formats optimised for direct memory access.
-//   - Sortable: Binary format must support efficient lookups via binary search.
-//
-// Implementation guide:
-//   - Implement in collection_adapters/flatbuffer_encoder.go.
-//   - Sort items by route before encoding (required for binary search).
-//   - Use FlatBuffers schema from collection_schema/collection.fbs.
-//   - Return raw bytes suitable for direct embedding.
+// CollectionEncoderPort encodes collections for embedding and verifies them before
+// reading.
 type CollectionEncoderPort interface {
-	// EncodeCollection packs a full collection into a binary blob.
+	// EncodeCollection packs items into a deterministic blob in slug order.
 	//
-	// Transforms a slice of ContentItems into a binary format that:
-	//  1. Can be embedded directly into the compiled binary (via //go:embed)
-	//  2. Supports O(log n) lookups by route at runtime
-	//  3. Allows lazy decoding of individual items
-	//  4. Minimises memory overhead (zero-copy access)
+	// The encoder rejects empty, malformed or duplicate slugs. It stores metadata as a
+	// dynamic value and templates in the EncodeAST format.
 	//
-	// Implementation requirements:
-	//   - MUST sort items by route (ascending) before encoding
-	//   - MUST encode metadata as JSON bytes
-	//   - MUST encode ASTs using ast_adapters.EncodeAST()
-	//   - MUST produce a format compatible with DecodeCollectionItem()
-	//
-	// Takes items ([]collection_dto.ContentItem) which are the content items to encode.
+	// Takes items ([]collection_dto.ContentItem) which holds the content to encode.
 	//
 	// Returns []byte which is the binary blob holding the encoded collection.
 	// Returns error when encoding fails.
 	EncodeCollection(items []collection_dto.ContentItem) ([]byte, error)
 
-	// DecodeCollectionItem extracts a single item from an encoded collection.
+	// OpenCollection verifies a blob and opens its items for reading in slug order.
 	//
-	// Performs a binary search lookup in the blob and returns the raw data for a specific
-	// route without decoding the entire collection.
+	// Keep blob unchanged while the collection or any item bytes are in use.
 	//
 	// Takes blob ([]byte) which is the encoded collection blob.
-	// Takes route (string) which is the route to look up (e.g., "/docs/actions").
 	//
-	// Returns metadataJSON ([]byte) which is the raw metadata JSON bytes.
-	// Returns contentAST ([]byte) which is the raw content AST bytes.
-	// Returns excerptAST ([]byte) which is the raw excerpt AST bytes (may be nil).
-	// Returns err (error) when the route is not found or blob is invalid.
-	//
-	// Implementations must use binary search on sorted routes (O(log n)), must not decode
-	// the entire collection, and must return raw bytes for lazy decoding. The runtime
-	// registry handles final decoding into domain objects.
-	DecodeCollectionItem(blob []byte, route string) (metadataJSON, contentAST, excerptAST []byte, err error)
+	// Returns collection_dto.EncodedCollection which reads and finds the items.
+	// Returns error when the blob is empty, truncated, corrupt, holds more items than the
+	// encoder's item cap, or uses a different schema.
+	OpenCollection(blob []byte) (collection_dto.EncodedCollection, error)
 }
 
 // ProviderRegistryPort is the DRIVER port for managing providers.
@@ -666,28 +627,22 @@ type CollectionConfigEntry struct {
 //
 // Thread-safety: All implementations must be safe for concurrent use.
 type HybridRegistryPort interface {
-	// Register stores a build-time snapshot for runtime use.
-	//
-	// This is called from generated init() functions to register the embedded FlatBuffer
-	// blob and its ETag for hybrid mode operation.
+	// Register stores the embedded collection blob and ETag for hybrid access.
 	//
 	// Takes providerName (string) which is the provider that generated this snapshot.
 	// Takes collectionName (string) which is the collection this snapshot belongs to.
-	// Takes blob ([]byte) which is the FlatBuffer-serialised content from //go:embed.
+	// Takes blob ([]byte) which holds the embedded snapshot and must remain unchanged.
 	// Takes etag (string) which is the content fingerprint at build time.
-	// Takes config (collection_dto.HybridConfig) which holds the hybrid mode settings such
-	// as TTL and stale-if-error.
+	// Takes config (collection_dto.HybridConfig) which controls revalidation.
 	Register(ctx context.Context, providerName, collectionName string, blob []byte, etag string, config collection_dto.HybridConfig)
 
-	// GetBlob returns the current FlatBuffer blob and whether revalidation is needed.
+	// GetBlob returns the current collection blob and whether revalidation is needed.
 	//
 	// Takes providerName (string) which identifies the data provider.
 	// Takes collectionName (string) which identifies the collection to query.
 	//
-	// Returns blob ([]byte) which is the current FlatBuffer blob, or nil when the collection
-	// is not registered.
-	// Returns needsRevalidation (bool) which is true when the TTL has expired and
-	// revalidation should run.
+	// Returns blob ([]byte) which holds the shared, read-only data or nil on a cache miss.
+	// Returns needsRevalidation (bool) which reports whether to refresh the entry.
 	GetBlob(ctx context.Context, providerName, collectionName string) (blob []byte, needsRevalidation bool)
 
 	// GetETag returns the current ETag for a hybrid collection.
@@ -723,37 +678,22 @@ type HybridRegistryPort interface {
 	TriggerRevalidation(ctx context.Context, providerName, collectionName string)
 }
 
-// StaticCollectionRegistryPort manages static collection blobs for runtime access.
-//
-// This port abstracts the static collection registry, allowing tests to inject mock
-// implementations. The registry stores FlatBuffer blobs registered via //go:embed
-// directives in generated code.
-//
-// Design Philosophy:
-//   - Enables isolated testing of static collection lookups
-//   - Breaks dependency on package-level global state
-//   - Allows testing without actual FlatBuffer serialisation
-//
-// Thread-safety: All implementations must be safe for concurrent use.
+// StaticCollectionRegistryPort supports concurrent registration and lookup of static
+// collections.
 type StaticCollectionRegistryPort interface {
-	// Register stores a binary blob for a static collection.
+	// Register stores an embedded collection for lookup by name.
 	//
-	// This is called by generated code in init() functions (from //go:embed directives) to
-	// register the embedded binary data for runtime access.
-	//
-	// Takes collectionName (string) which identifies the collection (e.g. "docs", "blog").
-	// Takes data ([]byte) which is the FlatBuffer binary blob embedded via //go:embed.
+	// Takes collectionName (string) which identifies the collection.
+	// Takes data ([]byte) which holds the embedded blob and must remain unchanged.
 	Register(ctx context.Context, collectionName string, data []byte)
 
-	// GetItem retrieves a single item from a static collection by route.
-	//
-	// This performs an O(log n) binary search lookup in the FlatBuffer blob.
+	// GetItem finds a static collection item by route and caches its metadata and ASTs.
 	//
 	// Takes collectionName (string) which is the collection identifier.
 	// Takes route (string) which is the URL or route to look up, such as "/docs/actions".
 	//
-	// Returns *CollectionItemResult which holds the item metadata and ASTs.
-	// Returns error when the collection or route is not found.
+	// Returns *CollectionItemResult which holds shared, read-only metadata and ASTs.
+	// Returns error when the collection or route is missing or decoding fails.
 	GetItem(ctx context.Context, collectionName, route string) (*CollectionItemResult, error)
 
 	// GetAllItems retrieves all items from a static collection.
@@ -765,7 +705,7 @@ type StaticCollectionRegistryPort interface {
 	// Returns []map[string]any which holds one metadata map per item, leaving out the ASTs
 	// for efficiency.
 	// Returns error when the collection is not found.
-	GetAllItems(collectionName string) ([]map[string]any, error)
+	GetAllItems(ctx context.Context, collectionName string) ([]map[string]any, error)
 
 	// Has checks whether a static collection with the given name is registered.
 	//
@@ -844,30 +784,28 @@ type RuntimeProviderRegistryPort interface {
 //   - Enables isolated testing of decoding logic
 //   - Follows hexagonal architecture boundaries
 type ASTDecoderPort interface {
-	// Decode converts FlatBuffer bytes into a TemplateAST.
+	// Decode converts a Periwinkle frame into a template tree.
 	//
-	// Takes data ([]byte) which is the FlatBuffer-encoded AST bytes.
+	// Keep data unchanged while the tree borrows its strings and byte slices.
+	//
+	// Takes data ([]byte) which holds the encoded template.
 	//
 	// Returns *ast_domain.TemplateAST which is the decoded AST.
 	// Returns error when decoding fails.
 	Decode(ctx context.Context, data []byte) (*ast_domain.TemplateAST, error)
 
-	// DecodeForRender converts FlatBuffer bytes into a TemplateAST optimised for rendering.
+	// DecodeForRender decodes a template without node ranges or text part locations.
 	//
-	// Location and range fields are skipped since the renderer never reads them.
+	// Keep data unchanged while the tree borrows its strings and byte slices.
 	//
-	// Takes data ([]byte) which is the FlatBuffer-encoded AST bytes.
+	// Takes data ([]byte) which holds the encoded template.
 	//
 	// Returns *ast_domain.TemplateAST which is the decoded AST.
 	// Returns error when decoding fails.
 	DecodeForRender(ctx context.Context, data []byte) (*ast_domain.TemplateAST, error)
 }
 
-// SearchIndexLoaderPort abstracts loading search indexes from the search adapter layer.
-//
-// This port enables testing search functionality without requiring actual FlatBuffer
-// indexes to be registered in the global search index registry. It decouples the
-// collection domain from search_adapters and follows hexagonal architecture boundaries.
+// SearchIndexLoaderPort loads indexes for collection searches.
 type SearchIndexLoaderPort interface {
 	// GetIndex retrieves a search index reader for a collection and search mode.
 	//
@@ -880,18 +818,17 @@ type SearchIndexLoaderPort interface {
 	GetIndex(collectionName, searchMode string) (any, error)
 }
 
-// CollectionItemsLoaderPort abstracts loading collection items for search result
-// hydration. This port enables testing without requiring actual FlatBuffer blobs in the
-// global static collection registry.
+// CollectionItemsLoaderPort loads collection items for search results.
 type CollectionItemsLoaderPort interface {
-	// GetAllItems retrieves all items from a static collection.
+	// GetItemMetadata finds an item's metadata by slug without decoding its ASTs.
 	//
 	// Takes collectionName (string) which is the collection identifier.
+	// Takes slug (string) which is the item's lookup key.
 	//
-	// Returns []map[string]any which holds one metadata map per item, leaving out the ASTs
-	// for efficiency.
-	// Returns error when the collection is not found.
-	GetAllItems(collectionName string) ([]map[string]any, error)
+	// Returns collection_dto.ItemMetadata which reads the item's metadata.
+	// Returns error which wraps errSlugNotFound when no item has the slug, or describes why
+	// the collection could not be read.
+	GetItemMetadata(ctx context.Context, collectionName, slug string) (collection_dto.ItemMetadata, error)
 }
 
 // SearchServicePort defines the contract for searching collections.

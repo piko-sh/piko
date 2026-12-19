@@ -83,7 +83,8 @@ func TestReleasePublish_ConcurrentIdenticalPublish_IsIdempotent(t *testing.T) {
 	forEachPublisherBackend(t, func(t *testing.T, store registry_domain.MetadataStore) {
 		ctx := t.Context()
 		seeds := []*registry_dto.ArtefactMeta{seedArtefact("race-page", "race-360", "race/key-360")}
-		digest := registry_domain.SeedDigest(seeds)
+		digest, err := registry_domain.SeedDigest(seeds)
+		require.NoError(t, err, "computing seed digest must succeed")
 		publishTime := time.Unix(1_700_000_000, 0)
 
 		publishErrors := make([]error, 2)
@@ -116,8 +117,9 @@ func TestReleasePublish_DigestConflict_IsRejected(t *testing.T) {
 		conflictingSeeds := []*registry_dto.ArtefactMeta{
 			seedArtefact("conflict-page", "conflict-360-b", "conflict/key-b"),
 		}
-		conflictingDigest := registry_domain.SeedDigest(conflictingSeeds)
-		_, err := registry_domain.PublishRelease(t.Context(), store, "rel-conflict",
+		conflictingDigest, err := registry_domain.SeedDigest(conflictingSeeds)
+		require.NoError(t, err, "computing conflicting seed digest must succeed")
+		_, err = registry_domain.PublishRelease(t.Context(), store, "rel-conflict",
 			conflictingDigest, conflictingSeeds, time.Unix(1_700_000_100, 0))
 		require.ErrorIs(t, err, registry_domain.ErrReleaseDigestConflict,
 			"a different digest under one release id must be rejected")
@@ -136,8 +138,10 @@ func TestReleasePublish_UnsupportedOverlay_IsNoOp(t *testing.T) {
 		seedArtefact("unsupported-page", "unsupported-360", "unsupported/key-360"),
 	}
 
+	digest, err := registry_domain.SeedDigest(seeds)
+	require.NoError(t, err, "computing seed digest must succeed")
 	outcome, err := registry_domain.PublishRelease(ctx, store, "rel-unsupported",
-		registry_domain.SeedDigest(seeds), seeds, time.Unix(1_700_000_000, 0))
+		digest, seeds, time.Unix(1_700_000_000, 0))
 	require.NoError(t, err, "publishing to a backend without ReleasePublisher must not error")
 	assert.Equal(t, registry_domain.PublishOutcomeUnsupported, outcome,
 		"a backend without ReleasePublisher must report the publish as unsupported")

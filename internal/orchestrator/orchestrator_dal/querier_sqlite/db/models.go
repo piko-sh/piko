@@ -14,9 +14,6 @@ type Tasks struct {
 	WorkflowID         string       `json:"workflow_id"`
 	Executor           string       `json:"executor"`
 	Priority           int32        `json:"priority"`
-	Payload            string       `json:"payload"`
-	Config             string       `json:"config"`
-	Result             Null[string] `json:"result"`
 	Status             string       `json:"status"`
 	ExecuteAt          int64        `json:"execute_at"`
 	Attempt            int32        `json:"attempt"`
@@ -33,8 +30,11 @@ type Tasks struct {
 	OwnerInstance      string       `json:"owner_instance"`
 	LastPublishedAt    int64        `json:"last_published_at"`
 	RerunID            Null[string] `json:"rerun_id"`
-	RerunPayload       Null[string] `json:"rerun_payload"`
-	RerunConfig        Null[string] `json:"rerun_config"`
+	Payload            []byte       `json:"payload"`
+	Config             []byte       `json:"config"`
+	Result             []byte       `json:"result"`
+	RerunPayload       []byte       `json:"rerun_payload"`
+	RerunConfig        []byte       `json:"rerun_config"`
 }
 type WorkflowReceipts struct {
 	ID           string       `json:"id"`

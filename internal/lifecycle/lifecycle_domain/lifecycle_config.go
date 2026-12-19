@@ -22,9 +22,7 @@ import (
 	"piko.sh/piko/internal/sourceset/sourceset_dto"
 )
 
-// LifecyclePathsConfig holds the resolved path values needed by the lifecycle service.
-// All fields are value types; pointer-to-value conversion is performed in the bootstrap
-// layer.
+// LifecyclePathsConfig holds the resolved paths used by the lifecycle service.
 type LifecyclePathsConfig struct {
 	// BaseDir is the root directory of the website project.
 	BaseDir string
@@ -53,6 +51,9 @@ type LifecyclePathsConfig struct {
 	// I18nSourceDir is the directory for locale and translation files.
 	I18nSourceDir string
 
+	// SchemasSourceDir is the directory for Periwinkle schema files.
+	SchemasSourceDir string
+
 	// E2EEnabled includes the end-to-end sources in classification and watching.
 	E2EEnabled bool
 }
@@ -73,6 +74,7 @@ func (p LifecyclePathsConfig) Layout(moduleName string) sourceset_dto.Layout {
 		Components: p.ComponentsSourceDir,
 		Assets:     p.AssetsSourceDir,
 		I18n:       p.I18nSourceDir,
+		Schemas:    p.SchemasSourceDir,
 		E2E:        sourceset_dto.E2ELayout{Dir: p.E2ESourceDir, Enabled: p.E2EEnabled},
 	}
 }

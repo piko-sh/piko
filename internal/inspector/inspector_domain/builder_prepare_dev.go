@@ -24,15 +24,16 @@ import (
 	"piko.sh/piko/internal/inspector/inspector_dto"
 )
 
-// PrepareForDev prepares immutable type facts for a development daemon.
+// PrepareForDev prepares type information for the development daemon.
 //
-// Requests with matching cache keys can share a build.
+// Requests with matching cache keys can share a build. A failed build can still update
+// the module's session.
 //
-// Takes request (inspector_dto.TypeBuildRequest) which carries the configuration,
+// Takes request (*inspector_dto.TypeBuildRequest) which supplies the configuration,
 // universe key and overlay.
 //
-// Returns *PreparedTypes which holds the request's immutable type facts.
-// Returns error when the build fails. The builder's visible state is then unchanged.
-func (m *TypeBuilder) PrepareForDev(ctx context.Context, request inspector_dto.TypeBuildRequest) (*PreparedTypes, error) {
+// Returns *PreparedTypes which holds the request's immutable type information.
+// Returns error when the build fails.
+func (m *TypeBuilder) PrepareForDev(ctx context.Context, request *inspector_dto.TypeBuildRequest) (*PreparedTypes, error) {
 	return m.prepare(ctx, request, loadForLongLived)
 }

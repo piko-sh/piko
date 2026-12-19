@@ -24,9 +24,8 @@ import (
 )
 
 const (
-	// SkipPrefix starts every skip message, so the pending tests can be found with one
-	// search when the pipit pin moves.
-	SkipPrefix = "requires a pipit release newer than v0.0.0-alpha.10: "
+	// SkipPrefix starts each message from Skip with the required pipit version.
+	SkipPrefix = "requires a pipit release newer than v0.0.0-alpha.11: "
 
 	// LocalEnv names the variable that runs pending tests against local pipit sources.
 	LocalEnv = "PIKO_PIPIT_LOCAL"

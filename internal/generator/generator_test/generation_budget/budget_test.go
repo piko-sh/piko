@@ -39,6 +39,7 @@ import (
 	"piko.sh/piko"
 	"piko.sh/piko/components"
 	"piko.sh/piko/internal/bootstrap"
+	"piko.sh/piko/internal/testutil"
 	"piko.sh/safedisk"
 )
 
@@ -310,10 +311,10 @@ func prepareFixtureProject() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	rewritten := strings.ReplaceAll(string(goMod), "piko.sh/piko => ../../../../", "piko.sh/piko => "+repositoryRoot)
-	if rewritten == string(goMod) {
+	if !strings.Contains(string(goMod), "piko.sh/piko => ../../../../") {
 		return "", fmt.Errorf("the fixture's go.mod must replace piko.sh/piko with ../../../../")
 	}
+	rewritten := testutil.PinLocalReplaces(string(goMod), repositoryRoot)
 	return destination, os.WriteFile(goModPath, []byte(rewritten), 0o644)
 }
 

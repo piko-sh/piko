@@ -1,23 +1,3 @@
-<!--
-Copyright 2026 PolitePixels Limited
-
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
-
-This project stands against fascism, authoritarianism, and all forms of
-oppression. We built this to empower people, not to enable those who would
-strip others of their rights and dignity.
--->
-
 # Piko for Zed
 
 Zed editor support for Piko single-file components (`.pk` and `.pkc`):
@@ -32,6 +12,9 @@ Zed editor support for Piko single-file components (`.pk` and `.pkc`):
   rename, code actions, document symbols, folding and (optional) formatting,
   provided by the `pikopls` language server, the same server used by the
   VS Code and JetBrains plugins.
+- **Periwinkle schemas** (`.pwk`) open without syntax highlighting. The
+  `pikopls` server checks syntax and compatibility as you type. Run
+  `piko generate schemas` once to enable regeneration on save.
 
 ## Install
 

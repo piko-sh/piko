@@ -43,7 +43,7 @@ func TestPrepareLite(t *testing.T) {
 			t.Parallel()
 
 			builder := NewTypeBuilder(inspector_dto.Config{}, WithLiteMode(testCase.stdlibData))
-			prepared, err := builder.PrepareLite(t.Context(), inspector_dto.TypeBuildRequest{
+			prepared, err := builder.PrepareLite(t.Context(), &inspector_dto.TypeBuildRequest{
 				Overlay: map[string][]byte{"/app/main.go": []byte("package main\n")},
 			})
 

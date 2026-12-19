@@ -77,6 +77,10 @@ type SessionDependencies struct {
 	// the domain default.
 	ServerVersion string
 
+	// SchemaLimits bounds open schema documents and their checks. Zero fields use the domain
+	// defaults.
+	SchemaLimits lsp_domain.SchemaDocumentLimits
+
 	// MaxMessageBytes limits incoming body bytes and defaults to DefaultMaxMessageBytes when
 	// zero.
 	MaxMessageBytes int64
@@ -168,6 +172,7 @@ func newSessionServer(dependencies *SessionDependencies) *lsp_domain.Server {
 		ServerVersion:       dependencies.ServerVersion,
 		EditAnalysisDelay:   0,
 		MaxEditAnalysisWait: dependencies.MaxEditAnalysisWait,
+		SchemaLimits:        dependencies.SchemaLimits,
 		Clock:               nil,
 		Memory:              dependencies.Memory,
 	})

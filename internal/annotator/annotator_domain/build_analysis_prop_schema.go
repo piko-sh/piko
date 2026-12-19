@@ -57,10 +57,10 @@ func (a *buildAnalysisContext) validPropsFor(
 	diagnosticsContext *AnalysisContext,
 ) (map[string]validPropInfo, error) {
 	if a == nil || vc == nil {
-		return getValidPropsForComponent(vc, inspector, diagnosticsContext)
+		return getValidPropsForComponent(ctx, vc, inspector, diagnosticsContext)
 	}
 	schema, computed, err := a.propSchemas.get(ctx, vc.HashedName, func() propSchema {
-		return collectPropSchema(vc, inspector)
+		return collectPropSchema(ctx, vc, inspector)
 	})
 	if computed {
 		a.propSchemaComputations.Add(1)
@@ -82,8 +82,8 @@ func (a *buildAnalysisContext) validPropsFor(
 // Takes inspector (TypeInspectorPort) which provides type lookup.
 //
 // Returns propSchema which holds the props, diagnostics and error.
-func collectPropSchema(vc *annotator_dto.VirtualComponent, inspector TypeInspectorPort) propSchema {
+func collectPropSchema(ctx context.Context, vc *annotator_dto.VirtualComponent, inspector TypeInspectorPort) propSchema {
 	var diagnostics []*ast_domain.Diagnostic
-	validProps, err := getValidPropsForComponent(vc, inspector, NewRootAnalysisContext(&diagnostics, "", "", "", ""))
+	validProps, err := getValidPropsForComponent(ctx, vc, inspector, NewRootAnalysisContext(&diagnostics, "", "", "", ""))
 	return propSchema{err: err, validProps: validProps, diagnostics: diagnostics}
 }

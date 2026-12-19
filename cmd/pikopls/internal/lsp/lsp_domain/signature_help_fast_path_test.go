@@ -19,6 +19,7 @@
 package lsp_domain
 
 import (
+	"context"
 	goast "go/ast"
 	"testing"
 
@@ -162,7 +163,7 @@ func TestResolveFunctionSignatureFast_NoSymbolTable(t *testing.T) {
 		CurrentGoSourcePath:      "/test/pkg/main.go",
 	}
 
-	result := document.resolveFunctionSignatureFast(callCtx, analysisCtx)
+	result := document.resolveFunctionSignatureFast(t.Context(), callCtx, analysisCtx)
 	if result != nil {
 		t.Errorf("expected nil when function not found, got %+v", result)
 	}
@@ -190,7 +191,7 @@ func TestResolveFunctionSignatureFast_WithSymbolTable(t *testing.T) {
 	document := newTestDocumentBuilder().
 		WithURI("file:///test.pk").
 		WithTypeInspector(&mockTypeInspector{
-			FindFuncSignatureFunc: func(pkgAlias, functionName, _, _ string) *inspector_dto.FunctionSignature {
+			FindFuncSignatureFunc: func(_ context.Context, pkgAlias, functionName, _, _ string) *inspector_dto.FunctionSignature {
 				if pkgAlias == "testpkg" && functionName == "formatDate" {
 					return expectedSig
 				}
@@ -208,7 +209,7 @@ func TestResolveFunctionSignatureFast_WithSymbolTable(t *testing.T) {
 		CurrentGoSourcePath:      "/test/pkg/main.go",
 	}
 
-	result := document.resolveFunctionSignatureFast(callCtx, analysisCtx)
+	result := document.resolveFunctionSignatureFast(t.Context(), callCtx, analysisCtx)
 	if result == nil {
 		t.Fatal("expected non-nil signature")
 	}
@@ -239,7 +240,7 @@ func TestResolveFunctionSignatureFast_SymbolFoundButNoTypeInfo(t *testing.T) {
 		CurrentGoSourcePath:      "/test/pkg/main.go",
 	}
 
-	result := document.resolveFunctionSignatureFast(callCtx, analysisCtx)
+	result := document.resolveFunctionSignatureFast(t.Context(), callCtx, analysisCtx)
 	if result != nil {
 		t.Errorf("expected nil when symbol has no TypeInfo and fallback fails, got %+v", result)
 	}
@@ -255,7 +256,7 @@ func TestResolveFunctionSignatureFast_FallbackWithoutSymbolTable(t *testing.T) {
 	document := newTestDocumentBuilder().
 		WithURI("file:///test.pk").
 		WithTypeInspector(&mockTypeInspector{
-			FindFuncSignatureFunc: func(pkgAlias, functionName, _, _ string) *inspector_dto.FunctionSignature {
+			FindFuncSignatureFunc: func(_ context.Context, pkgAlias, functionName, _, _ string) *inspector_dto.FunctionSignature {
 				if pkgAlias == "" && functionName == "myFunc" {
 					return expectedSig
 				}
@@ -273,7 +274,7 @@ func TestResolveFunctionSignatureFast_FallbackWithoutSymbolTable(t *testing.T) {
 		CurrentGoSourcePath:      "/test/pkg/main.go",
 	}
 
-	result := document.resolveFunctionSignatureFast(callCtx, analysisCtx)
+	result := document.resolveFunctionSignatureFast(t.Context(), callCtx, analysisCtx)
 	if result == nil {
 		t.Fatal("expected non-nil signature from fallback path")
 	}
@@ -304,7 +305,7 @@ func TestGetSignatureHelpFast_ResolvesFunction(t *testing.T) {
 		}).
 		WithScope(analysisCtx).
 		WithTypeInspector(&mockTypeInspector{
-			FindFuncSignatureFunc: func(_, functionName, _, _ string) *inspector_dto.FunctionSignature {
+			FindFuncSignatureFunc: func(_ context.Context, _, functionName, _, _ string) *inspector_dto.FunctionSignature {
 				if functionName == "myHelper" {
 					return expectedSig
 				}

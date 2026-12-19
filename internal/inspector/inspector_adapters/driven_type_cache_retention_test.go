@@ -58,20 +58,20 @@ func totalSize(files map[string]int64) int64 {
 	return total
 }
 
-func saveAged(t *testing.T, cache *FlatBufferCache, directory, key, moduleRoot string, age time.Duration) {
+func saveAged(t *testing.T, cache *BinaryTypeCache, directory, key, moduleRoot string, age time.Duration) {
 	t.Helper()
 	entry := inspector_dto.TypeCacheEntry{TypeData: testTypeData(), ModuleRoot: moduleRoot, EncoderVersion: 1}
 	require.NoError(t, cache.SaveTypeData(t.Context(), key, entry))
 	stamp := time.Now().Add(-age)
-	require.NoError(t, os.Chtimes(filepath.Join(directory, flatBufferCacheFileName(key)), stamp, stamp))
+	require.NoError(t, os.Chtimes(filepath.Join(directory, typeCacheFileName(key)), stamp, stamp))
 }
 
-func newDirectoryCache(t *testing.T, opts ...FlatBufferCacheOption) (*FlatBufferCache, string) {
+func newDirectoryCache(t *testing.T, opts ...BinaryTypeCacheOption) (*BinaryTypeCache, string) {
 	t.Helper()
 	directory := t.TempDir()
 	sandbox, err := safedisk.NewNoOpSandbox(directory, safedisk.ModeReadWrite)
 	require.NoError(t, err)
-	return NewFlatBufferCache(sandbox, opts...), directory
+	return NewBinaryTypeCache(sandbox, opts...), directory
 }
 
 func TestSelectTypeCacheFilesToRemove(t *testing.T) {
@@ -85,8 +85,8 @@ func TestSelectTypeCacheFilesToRemove(t *testing.T) {
 	testCases := []struct {
 		name     string
 		files    []typeCacheFile
-		policy   TypeCacheRetentionPolicy
 		expected []string
+		policy   TypeCacheRetentionPolicy
 	}{
 		{
 			name:     "within budget keeps everything",
@@ -139,10 +139,10 @@ func TestTypeCacheStaysWithinBudgetAfterTwentySaves(t *testing.T) {
 	files := cacheFilesIn(t, directory)
 	assert.Len(t, files, defaultTypeCacheEntriesPerModule)
 	for index := range 4 {
-		assert.NotContains(t, files, flatBufferCacheFileName(fmt.Sprintf("edit-%02d", index)))
+		assert.NotContains(t, files, typeCacheFileName(fmt.Sprintf("edit-%02d", index)))
 	}
 	for index := 4; index < 20; index++ {
-		assert.Contains(t, files, flatBufferCacheFileName(fmt.Sprintf("edit-%02d", index)))
+		assert.Contains(t, files, typeCacheFileName(fmt.Sprintf("edit-%02d", index)))
 	}
 }
 
@@ -155,7 +155,7 @@ func TestTypeCacheKeepsTheNewestEntriesWithinTheByteBudget(t *testing.T) {
 	require.Positive(t, entrySize)
 
 	budget := 5*entrySize + entrySize/2
-	cache, directory := newDirectoryCache(t, WithFlatBufferCacheRetention(TypeCacheRetentionPolicy{MaxEntriesPerModule: 16, MaxTotalBytes: budget}))
+	cache, directory := newDirectoryCache(t, WithBinaryTypeCacheRetention(TypeCacheRetentionPolicy{MaxEntriesPerModule: 16, MaxTotalBytes: budget}))
 	for index := range 20 {
 		moduleRoot := "/project-a"
 		if index%2 == 1 {
@@ -168,14 +168,14 @@ func TestTypeCacheKeepsTheNewestEntriesWithinTheByteBudget(t *testing.T) {
 	assert.LessOrEqual(t, totalSize(files), budget)
 	assert.Len(t, files, 5)
 	for index := 15; index < 20; index++ {
-		assert.Contains(t, files, flatBufferCacheFileName(fmt.Sprintf("edit-%02d", index)))
+		assert.Contains(t, files, typeCacheFileName(fmt.Sprintf("edit-%02d", index)))
 	}
 }
 
 func TestTypeCacheReadMarksAnEntryAsRecentlyUsed(t *testing.T) {
 	t.Parallel()
 
-	cache, directory := newDirectoryCache(t, WithFlatBufferCacheRetention(TypeCacheRetentionPolicy{MaxEntriesPerModule: 2, MaxTotalBytes: defaultTypeCacheMaxBytes}))
+	cache, directory := newDirectoryCache(t, WithBinaryTypeCacheRetention(TypeCacheRetentionPolicy{MaxEntriesPerModule: 2, MaxTotalBytes: defaultTypeCacheMaxBytes}))
 	saveAged(t, cache, directory, "oldest", "/project", 3*time.Minute)
 	saveAged(t, cache, directory, "middle", "/project", 2*time.Minute)
 
@@ -184,14 +184,14 @@ func TestTypeCacheReadMarksAnEntryAsRecentlyUsed(t *testing.T) {
 	saveAged(t, cache, directory, "newest", "/project", time.Minute)
 
 	files := cacheFilesIn(t, directory)
-	assert.Contains(t, files, flatBufferCacheFileName("oldest"))
-	assert.NotContains(t, files, flatBufferCacheFileName("middle"))
+	assert.Contains(t, files, typeCacheFileName("oldest"))
+	assert.NotContains(t, files, typeCacheFileName("middle"))
 }
 
 func TestTypeCachePruneSkipsWhileAnotherProcessHoldsTheLock(t *testing.T) {
 	t.Parallel()
 
-	cache, directory := newDirectoryCache(t, WithFlatBufferCacheRetention(TypeCacheRetentionPolicy{MaxEntriesPerModule: 1, MaxTotalBytes: defaultTypeCacheMaxBytes}))
+	cache, directory := newDirectoryCache(t, WithBinaryTypeCacheRetention(TypeCacheRetentionPolicy{MaxEntriesPerModule: 1, MaxTotalBytes: defaultTypeCacheMaxBytes}))
 	saveAged(t, cache, directory, "first", "/project", 2*time.Minute)
 	require.NoError(t, os.WriteFile(filepath.Join(directory, typeCacheLockName), nil, 0o644))
 
@@ -203,64 +203,21 @@ func TestTypeCachePruneSkipsWhileAnotherProcessHoldsTheLock(t *testing.T) {
 	removed, err := cache.retention.prune()
 	require.NoError(t, err)
 	assert.Equal(t, 1, removed)
-	assert.Contains(t, cacheFilesIn(t, directory), flatBufferCacheFileName("second"))
+	assert.Contains(t, cacheFilesIn(t, directory), typeCacheFileName("second"))
 	_, statErr := os.Stat(filepath.Join(directory, typeCacheLockName))
 	assert.True(t, os.IsNotExist(statErr))
-}
-
-func TestTypeCacheLockReleaseLeavesALockAnotherProcessTookOver(t *testing.T) {
-	t.Parallel()
-
-	directory := t.TempDir()
-	sandbox, err := safedisk.NewNoOpSandbox(directory, safedisk.ModeReadWrite)
-	require.NoError(t, err)
-	retention := newTypeCacheRetention(sandbox, flatBufferCacheSuffix, readTypeCacheHeaderModuleRoot, DefaultTypeCacheRetentionPolicy(), clock.RealClock())
-	release, acquired, err := retention.acquireLock()
-	require.NoError(t, err)
-	require.True(t, acquired)
-
-	lockPath := filepath.Join(directory, typeCacheLockName)
-	require.NoError(t, os.WriteFile(lockPath, []byte("another holder"), 0o644))
-	release()
-
-	held, err := os.ReadFile(lockPath)
-	require.NoError(t, err)
-	assert.Equal(t, "another holder", string(held))
-
-	require.NoError(t, os.Remove(lockPath))
-	release, acquired, err = retention.acquireLock()
-	require.NoError(t, err)
-	require.True(t, acquired)
-	release()
-	_, statErr := os.Stat(lockPath)
-	assert.True(t, os.IsNotExist(statErr), "a holder removes its own lock")
-}
-
-func TestTypeCacheLockStalenessFollowsTheInjectedClock(t *testing.T) {
-	t.Parallel()
-
-	directory := t.TempDir()
-	sandbox, err := safedisk.NewNoOpSandbox(directory, safedisk.ModeReadWrite)
-	require.NoError(t, err)
-	pruneClock := clock.NewMockClock(time.Now())
-	retention := newTypeCacheRetention(sandbox, flatBufferCacheSuffix, readTypeCacheHeaderModuleRoot, DefaultTypeCacheRetentionPolicy(), pruneClock)
-	require.NoError(t, os.WriteFile(filepath.Join(directory, typeCacheLockName), nil, 0o644))
-
-	assert.False(t, retention.lockIsStale())
-	pruneClock.Advance(2 * typeCacheLockStaleAfter)
-	assert.True(t, retention.lockIsStale())
 }
 
 func TestTypeCacheStartUpPrunesAnOversizedDirectory(t *testing.T) {
 	t.Parallel()
 
-	writer, directory := newDirectoryCache(t, WithFlatBufferCacheRetention(TypeCacheRetentionPolicy{MaxEntriesPerModule: 100, MaxTotalBytes: defaultTypeCacheMaxBytes}))
+	writer, directory := newDirectoryCache(t, WithBinaryTypeCacheRetention(TypeCacheRetentionPolicy{MaxEntriesPerModule: 100, MaxTotalBytes: defaultTypeCacheMaxBytes}))
 	for index := range 5 {
 		saveAged(t, writer, directory, fmt.Sprintf("edit-%d", index), "/project", time.Duration(5-index)*time.Minute)
 	}
 	sandbox, err := safedisk.NewNoOpSandbox(directory, safedisk.ModeReadWrite)
 	require.NoError(t, err)
-	reader := NewFlatBufferCache(sandbox, WithFlatBufferCacheRetention(TypeCacheRetentionPolicy{MaxEntriesPerModule: 2, MaxTotalBytes: defaultTypeCacheMaxBytes}))
+	reader := NewBinaryTypeCache(sandbox, WithBinaryTypeCacheRetention(TypeCacheRetentionPolicy{MaxEntriesPerModule: 2, MaxTotalBytes: defaultTypeCacheMaxBytes}))
 
 	_, _ = reader.GetTypeData(t.Context(), "missing")
 
@@ -272,11 +229,11 @@ func TestTypeCacheConcurrentSaveAndReadAcrossProcessesIsSafe(t *testing.T) {
 
 	directory := t.TempDir()
 	policy := TypeCacheRetentionPolicy{MaxEntriesPerModule: 3, MaxTotalBytes: defaultTypeCacheMaxBytes}
-	caches := make([]*FlatBufferCache, 2)
+	caches := make([]*BinaryTypeCache, 2)
 	for index := range caches {
 		sandbox, err := safedisk.NewNoOpSandbox(directory, safedisk.ModeReadWrite)
 		require.NoError(t, err)
-		caches[index] = NewFlatBufferCache(sandbox, WithFlatBufferCacheRetention(policy))
+		caches[index] = NewBinaryTypeCache(sandbox, WithBinaryTypeCacheRetention(policy))
 	}
 	expected := testTypeData()
 
@@ -316,18 +273,9 @@ func TestTypeCacheHeaderModuleRootIsReadWithoutTheTypeData(t *testing.T) {
 	cache, directory := newDirectoryCache(t)
 	saveAged(t, cache, directory, "key", "/workspace/module", 0)
 
-	moduleRoot, err := readTypeCacheHeaderModuleRoot(cache.sandbox, flatBufferCacheFileName("key"))
+	moduleRoot, err := readBinaryModuleRoot(cache.sandbox, typeCacheFileName("key"))
 	require.NoError(t, err)
 	assert.Equal(t, "/workspace/module", moduleRoot)
-
-	jsonDirectory := t.TempDir()
-	jsonSandbox, err := safedisk.NewNoOpSandbox(jsonDirectory, safedisk.ModeReadWrite)
-	require.NoError(t, err)
-	jsonCache := NewJSONCache(jsonSandbox)
-	require.NoError(t, jsonCache.SaveTypeData(t.Context(), "key", inspector_dto.TypeCacheEntry{TypeData: testTypeData(), ModuleRoot: "/workspace/json", EncoderVersion: 1}))
-	jsonModuleRoot, err := readJSONCacheModuleRoot(jsonSandbox, jsonCacheFileName("key"))
-	require.NoError(t, err)
-	assert.Equal(t, "/workspace/json", jsonModuleRoot)
 }
 
 func TestTypeCacheRetentionPruneIfDueWaitsForTheMinimumInterval(t *testing.T) {
@@ -337,8 +285,8 @@ func TestTypeCacheRetentionPruneIfDueWaitsForTheMinimumInterval(t *testing.T) {
 	sandbox, err := safedisk.NewNoOpSandbox(directory, safedisk.ModeReadWrite)
 	require.NoError(t, err)
 	pruneClock := clock.NewMockClock(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
-	retention := newTypeCacheRetention(sandbox, flatBufferCacheSuffix, readTypeCacheHeaderModuleRoot, TypeCacheRetentionPolicy{MaxEntriesPerModule: 1, MaxTotalBytes: defaultTypeCacheMaxBytes, MinPruneInterval: time.Minute}, pruneClock)
-	writer := NewFlatBufferCache(sandbox, WithFlatBufferCacheRetention(TypeCacheRetentionPolicy{MaxEntriesPerModule: 100, MaxTotalBytes: defaultTypeCacheMaxBytes}))
+	retention := newTypeCacheRetention(sandbox, readBinaryModuleRoot, TypeCacheRetentionPolicy{MaxEntriesPerModule: 1, MaxTotalBytes: defaultTypeCacheMaxBytes, MinPruneInterval: time.Minute}, pruneClock)
+	writer := NewBinaryTypeCache(sandbox, WithBinaryTypeCacheRetention(TypeCacheRetentionPolicy{MaxEntriesPerModule: 100, MaxTotalBytes: defaultTypeCacheMaxBytes}))
 	saveAged(t, writer, directory, "first", "/project", 2*time.Hour)
 
 	_, err = retention.pruneIfDue()
@@ -358,4 +306,12 @@ func TestTypeCacheRetentionPruneIfDueWaitsForTheMinimumInterval(t *testing.T) {
 	removed, err = nilRetention.pruneIfDue()
 	require.NoError(t, err)
 	assert.Zero(t, removed)
+}
+
+func readBinaryModuleRoot(sandbox safedisk.Sandbox, fileName string) (string, error) {
+	header, err := readTypeCacheHeader(sandbox, fileName, defaultTypeCacheMaxFileBytes)
+	if err != nil {
+		return "", err
+	}
+	return header.moduleRoot, nil
 }

@@ -23,13 +23,13 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/collection/collection_dto"
 	"piko.sh/piko/internal/search/search_adapters"
 	"piko.sh/piko/internal/search/search_domain"
 	"piko.sh/piko/internal/search/search_dto"
-	"piko.sh/piko/internal/search/search_schema/search_schema_gen"
 )
 
 func TestIntegration_EndToEnd_FastMode(t *testing.T) {
@@ -54,34 +54,26 @@ func TestIntegration_EndToEnd_FastMode(t *testing.T) {
 		},
 	}
 
-	builder := search_domain.NewIndexBuilder()
+	builder := search_domain.NewIndexBuilder(search_adapters.NewPeriwinkleIndexEncoder())
 	config := search_domain.DefaultIndexBuildConfig()
-	config.AnalysisMode = search_schema_gen.SearchModeFast
+	config.AnalysisMode = search_dto.SearchModeFast
 
 	indexData, err := builder.BuildIndex(
 		context.Background(),
 		"test-collection",
 		testDocuments,
-		search_schema_gen.SearchModeFast,
+		search_dto.SearchModeFast,
 		config,
 	)
-	if err != nil {
-		t.Fatalf("Failed to build index: %v", err)
-	}
+	require.NoError(t, err)
 
-	if len(indexData) == 0 {
-		t.Fatal("Index data is empty")
-	}
+	require.NotEmpty(t, indexData, "index data")
 
-	reader := search_adapters.NewFlatBufferIndexReader()
-	if err := reader.LoadIndex(indexData); err != nil {
-		t.Fatalf("Failed to load index: %v", err)
-	}
+	reader := search_adapters.NewPeriwinkleIndexReader()
+	require.NoError(t, reader.LoadIndex(indexData), "loading index")
 
 	corpusStats := reader.GetCorpusStats()
-	if corpusStats.TotalDocuments != uint32(len(testDocuments)) {
-		t.Errorf("Expected %d documents, got %d", len(testDocuments), corpusStats.TotalDocuments)
-	}
+	assert.EqualValues(t, len(testDocuments), corpusStats.TotalDocuments, "document count")
 
 	processor := search_domain.NewQueryProcessorForIndex(reader)
 	scorer := search_domain.NewBM25Scorer(search_domain.BM25DefaultK1, search_domain.BM25DefaultB)
@@ -100,19 +92,12 @@ func TestIntegration_EndToEnd_FastMode(t *testing.T) {
 		scorer,
 		searchConfig,
 	)
-	if err != nil {
-		t.Fatalf("Search failed: %v", err)
-	}
+	require.NoError(t, err)
 
-	if len(results) < 1 {
-		t.Error("Expected at least 1 result for 'programming'")
-	}
+	assert.NotEmpty(t, results, "results for 'programming'")
 
 	for i := 1; i < len(results); i++ {
-		if results[i].Score > results[i-1].Score {
-			t.Errorf("Results not sorted: result[%d].Score (%f) > result[%d].Score (%f)",
-				i, results[i].Score, i-1, results[i-1].Score)
-		}
+		assert.LessOrEqual(t, results[i].Score, results[i-1].Score, "result %d is ranked above a better result", i)
 	}
 }
 
@@ -178,7 +163,7 @@ func TestIntegration_IndexBuilder_MultipleDocuments(t *testing.T) {
 		},
 	}
 
-	builder := search_domain.NewIndexBuilder()
+	builder := search_domain.NewIndexBuilder(search_adapters.NewPeriwinkleIndexEncoder())
 	config := search_domain.DefaultIndexBuildConfig()
 
 	for _, tc := range testCases {
@@ -189,28 +174,21 @@ func TestIntegration_IndexBuilder_MultipleDocuments(t *testing.T) {
 				context.Background(),
 				"test-collection",
 				tc.docs,
-				search_schema_gen.SearchModeFast,
+				search_dto.SearchModeFast,
 				config,
 			)
-			if err != nil {
-				t.Fatalf("BuildIndex failed: %v", err)
-			}
+			require.NoError(t, err)
 
-			reader := search_adapters.NewFlatBufferIndexReader()
-			if err := reader.LoadIndex(indexData); err != nil {
-				t.Fatalf("Failed to load index: %v", err)
-			}
+			reader := search_adapters.NewPeriwinkleIndexReader()
+			require.NoError(t, reader.LoadIndex(indexData), "loading index")
 
 			stats := reader.GetCorpusStats()
-			if stats.TotalDocuments != tc.expectedDocCount {
-				t.Errorf("Expected %d documents, got %d", tc.expectedDocCount, stats.TotalDocuments)
-			}
+			assert.Equal(t, tc.expectedDocCount, stats.TotalDocuments, "document count")
 
 			for _, term := range tc.validateTerms {
 				postings, _, err := reader.GetTermPostings(term)
-				if err != nil || len(postings) == 0 {
-					t.Errorf("Expected term '%s' to be in index", term)
-				}
+				assert.NoError(t, err, "term %q", term)
+				assert.NotEmpty(t, postings, "term %q must be in the index", term)
 			}
 		})
 	}
@@ -236,24 +214,20 @@ func TestIntegration_QueryProcessor_Search(t *testing.T) {
 		},
 	}
 
-	builder := search_domain.NewIndexBuilder()
+	builder := search_domain.NewIndexBuilder(search_adapters.NewPeriwinkleIndexEncoder())
 	config := search_domain.DefaultIndexBuildConfig()
 
 	indexData, err := builder.BuildIndex(
 		context.Background(),
 		"test",
 		docs,
-		search_schema_gen.SearchModeFast,
+		search_dto.SearchModeFast,
 		config,
 	)
-	if err != nil {
-		t.Fatalf("Failed to build index: %v", err)
-	}
+	require.NoError(t, err)
 
-	reader := search_adapters.NewFlatBufferIndexReader()
-	if err := reader.LoadIndex(indexData); err != nil {
-		t.Fatalf("Failed to load index: %v", err)
-	}
+	reader := search_adapters.NewPeriwinkleIndexReader()
+	require.NoError(t, reader.LoadIndex(indexData), "loading index")
 
 	processor := search_domain.NewQueryProcessorForIndex(reader)
 	scorer := search_domain.NewBM25Scorer(search_domain.BM25DefaultK1, search_domain.BM25DefaultB)
@@ -303,16 +277,10 @@ func TestIntegration_QueryProcessor_Search(t *testing.T) {
 				scorer,
 				searchConfig,
 			)
-			if err != nil {
-				t.Fatalf("Search failed: %v", err)
-			}
+			require.NoError(t, err)
 
-			if len(results) < tc.minResults {
-				t.Errorf("Expected at least %d results, got %d", tc.minResults, len(results))
-			}
-			if len(results) > tc.maxResults {
-				t.Errorf("Expected at most %d results, got %d", tc.maxResults, len(results))
-			}
+			assert.GreaterOrEqual(t, len(results), tc.minResults, "result count")
+			assert.LessOrEqual(t, len(results), tc.maxResults, "result count")
 		})
 	}
 }
@@ -329,16 +297,14 @@ func TestIntegration_ContextCancellation(t *testing.T) {
 		}
 	}
 
-	builder := search_domain.NewIndexBuilder()
+	builder := search_domain.NewIndexBuilder(search_adapters.NewPeriwinkleIndexEncoder())
 	config := search_domain.DefaultIndexBuildConfig()
 
 	ctx, cancel := context.WithCancelCause(context.Background())
 	cancel(fmt.Errorf("test: simulating cancelled context"))
 
-	_, err := builder.BuildIndex(ctx, "test", docs, search_schema_gen.SearchModeFast, config)
-	if err == nil {
-		t.Error("Expected error from cancelled context, got nil")
-	}
+	_, err := builder.BuildIndex(ctx, "test", docs, search_dto.SearchModeFast, config)
+	assert.Error(t, err)
 }
 
 func TestIntegration_RepeatedQueryReturnsTheSameOrder(t *testing.T) {
@@ -352,10 +318,10 @@ func TestIntegration_RepeatedQueryReturnsTheSameOrder(t *testing.T) {
 			RawContent: "Routing and route matching for pages.",
 		})
 	}
-	builder := search_domain.NewIndexBuilder()
-	indexData, err := builder.BuildIndex(t.Context(), "test", docs, search_schema_gen.SearchModeSmart, search_domain.DefaultIndexBuildConfig())
+	builder := search_domain.NewIndexBuilder(search_adapters.NewPeriwinkleIndexEncoder())
+	indexData, err := builder.BuildIndex(t.Context(), "test", docs, search_dto.SearchModeSmart, search_domain.DefaultIndexBuildConfig())
 	require.NoError(t, err, "building the index")
-	reader := search_adapters.NewFlatBufferIndexReader()
+	reader := search_adapters.NewPeriwinkleIndexReader()
 	require.NoError(t, reader.LoadIndex(indexData), "loading the index")
 	searchConfig := search_dto.SearchConfig{
 		Fields: []search_dto.SearchField{

@@ -19,6 +19,9 @@
 package driven_code_emitter_go_literal
 
 import (
+	"bytes"
+	"go/format"
+	"go/token"
 	"testing"
 
 	goast "go/ast"
@@ -453,4 +456,32 @@ func TestEmitHybridCollectionFetcher(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBuildHybridGetterFunc_ReportsDecodeErrors(t *testing.T) {
+	t.Parallel()
+
+	functionDeclaration := buildHybridGetterFunc("hybridGet1", &collection_dto.DynamicCollectionInfo{
+		HybridMode:     true,
+		ProviderName:   "markdown",
+		CollectionName: "blog",
+		TargetType:     cachedIdent("Post"),
+	})
+
+	var buffer bytes.Buffer
+	require.NoError(t, format.Node(&buffer, token.NewFileSet(), functionDeclaration))
+
+	expected := `func hybridGet1(ctx context.Context) []Post {
+	blob, needsRevalidation := pikoruntime.GetHybridBlob(ctx, "markdown", "blog")
+	if needsRevalidation {
+		go pikoruntime.TriggerHybridRevalidation(ctx, "markdown", "blog")
+	}
+	items, err := pikoruntime.DecodeCollectionBlob[Post](ctx, blob)
+	if err != nil {
+		pikoruntime.ReportHybridDecodeFailure(ctx, "markdown", "blog", err)
+		return nil
+	}
+	return items
+}`
+	assert.Equal(t, expected, buffer.String())
 }

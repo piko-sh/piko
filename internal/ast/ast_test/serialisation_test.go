@@ -407,7 +407,7 @@ func TestSerialisation_MemoDirectiveRoundTrip(t *testing.T) {
 			require.NoError(t, err)
 			require.NotEmpty(t, decoded.RootNodes)
 
-			require.NotNil(t, decoded.RootNodes[0].GetDirective(ast_domain.DirectiveMemo), "DirMemo must survive the flatbuffer round-trip")
+			require.NotNil(t, decoded.RootNodes[0].GetDirective(ast_domain.DirectiveMemo), "DirMemo must survive the binary round-trip")
 			assertASTsAreEqual(t, original, decoded)
 		})
 	}

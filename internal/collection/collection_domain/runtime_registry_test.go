@@ -25,6 +25,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/collection/collection_dto"
 )
 
@@ -36,18 +38,12 @@ func TestRegisterProvider(t *testing.T) {
 	}
 
 	err := RegisterProvider(provider)
-	if err != nil {
-		t.Fatalf("RegisterProvider() failed: %v", err)
-	}
+	require.NoError(t, err, "RegisterProvider() failed")
 
 	retrieved, err := GetProvider("test-provider")
-	if err != nil {
-		t.Fatalf("GetProvider() failed: %v", err)
-	}
+	require.NoError(t, err, "GetProvider() failed")
 
-	if retrieved.Name() != "test-provider" {
-		t.Errorf("Expected provider name 'test-provider', got %q", retrieved.Name())
-	}
+	assert.Equal(t, "test-provider", retrieved.Name())
 }
 
 func TestRegisterProvider_DuplicateFails(t *testing.T) {
@@ -61,19 +57,12 @@ func TestRegisterProvider_DuplicateFails(t *testing.T) {
 	}
 
 	err := RegisterProvider(provider1)
-	if err != nil {
-		t.Fatalf("First RegisterProvider() failed: %v", err)
-	}
+	require.NoError(t, err, "first RegisterProvider() failed")
 
 	err = RegisterProvider(provider2)
-	if err == nil {
-		t.Fatal("Expected error for duplicate registration, got nil")
-	}
+	require.Error(t, err, "expected error for duplicate registration")
 
-	expectedMessage := "runtime provider 'duplicate' already registered"
-	if err.Error() != expectedMessage {
-		t.Errorf("Expected error message %q, got %q", expectedMessage, err.Error())
-	}
+	assert.EqualError(t, err, "runtime provider 'duplicate' already registered")
 }
 
 func TestRegisterProvider_MultipleProviders(t *testing.T) {
@@ -86,16 +75,12 @@ func TestRegisterProvider_MultipleProviders(t *testing.T) {
 		err := RegisterProvider(&MockRuntimeProvider{
 			NameFunc: func() string { return n },
 		})
-		if err != nil {
-			t.Fatalf("RegisterProvider(%q) failed: %v", name, err)
-		}
+		require.NoError(t, err, "RegisterProvider(%q) failed", name)
 	}
 
 	for _, name := range providers {
 		_, err := GetProvider(name)
-		if err != nil {
-			t.Errorf("GetProvider(%q) failed: %v", name, err)
-		}
+		assert.NoError(t, err, "GetProvider(%q) failed", name)
 	}
 }
 
@@ -103,13 +88,9 @@ func TestGetProvider_NotFound(t *testing.T) {
 	ResetRuntimeProviderRegistry()
 
 	_, err := GetProvider("nonexistent")
-	if err == nil {
-		t.Fatal("Expected error for nonexistent provider, got nil")
-	}
+	require.Error(t, err, "expected error for nonexistent provider")
 
-	if !containsString(err.Error(), "nonexistent") {
-		t.Errorf("Error message should contain provider name, got: %v", err)
-	}
+	assert.ErrorContains(t, err, "nonexistent", "error message should contain provider name")
 }
 
 func TestGetProvider_Success(t *testing.T) {
@@ -118,18 +99,12 @@ func TestGetProvider_Success(t *testing.T) {
 	provider := &MockRuntimeProvider{
 		NameFunc: func() string { return "my-provider" },
 	}
-	if err := RegisterProvider(provider); err != nil {
-		t.Fatalf("RegisterProvider() failed: %v", err)
-	}
+	require.NoError(t, RegisterProvider(provider), "RegisterProvider() failed")
 
 	retrieved, err := GetProvider("my-provider")
-	if err != nil {
-		t.Fatalf("GetProvider() failed: %v", err)
-	}
+	require.NoError(t, err, "GetProvider() failed")
 
-	if retrieved != provider {
-		t.Error("GetProvider() returned different instance than registered")
-	}
+	assert.Same(t, provider, retrieved, "GetProvider() returned different instance than registered")
 }
 
 func TestFetchCollection_Success(t *testing.T) {
@@ -140,26 +115,18 @@ func TestFetchCollection_Success(t *testing.T) {
 		NameFunc: func() string { return "fetch-provider" },
 		FetchFunc: func(_ context.Context, collectionName string, _ *collection_dto.FetchOptions, _ any) error {
 			fetchCalled = true
-			if collectionName != "blog" {
-				t.Errorf("Expected collection 'blog', got %q", collectionName)
-			}
+			assert.Equal(t, "blog", collectionName)
 			return nil
 		},
 	}
 
-	if err := RegisterProvider(provider); err != nil {
-		t.Fatalf("RegisterProvider() failed: %v", err)
-	}
+	require.NoError(t, RegisterProvider(provider), "RegisterProvider() failed")
 
 	var target []any
 	err := FetchCollection(context.Background(), "fetch-provider", "blog", nil, &target)
-	if err != nil {
-		t.Fatalf("FetchCollection() failed: %v", err)
-	}
+	require.NoError(t, err, "FetchCollection() failed")
 
-	if !fetchCalled {
-		t.Error("Provider Fetch() was not called")
-	}
+	assert.True(t, fetchCalled, "provider Fetch() was not called")
 }
 
 func TestFetchCollection_ProviderNotFound(t *testing.T) {
@@ -167,9 +134,7 @@ func TestFetchCollection_ProviderNotFound(t *testing.T) {
 
 	var target []any
 	err := FetchCollection(context.Background(), "nonexistent", "blog", nil, &target)
-	if err == nil {
-		t.Error("Expected error for nonexistent provider, got nil")
-	}
+	assert.Error(t, err, "expected error for nonexistent provider")
 }
 
 func TestFetchCollection_ProviderFetchError(t *testing.T) {
@@ -183,19 +148,13 @@ func TestFetchCollection_ProviderFetchError(t *testing.T) {
 		},
 	}
 
-	if err := RegisterProvider(provider); err != nil {
-		t.Fatalf("RegisterProvider() failed: %v", err)
-	}
+	require.NoError(t, RegisterProvider(provider), "RegisterProvider() failed")
 
 	var target []any
 	err := FetchCollection(context.Background(), "error-provider", "blog", nil, &target)
-	if err == nil {
-		t.Error("Expected error from provider fetch, got nil")
-	}
+	require.Error(t, err, "expected error from provider fetch")
 
-	if !errors.Is(err, expectedErr) {
-		t.Errorf("Expected wrapped error containing %v, got %v", expectedErr, err)
-	}
+	assert.ErrorIs(t, err, expectedErr)
 }
 
 func TestFetchCollection_WithOptions(t *testing.T) {
@@ -210,9 +169,7 @@ func TestFetchCollection_WithOptions(t *testing.T) {
 		},
 	}
 
-	if err := RegisterProvider(provider); err != nil {
-		t.Fatalf("RegisterProvider() failed: %v", err)
-	}
+	require.NoError(t, RegisterProvider(provider), "RegisterProvider() failed")
 
 	options := &collection_dto.FetchOptions{
 		Locale: "en-GB",
@@ -220,17 +177,11 @@ func TestFetchCollection_WithOptions(t *testing.T) {
 
 	var target []any
 	err := FetchCollection(context.Background(), "options-provider", "blog", options, &target)
-	if err != nil {
-		t.Fatalf("FetchCollection() failed: %v", err)
-	}
+	require.NoError(t, err, "FetchCollection() failed")
 
-	if receivedOptions == nil {
-		t.Fatal("Provider did not receive options")
-	}
+	require.NotNil(t, receivedOptions, "provider did not receive options")
 
-	if receivedOptions.Locale != "en-GB" {
-		t.Errorf("Expected locale 'en-GB', got %q", receivedOptions.Locale)
-	}
+	assert.Equal(t, "en-GB", receivedOptions.Locale)
 }
 
 func TestDefaultRuntimeProviderRegistry_Register(t *testing.T) {
@@ -242,14 +193,10 @@ func TestDefaultRuntimeProviderRegistry_Register(t *testing.T) {
 		NameFunc: func() string { return "default-test" },
 	}
 	err := registry.Register(provider)
-	if err != nil {
-		t.Fatalf("Register() failed: %v", err)
-	}
+	require.NoError(t, err, "Register() failed")
 
 	_, err = GetProvider("default-test")
-	if err != nil {
-		t.Errorf("Provider not accessible via GetProvider: %v", err)
-	}
+	assert.NoError(t, err, "provider not accessible via GetProvider")
 }
 
 func TestDefaultRuntimeProviderRegistry_Get(t *testing.T) {
@@ -258,19 +205,13 @@ func TestDefaultRuntimeProviderRegistry_Get(t *testing.T) {
 	provider := &MockRuntimeProvider{
 		NameFunc: func() string { return "get-test" },
 	}
-	if err := RegisterProvider(provider); err != nil {
-		t.Fatalf("RegisterProvider() failed: %v", err)
-	}
+	require.NoError(t, RegisterProvider(provider), "RegisterProvider() failed")
 
 	registry := NewDefaultRuntimeProviderRegistry()
 	retrieved, err := registry.Get("get-test")
-	if err != nil {
-		t.Fatalf("Get() failed: %v", err)
-	}
+	require.NoError(t, err, "Get() failed")
 
-	if retrieved.Name() != "get-test" {
-		t.Errorf("Expected name 'get-test', got %q", retrieved.Name())
-	}
+	assert.Equal(t, "get-test", retrieved.Name())
 }
 
 func TestDefaultRuntimeProviderRegistry_List(t *testing.T) {
@@ -279,29 +220,19 @@ func TestDefaultRuntimeProviderRegistry_List(t *testing.T) {
 	providers := []string{"list-a", "list-b", "list-c"}
 	for _, name := range providers {
 		n := name
-		if err := RegisterProvider(&MockRuntimeProvider{
+		err := RegisterProvider(&MockRuntimeProvider{
 			NameFunc: func() string { return n },
-		}); err != nil {
-			t.Fatalf("RegisterProvider() failed: %v", err)
-		}
+		})
+		require.NoError(t, err, "RegisterProvider() failed")
 	}
 
 	registry := NewDefaultRuntimeProviderRegistry()
 	names := registry.List()
 
-	if len(names) != len(providers) {
-		t.Errorf("Expected %d providers, got %d", len(providers), len(names))
-	}
-
-	nameMap := make(map[string]bool)
-	for _, n := range names {
-		nameMap[n] = true
-	}
+	assert.Len(t, names, len(providers))
 
 	for _, expected := range providers {
-		if !nameMap[expected] {
-			t.Errorf("Expected provider %q in list", expected)
-		}
+		assert.Contains(t, names, expected, "expected provider %q in list", expected)
 	}
 }
 
@@ -310,19 +241,14 @@ func TestDefaultRuntimeProviderRegistry_Has(t *testing.T) {
 
 	registry := NewDefaultRuntimeProviderRegistry()
 
-	if registry.Has("nonexistent") {
-		t.Error("Has() returned true for nonexistent provider")
-	}
+	assert.False(t, registry.Has("nonexistent"), "Has() returned true for nonexistent provider")
 
-	if err := RegisterProvider(&MockRuntimeProvider{
+	err := RegisterProvider(&MockRuntimeProvider{
 		NameFunc: func() string { return "has-test" },
-	}); err != nil {
-		t.Fatalf("RegisterProvider() failed: %v", err)
-	}
+	})
+	require.NoError(t, err, "RegisterProvider() failed")
 
-	if !registry.Has("has-test") {
-		t.Error("Has() returned false for existing provider")
-	}
+	assert.True(t, registry.Has("has-test"), "Has() returned false for existing provider")
 }
 
 func TestDefaultRuntimeProviderRegistry_Fetch(t *testing.T) {
@@ -337,20 +263,14 @@ func TestDefaultRuntimeProviderRegistry_Fetch(t *testing.T) {
 		},
 	}
 
-	if err := RegisterProvider(provider); err != nil {
-		t.Fatalf("RegisterProvider() failed: %v", err)
-	}
+	require.NoError(t, RegisterProvider(provider), "RegisterProvider() failed")
 
 	registry := NewDefaultRuntimeProviderRegistry()
 	var target []any
 	err := registry.Fetch(context.Background(), "registry-fetch", "collection", nil, &target)
-	if err != nil {
-		t.Fatalf("Fetch() failed: %v", err)
-	}
+	require.NoError(t, err, "Fetch() failed")
 
-	if !fetchCalled {
-		t.Error("Provider Fetch() was not called")
-	}
+	assert.True(t, fetchCalled, "provider Fetch() was not called")
 }
 
 func TestRegisterProvider_Concurrent(t *testing.T) {
@@ -375,19 +295,16 @@ func TestRegisterProvider_Concurrent(t *testing.T) {
 
 	registry := NewDefaultRuntimeProviderRegistry()
 	names := registry.List()
-	if len(names) == 0 {
-		t.Error("Expected at least one provider to be registered")
-	}
+	assert.NotEmpty(t, names, "expected at least one provider to be registered")
 }
 
 func TestGetProvider_Concurrent(t *testing.T) {
 	ResetRuntimeProviderRegistry()
 
-	if err := RegisterProvider(&MockRuntimeProvider{
+	err := RegisterProvider(&MockRuntimeProvider{
 		NameFunc: func() string { return "concurrent-get" },
-	}); err != nil {
-		t.Fatalf("RegisterProvider() failed: %v", err)
-	}
+	})
+	require.NoError(t, err, "RegisterProvider() failed")
 
 	var wg sync.WaitGroup
 	numGoroutines := 100
@@ -395,13 +312,10 @@ func TestGetProvider_Concurrent(t *testing.T) {
 	for range numGoroutines {
 		wg.Go(func() {
 			provider, err := GetProvider("concurrent-get")
-			if err != nil {
-				t.Errorf("GetProvider() failed: %v", err)
+			if !assert.NoError(t, err, "GetProvider() failed") {
 				return
 			}
-			if provider.Name() != "concurrent-get" {
-				t.Errorf("Got wrong provider name: %q", provider.Name())
-			}
+			assert.Equal(t, "concurrent-get", provider.Name(), "got wrong provider name")
 		})
 	}
 
@@ -424,9 +338,7 @@ func TestFetchCollection_Concurrent(t *testing.T) {
 		},
 	}
 
-	if err := RegisterProvider(provider); err != nil {
-		t.Fatalf("RegisterProvider() failed: %v", err)
-	}
+	require.NoError(t, RegisterProvider(provider), "RegisterProvider() failed")
 
 	var wg sync.WaitGroup
 	numGoroutines := 100
@@ -434,9 +346,8 @@ func TestFetchCollection_Concurrent(t *testing.T) {
 	for range numGoroutines {
 		wg.Go(func() {
 			var target []any
-			if err := FetchCollection(context.Background(), "concurrent-fetch", "blog", nil, &target); err != nil {
-				t.Errorf("FetchCollection() failed: %v", err)
-			}
+			err := FetchCollection(context.Background(), "concurrent-fetch", "blog", nil, &target)
+			assert.NoError(t, err, "FetchCollection() failed")
 		})
 	}
 
@@ -445,9 +356,7 @@ func TestFetchCollection_Concurrent(t *testing.T) {
 	mu.Lock()
 	got := fetchCount
 	mu.Unlock()
-	if got != numGoroutines {
-		t.Errorf("Expected %d fetch calls, got %d", numGoroutines, got)
-	}
+	assert.Equal(t, numGoroutines, got)
 }
 
 func TestResetRuntimeProviderRegistry(t *testing.T) {
@@ -455,36 +364,18 @@ func TestResetRuntimeProviderRegistry(t *testing.T) {
 
 	for _, name := range []string{"reset-a", "reset-b"} {
 		n := name
-		if err := RegisterProvider(&MockRuntimeProvider{
+		err := RegisterProvider(&MockRuntimeProvider{
 			NameFunc: func() string { return n },
-		}); err != nil {
-			t.Fatalf("RegisterProvider() failed: %v", err)
-		}
+		})
+		require.NoError(t, err, "RegisterProvider() failed")
 	}
 
 	registry := NewDefaultRuntimeProviderRegistry()
-	if len(registry.List()) != 2 {
-		t.Fatal("Expected 2 providers before reset")
-	}
+	require.Len(t, registry.List(), 2, "expected 2 providers before reset")
 
 	ResetRuntimeProviderRegistry()
 
-	if len(registry.List()) != 0 {
-		t.Error("Expected 0 providers after reset")
-	}
-}
-
-func containsString(s, substr string) bool {
-	return len(s) >= len(substr) && (s == substr || len(s) > 0 && containsStringHelper(s, substr))
-}
-
-func containsStringHelper(s, substr string) bool {
-	for i := 0; i <= len(s)-len(substr); i++ {
-		if s[i:i+len(substr)] == substr {
-			return true
-		}
-	}
-	return false
+	assert.Empty(t, registry.List(), "expected 0 providers after reset")
 }
 
 func TestRegisterProvider_ConcurrentWithReadersLosesNoProvider(t *testing.T) {
@@ -493,9 +384,8 @@ func TestRegisterProvider_ConcurrentWithReadersLosesNoProvider(t *testing.T) {
 
 	const writers = 64
 
-	if err := RegisterProvider(&MockRuntimeProvider{NameFunc: func() string { return "base" }}); err != nil {
-		t.Fatalf("RegisterProvider() failed: %v", err)
-	}
+	err := RegisterProvider(&MockRuntimeProvider{NameFunc: func() string { return "base" }})
+	require.NoError(t, err, "RegisterProvider() failed")
 
 	stop := make(chan struct{})
 	var readers sync.WaitGroup
@@ -507,8 +397,7 @@ func TestRegisterProvider_ConcurrentWithReadersLosesNoProvider(t *testing.T) {
 					return
 				default:
 				}
-				if _, err := GetProvider("base"); err != nil {
-					t.Errorf("a registered provider must stay visible during writes: %v", err)
+				if _, err := GetProvider("base"); !assert.NoError(t, err, "a registered provider must stay visible during writes") {
 					return
 				}
 			}
@@ -519,18 +408,16 @@ func TestRegisterProvider_ConcurrentWithReadersLosesNoProvider(t *testing.T) {
 	for index := range writers {
 		writersDone.Go(func() {
 			name := fmt.Sprintf("provider-%d", index)
-			if err := RegisterProvider(&MockRuntimeProvider{NameFunc: func() string { return name }}); err != nil {
-				t.Errorf("RegisterProvider(%q) failed: %v", name, err)
-			}
+			err := RegisterProvider(&MockRuntimeProvider{NameFunc: func() string { return name }})
+			assert.NoError(t, err, "RegisterProvider(%q) failed", name)
 		})
 	}
 	writersDone.Wait()
 	close(stop)
 	readers.Wait()
 
-	if got := len(NewDefaultRuntimeProviderRegistry().List()); got != writers+1 {
-		t.Fatalf("expected %d providers after concurrent registration, got %d", writers+1, got)
-	}
+	require.Len(t, NewDefaultRuntimeProviderRegistry().List(), writers+1, "unexpected provider count after concurrent registration")
+
 }
 
 func BenchmarkGetProvider_Parallel(b *testing.B) {

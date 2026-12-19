@@ -762,6 +762,7 @@ type (
 		//
 		// Returns string which is the unique identifier for the entry.
 		Key() string
+
 		// Error returns the underlying error that caused this failure.
 		//
 		// Returns error when the operation failed, otherwise nil.
@@ -772,6 +773,7 @@ type (
 	deleteJobResult struct {
 		// err holds any error from the delete operation.
 		err error
+
 		// key is the object key that was deleted.
 		key string
 	}
@@ -780,6 +782,7 @@ type (
 	uploadJobResult struct {
 		// err holds any error that occurred during the upload.
 		err error
+
 		// key is the unique identifier for this upload job result.
 		key string
 	}

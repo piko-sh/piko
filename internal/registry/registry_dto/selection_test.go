@@ -306,8 +306,7 @@ func TestSelectEncodedVariant_KeepsUnrecordedLineageServable(t *testing.T) {
 		{VariantID: "tagged", MetadataTags: registry_dto.TagsFromMap(map[string]string{"contentEncoding": "gzip"})},
 	}}
 
-	require.NotNil(t, artefact.SelectEncodedVariant(&artefact.ActualVariants[0], "br"))
-	assert.Equal(t, "source_br", artefact.SelectEncodedVariant(&artefact.ActualVariants[0], "br").VariantID)
+	assert.Nil(t, artefact.SelectEncodedVariant(&artefact.ActualVariants[0], "br"), "an untagged variant is never an encoding")
 	assert.Equal(t, "tagged", artefact.SelectEncodedVariant(&artefact.ActualVariants[0], "gzip").VariantID)
 }
 
@@ -489,9 +488,8 @@ func assertServableVariantMatchingNamesTheServableVariant(
 
 func assertEncodedVariantDescendsFromTheBase(t *testing.T, data []byte, artefact *registry_dto.ArtefactMeta, base *registry_dto.Variant, encoding string) {
 	t.Helper()
-	legacyID := base.VariantID + "_" + encoding
 	accepts := func(candidate *registry_dto.Variant) bool {
-		return candidate.MetadataTags.Get(registry_dto.TagContentEncoding) == encoding || candidate.VariantID == legacyID
+		return candidate.MetadataTags.Get(registry_dto.TagContentEncoding) == encoding
 	}
 	assertDescendantRule(t, data, artefact, base, accepts, artefact.SelectEncodedVariant(base, encoding), "SelectEncodedVariant("+base.StorageKey+", "+encoding+")")
 }

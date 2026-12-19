@@ -260,7 +260,7 @@ func setupTestEnvironment(t *testing.T, tc testCase) (*annotator_dto.VirtualModu
 	}
 	manager := inspector_domain.NewTypeBuilder(config, inspector_domain.WithProvider(inspector_adapters.NewInMemoryProvider(nil)))
 
-	prepared, err := manager.PrepareForBuild(t.Context(), inspector_dto.TypeBuildRequest{Config: config, Overlay: virtualModule.SourceOverlay})
+	prepared, err := manager.PrepareForBuild(t.Context(), &inspector_dto.TypeBuildRequest{Config: config, Overlay: virtualModule.SourceOverlay})
 	require.NoError(t, err, "TypeInspectorManager failed to build for test case %s", tc.Name)
 
 	inspector := prepared.Querier()

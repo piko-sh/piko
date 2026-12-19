@@ -16,94 +16,8 @@ func (queries *Queries) DeleteDesiredProfilesForArtefact(ctx context.Context, pa
 	return err
 }
 
-const getDesiredProfilesForArtefact = `SELECT name, capability_name, priority, params_json, tags_json, depends_on_json
-FROM desired_profile
-WHERE artefact_id = ?1;`
-
-type GetDesiredProfilesForArtefactRow struct {
-	Name           string `json:"name"`
-	CapabilityName string `json:"capability_name"`
-	Priority       string `json:"priority"`
-	ParamsJSON     string `json:"params_json"`
-	TagsJSON       string `json:"tags_json"`
-	DependsOnJSON  string `json:"depends_on_json"`
-}
-
-func (queries *Queries) GetDesiredProfilesForArtefact(ctx context.Context, artefactID string) ([]GetDesiredProfilesForArtefactRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, getDesiredProfilesForArtefact, artefactID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var results []GetDesiredProfilesForArtefactRow
-	if rows.Next() {
-		var row GetDesiredProfilesForArtefactRow
-		scanArgs := []any{&row.Name, &row.CapabilityName, &row.Priority, &row.ParamsJSON, &row.TagsJSON, &row.DependsOnJSON}
-		for more := true; more; more = rows.Next() {
-			row = GetDesiredProfilesForArtefactRow{}
-			if err := rows.Scan(scanArgs...); err != nil {
-				return nil, err
-			}
-			results = append(results, row)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return results, nil
-}
-
-const getDesiredProfilesForArtefactIDs = `SELECT artefact_id, name, capability_name, priority, params_json, tags_json, depends_on_json
-FROM desired_profile
-WHERE artefact_id IN (?1);`
-
-type GetDesiredProfilesForArtefactIDsParams struct {
-	IDs []string
-}
-type GetDesiredProfilesForArtefactIDsRow struct {
-	ArtefactID     string `json:"artefact_id"`
-	Name           string `json:"name"`
-	CapabilityName string `json:"capability_name"`
-	Priority       string `json:"priority"`
-	ParamsJSON     string `json:"params_json"`
-	TagsJSON       string `json:"tags_json"`
-	DependsOnJSON  string `json:"depends_on_json"`
-}
-
-func (queries *Queries) GetDesiredProfilesForArtefactIDs(ctx context.Context, params GetDesiredProfilesForArtefactIDsParams) ([]GetDesiredProfilesForArtefactIDsRow, error) {
-	if err := pikoCheckBinds(len(params.IDs)); err != nil {
-		return nil, err
-	}
-	query := pikoSplice(getDesiredProfilesForArtefactIDs, pikoList(pikoListMark{Empty: `IN (SELECT NULL WHERE 0)`, Operator: 132, Start: 135, End: 139}, 1, len(params.IDs)))
-	args := make([]any, 0, len(params.IDs))
-	for _, v := range params.IDs {
-		args = append(args, v)
-	}
-	rows, err := queries.reader.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var results []GetDesiredProfilesForArtefactIDsRow
-	if rows.Next() {
-		var row GetDesiredProfilesForArtefactIDsRow
-		scanArgs := []any{&row.ArtefactID, &row.Name, &row.CapabilityName, &row.Priority, &row.ParamsJSON, &row.TagsJSON, &row.DependsOnJSON}
-		for more := true; more; more = rows.Next() {
-			row = GetDesiredProfilesForArtefactIDsRow{}
-			if err := rows.Scan(scanArgs...); err != nil {
-				return nil, err
-			}
-			results = append(results, row)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return results, nil
-}
-
-const insertDesiredProfile = `INSERT INTO desired_profile (artefact_id, release_id, name, capability_name, priority, params_json, tags_json, depends_on_json)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8);`
+const insertDesiredProfile = `INSERT INTO desired_profile (artefact_id, release_id, name, capability_name, priority, profile_pwk)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6);`
 
 type InsertDesiredProfileParams struct {
 	ArtefactID     string
@@ -111,12 +25,10 @@ type InsertDesiredProfileParams struct {
 	Name           string
 	CapabilityName string
 	Priority       string
-	ParamsJSON     string
-	TagsJSON       string
-	DependsOnJSON  string
+	ProfilePwk     []byte
 }
 
 func (queries *Queries) InsertDesiredProfile(ctx context.Context, params InsertDesiredProfileParams) error {
-	_, err := queries.writer.ExecContext(ctx, insertDesiredProfile, params.ArtefactID, params.ReleaseID, params.Name, params.CapabilityName, params.Priority, params.ParamsJSON, params.TagsJSON, params.DependsOnJSON)
+	_, err := queries.writer.ExecContext(ctx, insertDesiredProfile, params.ArtefactID, params.ReleaseID, params.Name, params.CapabilityName, params.Priority, pikoNonNil(params.ProfilePwk))
 	return err
 }

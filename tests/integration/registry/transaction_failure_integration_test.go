@@ -48,7 +48,8 @@ func TestTransactionalFailures_Integration(t *testing.T) {
 
 		f.spyStore.On("GetArtefact", mock.Anything, artefactID).Return().Once()
 		f.spyStore.On("IncrementBlobRefCount", mock.Anything, mock.Anything).Return().Once()
-		f.spyStore.On("AtomicUpdate", mock.Anything, mock.Anything).Return().Once()
+		f.spyStore.On("AtomicUpdate", mock.Anything, mock.MatchedBy(isUpsertOf(artefactID))).Return().Once()
+		f.spyStore.On("AtomicUpdate", mock.Anything, mock.MatchedBy(isGCHintsOnly)).Return().Once()
 
 		f.spyStore.SetFailure("AtomicUpdate", transactionErr)
 
@@ -72,6 +73,7 @@ func TestTransactionalFailures_Integration(t *testing.T) {
 		t.Parallel()
 		f := setupIntegrationTest(t, false, "")
 		defer f.cleanup()
+		allowStagedBlobRelease(f.spyStore)
 		ctx := context.Background()
 
 		artefactID := "test-artefact2.js"
@@ -104,6 +106,7 @@ func TestTransactionalFailures_Integration(t *testing.T) {
 		t.Parallel()
 		f := setupIntegrationTest(t, false, "")
 		defer f.cleanup()
+		allowStagedBlobRelease(f.spyStore)
 		ctx := context.Background()
 
 		artefactID := "test-artefact3.js"
@@ -149,6 +152,7 @@ func TestTransactionalFailures_Integration(t *testing.T) {
 		t.Parallel()
 		f := setupIntegrationTest(t, false, "base_scenario.sql")
 		defer f.cleanup()
+		allowStagedBlobRelease(f.spyStore)
 		ctx := context.Background()
 
 		artefactID := "lib/main.css"
@@ -198,6 +202,7 @@ func TestTransactionalFailures_Integration(t *testing.T) {
 		t.Parallel()
 		f := setupIntegrationTest(t, false, "")
 		defer f.cleanup()
+		allowStagedBlobRelease(f.spyStore)
 		ctx := context.Background()
 
 		artefactID := "recovery-test.js"
@@ -238,4 +243,31 @@ func TestTransactionalFailures_Integration(t *testing.T) {
 
 		f.spyStore.AssertExpectations(t)
 	})
+}
+
+func isUpsertOf(artefactID string) func([]registry_dto.AtomicAction) bool {
+	return func(actions []registry_dto.AtomicAction) bool {
+		for _, action := range actions {
+			if action.Type == registry_dto.ActionTypeUpsertArtefact && action.ArtefactID == artefactID {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+func isGCHintsOnly(actions []registry_dto.AtomicAction) bool {
+	if len(actions) == 0 {
+		return false
+	}
+	for _, action := range actions {
+		if action.Type != registry_dto.ActionTypeAddGCHints || len(action.GCHints) == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func allowStagedBlobRelease(spy *spyMetadataStore) {
+	spy.On("AtomicUpdate", mock.Anything, mock.MatchedBy(isGCHintsOnly)).Return().Maybe()
 }

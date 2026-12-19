@@ -28,6 +28,9 @@ func init() {
 	pretouchTypes := []reflect.Type{
 		reflect.TypeFor[loadErrorRecord](),
 		reflect.TypeFor[[]githubRelease](),
+		reflect.TypeFor[inspectCollectionResult](),
+		reflect.TypeFor[inspectCollectionItem](),
+		reflect.TypeFor[externalDiagnosticExplanation](),
 	}
 
 	for _, t := range pretouchTypes {

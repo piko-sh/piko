@@ -48,6 +48,7 @@ func init() {
 		reflect.TypeFor[provider_domain.ProviderDetail](),
 		reflect.TypeFor[monitoring_domain.ProviderListResult](),
 		reflect.TypeFor[DevBuildEvent](),
+		reflect.TypeFor[DevSchemaDiagnosticsEvent](),
 	}
 
 	for _, t := range pretouchTypes {

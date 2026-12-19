@@ -267,7 +267,7 @@ func (il *invocationLinker) resolveAndStoreProp(
 		IsLoopDependent:  il.isExpressionLoopDependent(ctx, sourceExpression, propName),
 	}
 
-	if il.tryDirectAssignment(params) {
+	if il.tryDirectAssignment(ctx, params) {
 		return
 	}
 
@@ -352,12 +352,15 @@ func (il *invocationLinker) isLoopVariable(name string) bool {
 // Takes p (*propAssignmentParams) which holds the assignment details.
 //
 // Returns bool which is true if the assignment succeeded.
-func (il *invocationLinker) tryDirectAssignment(p *propAssignmentParams) bool {
+func (il *invocationLinker) tryDirectAssignment(ctx context.Context, p *propAssignmentParams) bool {
 	if !isTypeCheckable(p.SourceAnnotation) {
 		return false
 	}
 
-	if isAssignableToProp(p.SourceAnnotation.ResolvedType, p.DestTypeInfo, p.PropInfo.TypePackagePath, il.resolveTypeAlias) {
+	resolveAlias := func(packagePath, typeName string) (string, string, bool) {
+		return il.resolveTypeAlias(ctx, packagePath, typeName)
+	}
+	if isAssignableToProp(p.SourceAnnotation.ResolvedType, p.DestTypeInfo, p.PropInfo.TypePackagePath, resolveAlias) {
 		il.storeProp(p.PropName, p.SourceExpression, p.Loc, p.NameLocation, p.PropInfo, p.SourceAnnotation, p.IsLoopDependent)
 		return true
 	}
@@ -407,11 +410,11 @@ func isAssignableToProp(source, dest *ast_domain.ResolvedTypeInfo, fieldPackage 
 // Returns string which is the target's canonical package path.
 // Returns string which is the target's type name.
 // Returns bool which reports whether a named target was found.
-func (il *invocationLinker) resolveTypeAlias(packagePath, typeName string) (targetPackage, targetName string, ok bool) {
+func (il *invocationLinker) resolveTypeAlias(ctx context.Context, packagePath, typeName string) (targetPackage, targetName string, ok bool) {
 	if il.typeResolver == nil || il.typeResolver.inspector == nil {
 		return "", "", false
 	}
-	declaring, found := il.typeResolver.inspector.GetAllPackages()[packagePath]
+	declaring, found := il.typeResolver.inspector.LookupPackage(ctx, packagePath)
 	if !found || declaring == nil {
 		return "", "", false
 	}

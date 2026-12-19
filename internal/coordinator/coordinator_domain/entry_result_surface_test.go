@@ -97,14 +97,15 @@ func TestEntryReuse_GoPackageEditsReuseEntriesOnlyWhileTheSurfaceIsUnchanged(t *
 }
 
 func TestPackageSurfaceMemo_KeepsTheMostRecentTypeBuilds(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	memo := newPackageSurfaceMemo()
 	prepared := &inspector_domain.PreparedTypes{}
 	for index := range packageSurfaceMemoLimit + 1 {
-		memo.surfacesOf(prepared, fmt.Sprintf("example.com/module%d", index))
+		memo.surfacesOf(ctx, prepared, fmt.Sprintf("example.com/module%d", index))
 	}
-	memo.surfacesOf(prepared, fmt.Sprintf("example.com/module%d", packageSurfaceMemoLimit))
+	memo.surfacesOf(ctx, prepared, fmt.Sprintf("example.com/module%d", packageSurfaceMemoLimit))
 
 	stats := memo.surfaces.Stats()
 	assert.Equal(t, packageSurfaceMemoLimit, stats.Entries)

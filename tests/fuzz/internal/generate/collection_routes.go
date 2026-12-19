@@ -57,7 +57,7 @@ import "piko.sh/piko"
 type Document struct { Title string; URL string }
 type Response struct { Docs []Document }
 func Render(r *piko.RequestData, props piko.NoProps) (Response,piko.Metadata,error) {
- items,err := piko.GetAllCollectionItems("catalog")
+ items,err := piko.GetAllCollectionItems(r.Context(), "catalog")
  if err != nil { return Response{},piko.Metadata{},err }
  docs := make([]Document,0,len(items))
  for _,item := range items {

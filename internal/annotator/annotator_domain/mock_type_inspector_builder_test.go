@@ -38,7 +38,7 @@ func TestMockTypeInspectorBuilder(t *testing.T) {
 		t.Parallel()
 		mock := &MockTypeInspectorBuilder{}
 
-		querier, _, err := mock.PrepareTypes(t.Context(), inspector_dto.TypeBuildRequest{})
+		querier, _, err := mock.PrepareTypes(t.Context(), &inspector_dto.TypeBuildRequest{})
 
 		require.NoError(t, err)
 		assert.Nil(t, querier)
@@ -48,15 +48,15 @@ func TestMockTypeInspectorBuilder(t *testing.T) {
 	t.Run("delegates to PrepareTypesFunc", func(t *testing.T) {
 		t.Parallel()
 		want := errors.New("test: prepare failed")
-		var seen inspector_dto.TypeBuildRequest
+		var seen *inspector_dto.TypeBuildRequest
 		mock := &MockTypeInspectorBuilder{
-			PrepareTypesFunc: func(_ context.Context, request inspector_dto.TypeBuildRequest) (TypeInspectorPort, error) {
+			PrepareTypesFunc: func(_ context.Context, request *inspector_dto.TypeBuildRequest) (TypeInspectorPort, error) {
 				seen = request
 				return &inspector_domain.MockTypeQuerier{}, want
 			},
 		}
 
-		querier, _, err := mock.PrepareTypes(t.Context(), inspector_dto.TypeBuildRequest{Config: inspector_dto.Config{BaseDir: "/a"}})
+		querier, _, err := mock.PrepareTypes(t.Context(), &inspector_dto.TypeBuildRequest{Config: inspector_dto.Config{BaseDir: "/a"}})
 
 		require.ErrorIs(t, err, want)
 		assert.NotNil(t, querier)
@@ -70,7 +70,7 @@ func TestMockTypeInspectorBuilder(t *testing.T) {
 		var wg sync.WaitGroup
 		for range goroutines {
 			wg.Go(func() {
-				_, _, _ = mock.PrepareTypes(t.Context(), inspector_dto.TypeBuildRequest{})
+				_, _, _ = mock.PrepareTypes(t.Context(), &inspector_dto.TypeBuildRequest{})
 			})
 		}
 		wg.Wait()

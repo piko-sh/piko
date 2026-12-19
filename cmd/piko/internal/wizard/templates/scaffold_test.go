@@ -122,6 +122,7 @@ func TestCreateDirs(t *testing.T) {
 		"components",
 		"pages",
 		"partials",
+		"schemas",
 		"lib/icons",
 		"styles",
 		"dist",
@@ -166,6 +167,7 @@ func TestCreateProject_HappyPath(t *testing.T) {
 		"pages/index_test.go",
 		"partials/layout.pk",
 		"partials/code-window.pk",
+		"schemas/README.md",
 		"lib/icons/piko-logo-inline.svg",
 		"lib/icons/book-open.svg",
 		"lib/icons/bolt.svg",
@@ -351,4 +353,41 @@ func TestCreateProject_FeatureMatrix(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCreateProject_ScaffoldsSchemas(t *testing.T) {
+	t.Parallel()
+
+	dest := filepath.Join(t.TempDir(), "shop")
+	data := ScaffoldData{ProjectName: "shop", ModuleName: "example.com/shop", DestinationPath: dest, EnableInterpreted: true}
+	require.NoError(t, CreateProject(data))
+
+	readme, err := os.ReadFile(filepath.Join(dest, "schemas", "README.md"))
+	require.NoError(t, err)
+	for _, piece := range []string{"schemas/order.pwk", "v1_initial.pwk", ".periwinkle-snapshot.pwk", ".piko-schema-options", "--accept-breaking", "piko inspect --schema", `"example.com/shop/schemas/order"`, "go mod tidy"} {
+		assert.Contains(t, string(readme), piece)
+	}
+
+	entries, err := os.ReadDir(filepath.Join(dest, "schemas"))
+	require.NoError(t, err)
+	for _, entry := range entries {
+		assert.Falsef(t, strings.HasSuffix(entry.Name(), ".pwk"), "the scaffold must not ship a schema: %s", entry.Name())
+	}
+
+	mainReadme, err := os.ReadFile(filepath.Join(dest, "README.md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(mainReadme), "**`/schemas`**")
+
+	compiled, err := os.ReadFile(filepath.Join(dest, ".air.toml"))
+	require.NoError(t, err)
+	assert.Contains(t, string(compiled), `"pwk"`, "the compiled dev loop must rebuild when a schema changes")
+	assert.Contains(t, string(compiled), "PIKO_SCHEMAS_COMPATIBILITY=warn", "the dev loop must only warn about a breaking schema change")
+
+	pikoConfig, err := os.ReadFile(filepath.Join(dest, "internal", "piko.go"))
+	require.NoError(t, err)
+	assert.Regexp(t, `GenerateModeSchemas\s+= piko\.GenerateModeSchemas`, string(pikoConfig))
+
+	interpreted, err := os.ReadFile(filepath.Join(dest, ".air.interpreted.toml"))
+	require.NoError(t, err)
+	assert.NotContains(t, string(interpreted), `"pwk"`, "interpreted dev mode does not support generated schema packages")
 }

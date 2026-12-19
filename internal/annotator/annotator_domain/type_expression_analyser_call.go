@@ -531,7 +531,7 @@ func (a *typeExpressionAnalyser) tryResolveLocalFunction(ctx context.Context, na
 	}
 
 	l.Trace(ctx, "Found local function declaration", logger_domain.Int(logKeyDepth, a.depth), logger_domain.String(logKeyName, name))
-	return a.typeResolver.parseSignatureFromFuncDecl(localFuncDecl, a.ctx)
+	return a.typeResolver.parseSignatureFromFuncDecl(ctx, localFuncDecl, a.ctx)
 }
 
 // tryResolveInspectorFunction attempts to find a function via the TypeInspector.
@@ -547,6 +547,7 @@ func (a *typeExpressionAnalyser) tryResolveInspectorFunction(ctx context.Context
 		logger_domain.String("pkg", a.ctx.CurrentGoPackageName))
 
 	sig := a.typeResolver.inspector.FindFuncSignature(
+		ctx,
 		a.ctx.CurrentGoPackageName,
 		name,
 		a.ctx.CurrentGoFullPackagePath,

@@ -74,33 +74,33 @@ func runSchemaUpgrade(t *testing.T, c schemaUpgradeCase) {
 	runMigrations(t, database, c.engine, migrationsBefore(t, c.migrations, "003"))
 	require.ErrorIs(t, c.check(t, database), orchestrator_dal.ErrSchemaOutdated)
 
+	runMigrations(t, database, c.engine, migrationsBefore(t, c.migrations, "004"))
+	require.ErrorIs(t, c.check(t, database), orchestrator_dal.ErrSchemaOutdated,
+		"a schema still storing JSON payloads is outdated")
+
 	insert := fmt.Sprintf(`INSERT INTO %s (id, workflow_id, executor, priority, payload, config, status, execute_at,
 attempt, created_at, updated_at, deduplication_key) VALUES (%s)`, c.table, placeholders(c.placeholder, 12))
 	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Unix()
-	for _, row := range []struct{ id, status string }{{"old-scheduled", "SCHEDULED"}, {"old-pending", "PENDING"}} {
-		_, err := database.ExecContext(t.Context(), insert, row.id, row.id, "legacy", 1, `{"k":"v"}`, `{}`, row.status, at+3600, 0, at, at, "dedup:"+row.id)
-		require.NoError(t, err)
-	}
+	_, err := database.ExecContext(t.Context(), insert, "old-pending", "old-pending", "legacy", 1, `{"k":"v"}`, `{}`, "PENDING", at, 0, at, at, "dedup:old")
+	require.NoError(t, err)
 
 	runMigrations(t, database, c.engine, c.migrations)
 	require.NoError(t, c.check(t, database), "the probe passes once every migration is applied")
 
 	store := c.store(database)
-	rows, err := store.GetTasksByID(t.Context(), []string{"old-scheduled", "old-pending"})
+	rows, err := store.GetTasksByID(t.Context(), []string{"old-pending"})
 	require.NoError(t, err)
-	require.Len(t, rows, 2)
-	byID := map[string]*orchestrator_domain.Task{rows[0].ID: rows[0], rows[1].ID: rows[1]}
-	assert.Empty(t, byID["old-pending"].BuildTag)
-	assert.False(t, byID["old-pending"].Background)
-	assert.True(t, byID["old-pending"].ScheduledExecuteAt.IsZero())
-	assert.Equal(t, time.Unix(at+3600, 0).UTC(), byID["old-scheduled"].ScheduledExecuteAt.UTC(),
-		"the upgrade backfills a scheduled row's due time")
+	assert.Empty(t, rows, "rows holding JSON payloads are removed by the upgrade")
 
+	task := orchestrator_domain.NewTask("current", map[string]any{"k": "v"})
+	task.ExecuteAt = time.Unix(at, 0)
+	require.NoError(t, store.CreateTask(t.Context(), task))
 	claimed, err := store.ClaimTask(t.Context(), orchestrator_domain.ClaimRequest{
-		Now: time.Unix(at, 0), ID: "old-pending", Owner: "node-a",
+		Now: time.Unix(at, 0), ID: task.ID, Owner: "node-a",
 	})
-	require.NoError(t, err, "a row written before the upgrade can be claimed")
+	require.NoError(t, err, "a task written after the upgrade can be claimed")
 	assert.Equal(t, 1, claimed.Attempt)
+	assert.Equal(t, map[string]any{"k": "v"}, claimed.Payload)
 }
 
 func placeholders(placeholder func(n int) string, n int) string {

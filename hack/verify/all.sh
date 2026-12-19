@@ -79,7 +79,7 @@ run_all_checks() {
 # Globals:
 #   FAILED - Read
 print_summary() {
-    local total=4
+    local total=5
     local passed=$((total - ${#FAILED[@]}))
 
     piko::log::blank

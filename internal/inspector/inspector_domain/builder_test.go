@@ -60,7 +60,7 @@ func (m *MockProvider) ClearCache(ctx context.Context) error {
 
 type MockKeyGenerator struct{ mock.Mock }
 
-func (m *MockKeyGenerator) Generate(ctx context.Context, request inspector_dto.TypeBuildRequest) (string, error) {
+func (m *MockKeyGenerator) Generate(ctx context.Context, request *inspector_dto.TypeBuildRequest) (string, error) {
 	arguments := m.Called(ctx, request)
 	return arguments.String(0), arguments.Error(1)
 }
@@ -120,7 +120,7 @@ type testRig struct {
 }
 
 func (r *testRig) build(ctx context.Context) error {
-	prepared, err := r.manager.PrepareForBuild(ctx, inspector_dto.TypeBuildRequest{Config: r.config, Overlay: r.sourceContents})
+	prepared, err := r.manager.PrepareForBuild(ctx, &inspector_dto.TypeBuildRequest{Config: r.config, Overlay: r.sourceContents})
 	if err == nil {
 		r.lastPrepared = prepared
 	}
@@ -134,11 +134,11 @@ func (r *testRig) querier() (*inspector_domain.TypeQuerier, bool) {
 	return r.lastPrepared.Querier(), true
 }
 
-func (r *testRig) typeData() (*inspector_dto.TypeData, error) {
+func (r *testRig) typeData(ctx context.Context) (*inspector_dto.TypeData, error) {
 	if r.lastPrepared == nil {
 		return nil, errors.New("typeBuilder has not been built yet")
 	}
-	return r.lastPrepared.TypeData(), nil
+	return r.lastPrepared.TypeData(ctx)
 }
 
 func setupManagerTest(t *testing.T) *testRig {
@@ -170,7 +170,7 @@ func setupManagerTest(t *testing.T) *testRig {
 		expectedConfig.MaxParseWorkers = new(4)
 	}
 
-	rig.mockKeyGen.On("Generate", mock.Anything, inspector_dto.TypeBuildRequest{Config: expectedConfig, Overlay: rig.sourceContents}).Return("test-cache-key", nil)
+	rig.mockKeyGen.On("Generate", mock.Anything, &inspector_dto.TypeBuildRequest{Config: expectedConfig, Overlay: rig.sourceContents}).Return("test-cache-key", nil)
 
 	return rig
 }
@@ -281,7 +281,7 @@ func TestTypeBuilder(t *testing.T) {
 			rig.mockLoader.AssertExpectations(t)
 			rig.mockEncoder.AssertExpectations(t)
 
-			data, err := rig.typeData()
+			data, err := rig.typeData(t.Context())
 			require.NoError(t, err)
 			assert.Equal(t, mockLiveBuildData, data)
 		})
@@ -308,7 +308,7 @@ func TestTypeBuilder(t *testing.T) {
 			rig.mockLoader.AssertExpectations(t)
 			rig.mockEncoder.AssertExpectations(t)
 
-			data, err := rig.typeData()
+			data, err := rig.typeData(t.Context())
 			require.NoError(t, err)
 			assert.Equal(t, mockLiveBuildData, data)
 		})
@@ -434,7 +434,7 @@ func TestTypeBuilder(t *testing.T) {
 			t.Parallel()
 			rig := setupManagerTest(t)
 
-			_, err := rig.typeData()
+			_, err := rig.typeData(t.Context())
 			assert.Error(t, err)
 			assert.Contains(t, err.Error(), "has not been built yet")
 		})

@@ -112,7 +112,7 @@ nav:
 Then build the tree in `Render` from the collection's items:
 
 ```go
-items, err := piko.GetAllCollectionItems("docs")
+items, err := piko.GetAllCollectionItems(r.Context(), "docs")
 if err != nil {
     return Response{}, piko.Metadata{}, err
 }

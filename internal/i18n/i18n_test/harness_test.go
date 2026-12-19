@@ -77,7 +77,7 @@ func runTestCase(t *testing.T, tc testCase) {
 
 	translations := make(i18n_domain.Translations)
 	for _, locale := range store.Locales() {
-		entries := store.GetEntriesForLocale(locale)
+		entries := store.GetEntriesForLocale(t.Context(), locale)
 		if entries == nil {
 			continue
 		}

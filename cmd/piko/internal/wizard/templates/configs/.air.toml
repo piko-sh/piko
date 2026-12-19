@@ -20,15 +20,15 @@ root = "."
 tmp_dir = "tmp"
 
 [build]
-# PIKO_DWARF_LINE_DIRECTIVES makes the generator emit compiler-honoured //line directives,
-# so breakpoints set in .pk files resolve in the -N -l debug build below.
-cmd = "go build -o ./bin/generator ./cmd/generator/main.go && PIKO_DWARF_LINE_DIRECTIVES=true ./bin/generator all && go build -gcflags \"all=-N -l\" -o ./bin/main ./cmd/main/main.go"
+# PIKO_DWARF_LINE_DIRECTIVES lets the debugger resolve breakpoints in .pk files.
+# PIKO_SCHEMAS_COMPATIBILITY=warn keeps the snapshot when a schema change breaks it.
+cmd = "go build -o ./bin/generator ./cmd/generator/main.go && PIKO_DWARF_LINE_DIRECTIVES=true PIKO_SCHEMAS_COMPATIBILITY=warn ./bin/generator all && go build -gcflags \"all=-N -l\" -o ./bin/main ./cmd/main/main.go"
 bin = "./bin/main"
 full_bin = "./bin/main"
 # full_bin = "dlv --continue --accept-multiclient --listen=:2345 --headless=true --api-version=2 exec ./bin/main --"
 delay = 500 # ms
 exclude_file = ["config.json"]
-include_ext = ["go", "pk", "json"]
+include_ext = ["go", "pk", "pwk", "json"]
 exclude_dir = ["tmp", "dist", "pkc", "bin", ".piko", ".out"]
 log = "air.log"
 stop_on_error = true

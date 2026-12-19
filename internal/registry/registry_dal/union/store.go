@@ -24,6 +24,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"time"
 
 	"piko.sh/piko/internal/registry/registry_domain"
 	"piko.sh/piko/internal/registry/registry_dto"
@@ -66,13 +67,14 @@ type Store struct {
 	overlay registry_domain.MetadataStore
 }
 
-// compile-time proof that Store satisfies the store, inspector and locking contracts.
 var (
 	_ registry_domain.MetadataStore = (*Store)(nil)
 
 	_ registry_domain.RegistryInspector = (*Store)(nil)
 
 	_ registry_domain.ArtefactLocker = (*Store)(nil)
+
+	_ registry_domain.BlobGCHoldStore = (*Store)(nil)
 )
 
 // New composes a base and an overlay into one store.
@@ -379,6 +381,19 @@ func (s *Store) GetBlobRefCount(ctx context.Context, storageKey string) (int, er
 		return 0, nil
 	}
 	return s.overlay.GetBlobRefCount(ctx, storageKey)
+}
+
+// LatestBlobGCHold finds the overlay's most recent hold on blob garbage collection.
+//
+// Returns time.Time which is the hold time.
+// Returns bool which reports whether the overlay supplied a hold.
+// Returns error when the overlay read fails.
+func (s *Store) LatestBlobGCHold(ctx context.Context) (time.Time, bool, error) {
+	holds, ok := s.overlay.(registry_domain.BlobGCHoldStore)
+	if !ok {
+		return time.Time{}, false, nil
+	}
+	return holds.LatestBlobGCHold(ctx)
 }
 
 // RunAtomic runs fn in an overlay transaction, presenting fn a union over the base and

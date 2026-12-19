@@ -27,7 +27,6 @@ import (
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/generator/generator_domain"
 	"piko.sh/piko/internal/generator/generator_dto"
-	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/midend/midend_domain"
 	"piko.sh/piko/internal/midend/midend_dto"
 	"piko.sh/piko/internal/templater/templater_dto"
@@ -44,9 +43,11 @@ type RenderAdapter struct {
 	// headlessRenderer converts TemplateAST to HTML strings.
 	headlessRenderer wasm_domain.HeadlessRendererPort
 
-	// stdlibDataGetter retrieves the pre-bundled standard library type information. This is
-	// a function because the data may not be available when the adapter is created.
-	stdlibDataGetter func() (*inspector_dto.TypeData, error)
+	// stdlibDataGetter retrieves bundled type information once the data is available.
+	//
+	// Returns wasm_domain.StdlibTypes which provides the bundled types.
+	// Returns error which reports a load failure.
+	stdlibDataGetter func() (wasm_domain.StdlibTypes, error)
 
 	// moduleName is the Go module name used for generated code.
 	moduleName string
@@ -76,14 +77,14 @@ func NewRenderAdapter(opts ...RenderAdapterOption) *RenderAdapter {
 	return a
 }
 
-// Render produces HTML from in-memory sources.
+// Render produces static HTML from in-memory sources.
 //
-// Takes request (*wasm_dto.RenderFromSourcesRequest) which contains the source files and
+// Takes request (*wasm_dto.RenderFromSourcesRequest) which supplies the sources and
 // rendering options.
 //
-// Returns *wasm_dto.RenderFromSourcesResponse which contains the rendered HTML and CSS,
-// or error details if rendering fails.
-// Returns error when an unexpected failure occurs.
+// Returns *wasm_dto.RenderFromSourcesResponse which contains HTML and CSS or reports a
+// failure.
+// Returns error which is always nil.
 func (a *RenderAdapter) Render(
 	ctx context.Context,
 	request *wasm_dto.RenderFromSourcesRequest,
@@ -98,7 +99,7 @@ func (a *RenderAdapter) Render(
 		moduleName = a.moduleName
 	}
 
-	annotator := NewInMemoryAnnotatorService(request.Sources, moduleName, stdlibData)
+	annotator := NewInMemoryAnnotatorService(request.Sources, moduleName, stdlibData.Packages())
 
 	entryPoints := a.findEntryPoints(request.Sources, moduleName, request.EntryPoint)
 	if len(entryPoints) == 0 {
@@ -186,18 +187,21 @@ func (a *RenderAdapter) RenderFromAST(
 	}, nil
 }
 
-// validateAndGetStdlib validates the adapter and returns stdlib data.
+// validateAndGetStdlib loads the standard library types for rendering.
 //
-// Returns *inspector_dto.TypeData which contains the standard library type information.
-// Returns *wasm_dto.RenderFromSourcesResponse which is non-nil when validation fails,
-// containing the error details.
-func (a *RenderAdapter) validateAndGetStdlib() (*inspector_dto.TypeData, *wasm_dto.RenderFromSourcesResponse) {
+// Returns wasm_domain.StdlibTypes which supplies the bundled types on success.
+// Returns *wasm_dto.RenderFromSourcesResponse which reports a missing getter, a load
+// error or missing types and is nil on success.
+func (a *RenderAdapter) validateAndGetStdlib() (wasm_domain.StdlibTypes, *wasm_dto.RenderFromSourcesResponse) {
 	if a.stdlibDataGetter == nil {
 		return nil, a.errorResponse("render adapter not configured: stdlib data getter is nil")
 	}
 	stdlibData, err := a.stdlibDataGetter()
 	if err != nil {
 		return nil, a.errorResponse(fmt.Sprintf("failed to get stdlib data: %v", err))
+	}
+	if stdlibData == nil {
+		return nil, a.errorResponse("failed to get stdlib data: no standard library types loaded")
 	}
 	return stdlibData, nil
 }
@@ -388,14 +392,13 @@ func (*RenderAdapter) convertDiagnostics(diagnostics []*ast_domain.Diagnostic) [
 	return result
 }
 
-// WithRendererStdlibDataGetter sets a function to retrieve the pre-bundled standard
-// library type information.
+// WithRendererStdlibDataGetter selects the source of standard library types for
+// rendering.
 //
-// Takes getter (func() (*inspector_dto.TypeData, error)) which retrieves the stdlib types
-// when called.
+// Takes getter (func() (wasm_domain.StdlibTypes, error)) which loads the types.
 //
-// Returns RenderAdapterOption which configures the adapter.
-func WithRendererStdlibDataGetter(getter func() (*inspector_dto.TypeData, error)) RenderAdapterOption {
+// Returns RenderAdapterOption which installs the getter.
+func WithRendererStdlibDataGetter(getter func() (wasm_domain.StdlibTypes, error)) RenderAdapterOption {
 	return func(a *RenderAdapter) {
 		a.stdlibDataGetter = getter
 	}

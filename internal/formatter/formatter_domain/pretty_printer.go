@@ -66,6 +66,7 @@ var (
 	// escapeForeignAttribute escapes a static SVG or MathML attribute value, which the XML
 	// parser has already decoded.
 	escapeForeignAttribute = strings.NewReplacer("&", "&amp;", "<", "&lt;", `"`, "&quot;")
+
 	// escapeText escapes literal HTML text, making no-break spaces visible as references.
 	escapeText = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "\u00a0", "&nbsp;")
 )

@@ -1,0 +1,52 @@
+// SYNTAX TEST "source.periwinkle" "Periwinkle schema declarations"
+package order
+// <------- keyword.other.package.periwinkle
+//      ^^^^^ entity.name.namespace.periwinkle
+schema orders
+// <------ keyword.other.schema.periwinkle
+//     ^^^^^^ entity.name.namespace.periwinkle
+@root
+// <----- entity.other.attribute-name.periwinkle
+type Order record {
+// <---- keyword.other.type.periwinkle
+//   ^^^^^ entity.name.type.periwinkle
+//         ^^^^^^ storage.type.periwinkle
+    ID uint64
+//     ^^^^^^ support.type.builtin.periwinkle
+    Note string?
+//       ^^^^^^ support.type.builtin.periwinkle
+//             ^ keyword.operator.optional.periwinkle
+    Count int32 = -12
+//        ^^^^^ support.type.builtin.periwinkle
+//              ^ keyword.operator.assignment.periwinkle
+//                ^^^ constant.numeric.integer.periwinkle
+    Ratio float64 = 0.5
+//                  ^^^ constant.numeric.float.periwinkle
+    Active bool = true
+//                ^^^^ constant.language.boolean.periwinkle
+    Tags map[string]uint32
+//       ^^^ storage.type.periwinkle
+}
+type Kind enum uint8 {
+//        ^^^^ storage.type.periwinkle
+//             ^^^^^ support.type.builtin.periwinkle
+    FIRST = 0x1F
+//          ^^^^ constant.numeric.hex.periwinkle
+}
+// a trailing note
+// <------------------ comment.line.double-slash.periwinkle
+emit {
+// <---- keyword.other.emit.periwinkle
+//   ^ punctuation.section.block.begin.periwinkle
+    builder false
+//  ^^^^^^^ variable.other.property.emit.periwinkle
+//          ^^^^^ constant.language.boolean.periwinkle
+    decode root
+//  ^^^^^^ variable.other.property.emit.periwinkle
+//         ^^^^ constant.language.emit-mode.periwinkle
+    accessors pinned, bytes
+//  ^^^^^^^^^ variable.other.property.emit.periwinkle
+//            ^^^^^^ support.constant.accessor.periwinkle
+//                    ^^^^^ support.constant.accessor.periwinkle
+}
+// <- punctuation.section.block.end.periwinkle

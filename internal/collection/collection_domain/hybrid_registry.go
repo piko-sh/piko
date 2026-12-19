@@ -55,13 +55,12 @@ var (
 	hybridRevalidationGroup singleflight.Group
 )
 
-// HybridCacheValue holds the runtime state for a single hybrid collection. Exported so
-// the bootstrap layer can reference the cache type parameter.
+// HybridCacheValue holds the snapshot and current state of a hybrid collection.
 type HybridCacheValue struct {
 	// LastRevalidated is when the cache entry was last checked for freshness.
 	LastRevalidated time.Time
 
-	// CurrentBlob holds the current FlatBuffer blob, which may differ from the embedded
+	// CurrentBlob holds the current collection blob, which may differ from the embedded
 	// version after revalidation.
 	CurrentBlob []byte
 
@@ -235,9 +234,9 @@ func (*defaultHybridRegistry) List() []string {
 	return ListHybridCollections()
 }
 
-// TriggerRevalidation implements HybridRegistryPort. It triggers background revalidation
-// via the cache hexagon's Refresh mechanism, which handles deduplication of concurrent
-// revalidation requests.
+// TriggerRevalidation requests a refresh if the hybrid collection is cached.
+//
+// Overlapping requests for the same provider and collection share a refresh.
 //
 // Takes providerName (string) which identifies the provider to check again.
 // Takes collectionName (string) which specifies the collection to check again.
@@ -251,7 +250,7 @@ func (h *defaultHybridRegistry) TriggerRevalidation(ctx context.Context, provide
 	_, _, _ = hybridRevalidationGroup.Do(key, func() (any, error) {
 		encoder := h.encoder
 		if encoder == nil {
-			encoder = staticCollectionRegistry.encoder
+			encoder = collectionEncoder()
 		}
 
 		loader := &hybridLoader{
@@ -304,7 +303,7 @@ type hybridLoader struct {
 	// runtimeRegistry provides access to providers set up at runtime.
 	runtimeRegistry RuntimeProviderRegistryPort
 
-	// encoder serialises collection items into a FlatBuffer blob.
+	// encoder builds the replacement blob after revalidation.
 	encoder CollectionEncoderPort
 
 	// clock provides time operations for revalidation timestamps.
@@ -333,15 +332,15 @@ func (l *hybridLoader) Reload(ctx context.Context, _ string, oldValue HybridCach
 	return applyRevalidationResult(ctx, oldValue, result, l.encoder)
 }
 
-// RegisterHybridSnapshot registers a build-time snapshot for runtime use. Called from
-// generated init() functions to register the embedded FlatBuffer blob and its ETag for
-// hybrid mode operation.
+// RegisterHybridSnapshot registers a hybrid collection's embedded blob and build-time
+// ETag.
 //
 // Takes providerName (string) which identifies the data provider.
 // Takes collectionName (string) which specifies the collection to register.
-// Takes blob ([]byte) which contains the FlatBuffer snapshot data.
+// Takes blob ([]byte) which holds the snapshot. The registry retains these bytes, so
+// keep them unchanged.
 // Takes etag (string) which provides the version identifier for caching.
-// Takes config (HybridConfig) which specifies the revalidation settings.
+// Takes config (collection_dto.HybridConfig) which specifies the revalidation settings.
 func RegisterHybridSnapshot(
 	ctx context.Context,
 	providerName, collectionName string,
@@ -372,13 +371,14 @@ func RegisterHybridSnapshot(
 		logger_domain.Int("blob_size", len(blob)))
 }
 
-// GetHybridBlob returns the current FlatBuffer blob and whether revalidation is needed.
+// GetHybridBlob returns the current collection blob and whether revalidation is needed.
 //
 // Takes providerName (string) which identifies the data provider.
 // Takes collectionName (string) which identifies the collection.
 //
-// Returns blob ([]byte) which contains the cached FlatBuffer data.
-// Returns needsRevalidation (bool) which is true when the TTL has elapsed.
+// Returns blob ([]byte) which holds the shared, read-only data or nil on a cache miss.
+// Returns needsRevalidation (bool) which is true for a cached entry when its TTL is
+// non-positive or the time since revalidation exceeds the TTL.
 func GetHybridBlob(ctx context.Context, providerName, collectionName string) (blob []byte, needsRevalidation bool) {
 	key := makeHybridKey(providerName, collectionName)
 
@@ -451,12 +451,11 @@ func ResetHybridRegistry() {
 	}
 }
 
-// TryResetHybridRegistry clears the hybrid registry for test isolation by closing the
-// current cache and creating a fresh one. It is the error-aware sibling of
-// ResetHybridRegistry.
+// TryResetHybridRegistry replaces the hybrid cache and clears verification results.
 //
-// Returns error which wraps the underlying provider failure when the replacement cache
-// cannot be created. The previous cache instance is retained on failure.
+// Reset only when no other goroutine is using the registry.
+//
+// Returns error when cache creation fails, leaving the original cache in place.
 func TryResetHybridRegistry() error {
 	ctx := context.Background()
 
@@ -467,6 +466,7 @@ func TryResetHybridRegistry() error {
 
 	_ = hybridCache.Close(ctx)
 	hybridCache = c
+	openedHybridBlobs.clear()
 	return nil
 }
 
@@ -678,15 +678,17 @@ func fetchFreshContent(
 	return result
 }
 
-// applyRevalidationResult creates an updated HybridCacheValue from the revalidation
-// outcome, always updating LastRevalidated to prevent rapid retries.
+// applyRevalidationResult updates the revalidation time even when a refresh fails.
+//
+// Only a changed ETag and a non-empty set of successfully encoded items replace
+// the cached blob and ETag. Failures leave the previous content available.
 //
 // Takes oldValue (HybridCacheValue) which is the previous cached state.
-// Takes result (*HybridRevalidationResult) which describes the revalidation outcome.
+// Takes result (*collection_dto.HybridRevalidationResult) which records the outcome.
 // Takes encoder (CollectionEncoderPort) which serialises updated items.
 //
 // Returns HybridCacheValue which is the updated cache entry.
-// Returns error which is nil on success.
+// Returns error which is always nil, including after revalidation or encoding failures.
 func applyRevalidationResult(
 	ctx context.Context,
 	oldValue HybridCacheValue,
@@ -722,6 +724,7 @@ func applyRevalidationResult(
 		return newValue, nil
 	}
 
+	openedHybridBlobs.forget(oldValue.CurrentBlob)
 	newValue.CurrentBlob = blob
 	newValue.CurrentETag = result.NewETag
 
@@ -737,10 +740,10 @@ func applyRevalidationResult(
 
 // encodeItemsToBlob encodes content items using the provided encoder.
 //
-// Takes items ([]ContentItem) which are the content items to serialise.
+// Takes items ([]collection_dto.ContentItem) which holds the content to encode.
 // Takes encoder (CollectionEncoderPort) which performs the serialisation.
 //
-// Returns []byte which is the encoded FlatBuffer blob.
+// Returns []byte which is the encoded collection blob.
 // Returns error which is non-nil if encoding fails.
 func encodeItemsToBlob(items []collection_dto.ContentItem, encoder CollectionEncoderPort) ([]byte, error) {
 	return encoder.EncodeCollection(items)

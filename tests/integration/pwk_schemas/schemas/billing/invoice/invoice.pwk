@@ -1,0 +1,10 @@
+package invoice
+
+schema invoice
+
+@root
+type Invoice record {
+    Number     string
+    TotalPence int64
+    Notes      ?string @nullable
+}

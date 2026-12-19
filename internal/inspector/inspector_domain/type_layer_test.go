@@ -21,6 +21,8 @@ package inspector_domain
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -129,7 +131,7 @@ func TestCyclicModuleBuildEncodesTheWholeClosure(t *testing.T) {
 		WithParser(boundTestParser{}),
 		WithBuilderPackageLoader(cyclicModuleLoader{}),
 	)
-	prepared, err := builder.PrepareForBuild(t.Context(), inspector_dto.TypeBuildRequest{
+	prepared, err := builder.PrepareForBuild(t.Context(), &inspector_dto.TypeBuildRequest{
 		Overlay:  map[string][]byte{boundTestSourceFile: []byte("cyclic")},
 		Universe: inspector_dto.UniverseKey{},
 		Config:   config,
@@ -142,12 +144,12 @@ func TestCyclicModuleBuildEncodesTheWholeClosure(t *testing.T) {
 func TestModuleEncodeMemoEvictsTheLeastRecentlyUsed(t *testing.T) {
 	t.Parallel()
 	memo := newModuleEncodeMemo(2)
-	first := &inspector_dto.Package{Path: "a"}
+	first := newEagerPackageHandle(&inspector_dto.Package{Path: "a"})
 	memo.put("a", first)
 	memo.put("b", nil)
 	_, ok := memo.get("a")
 	require.True(t, ok)
-	memo.put("c", &inspector_dto.Package{Path: "c"})
+	memo.put("c", newEagerPackageHandle(&inspector_dto.Package{Path: "c"}))
 
 	encoded, ok := memo.get("a")
 	assert.True(t, ok)
@@ -158,6 +160,7 @@ func TestModuleEncodeMemoEvictsTheLeastRecentlyUsed(t *testing.T) {
 }
 
 func TestTypeStoreKeepsTheFirstEncodingAndBoundsStores(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 	store := newTypeStore(&typeLayerCounters{}, nil)
 	original := &inspector_dto.Package{Path: "fmt"}
@@ -165,7 +168,10 @@ func TestTypeStoreKeepsTheFirstEncodingAndBoundsStores(t *testing.T) {
 	store.add("a", "/root", map[string]*inspector_dto.Package{"fmt": {Path: "fmt"}}, nil)
 
 	found, missing := store.lookup("a", []string{"fmt", "unsafe", "os"})
-	assert.Same(t, original, found["fmt"])
+	require.NotNil(t, found["fmt"])
+	stored, ok := found["fmt"].Package(ctx)
+	require.True(t, ok)
+	assert.Same(t, original, stored)
 	assert.Contains(t, found, "unsafe")
 	assert.Nil(t, found["unsafe"])
 	assert.Equal(t, []string{"os"}, missing)
@@ -177,7 +183,8 @@ func TestTypeStoreKeepsTheFirstEncodingAndBoundsStores(t *testing.T) {
 	assert.NotContains(t, store.shards, "a")
 }
 
-func TestMergeLayersSharesPackagesByPointer(t *testing.T) {
+func TestStackLayersSharesPackagesByPointer(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 	view := newTypeLayer(layerBaseView, "view", map[string]*inspector_dto.Package{
 		"fmt": {Path: "fmt", FileImports: map[string]map[string]string{"/goroot/fmt/print.go": {}}},
@@ -186,8 +193,57 @@ func TestMergeLayersSharesPackagesByPointer(t *testing.T) {
 		"example.com/app": {Path: "example.com/app", FileImports: map[string]map[string]string{"/app/main.go": {"fmt": "fmt"}}},
 	}, nil)
 
-	merged := mergeLayers(view, nil, module)
+	stacked := stackLayers(view, module)
 
-	assert.Same(t, view.Packages()["fmt"], merged.Packages["fmt"])
-	assert.Equal(t, map[string]string{"/goroot/fmt/print.go": "fmt", "/app/main.go": "example.com/app"}, merged.FileToPackage)
+	viewFmt, found := view.Packages().Lookup(ctx, "fmt")
+	require.True(t, found)
+	stackedFmt, found := stacked.Lookup(ctx, "fmt")
+	require.True(t, found)
+	assert.Same(t, viewFmt, stackedFmt)
+	again, _ := stacked.Lookup(ctx, "fmt")
+	assert.Same(t, stackedFmt, again, "two lookups of one path return the same package")
+	assert.Equal(t, 2, stacked.Len())
+	assert.Equal(t, map[string]string{"/goroot/fmt/print.go": "fmt", "/app/main.go": "example.com/app"}, mustMaterialise(t, stacked).FileToPackage)
+	owner, found := stacked.PackageForFile("/app/main.go")
+	assert.True(t, found)
+	assert.Equal(t, "example.com/app", owner)
+}
+
+func TestStackLayersPrefersTheModuleLayer(t *testing.T) {
+	ctx := t.Context()
+	t.Parallel()
+	viewPackage := &inspector_dto.Package{Path: "shared", Name: "view", FileImports: map[string]map[string]string{"/shared.go": {}, "/view.go": {}}}
+	modulePackage := &inspector_dto.Package{Path: "shared", Name: "module", FileImports: map[string]map[string]string{"/shared.go": {}}}
+	view := newTypeLayer(layerBaseView, "view", map[string]*inspector_dto.Package{
+		"shared": viewPackage,
+		"fmt":    {Path: "fmt", Name: "fmt"},
+	}, nil)
+	module := newTypeLayer(layerModule, "module", map[string]*inspector_dto.Package{"shared": modulePackage}, nil)
+
+	stacked := stackLayers(view, module)
+
+	got, found := stacked.Lookup(ctx, "shared")
+	require.True(t, found)
+	assert.Same(t, modulePackage, got)
+	assert.Equal(t, 2, stacked.Len())
+	assert.ElementsMatch(t, []string{"shared", "fmt"}, slices.Collect(stacked.Paths()))
+	all := maps.Collect(stacked.All(ctx))
+	assert.Same(t, modulePackage, all["shared"])
+	assert.Len(t, all, 2)
+	materialised := mustMaterialise(t, stacked)
+	assert.Same(t, modulePackage, materialised.Packages["shared"])
+	assert.Len(t, materialised.FileToPackage, 2)
+}
+
+func TestStackLayersToleratesMissingLayers(t *testing.T) {
+	ctx := t.Context()
+	t.Parallel()
+	view := newTypeLayer(layerBaseView, "view", map[string]*inspector_dto.Package{"fmt": {Path: "fmt"}}, nil)
+
+	stacked := stackLayers(view, nil)
+
+	assert.Equal(t, 1, stacked.Len())
+	_, found := stacked.Lookup(ctx, "fmt")
+	assert.True(t, found)
+	assert.Zero(t, stackLayers(nil, nil).Len())
 }

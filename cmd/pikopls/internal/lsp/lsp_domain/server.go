@@ -111,6 +111,9 @@ type Server struct {
 	// unbounded concurrent coordinator builds and overlay syncs.
 	analysisSemaphore chan struct{}
 
+	// schemas tracks open Periwinkle schema documents.
+	schemas *schemaDocuments
+
 	// watchedPending accumulates URIs from didChangeWatchedFiles notifications that still
 	// need re-analysis. A checkout/regenerate storm coalesces into this set rather than
 	// spawning a background fan-out per notification.
@@ -254,6 +257,7 @@ func NewServer(dependencies ServerDependencies) *Server {
 		editAnalysisDelay:        max(editAnalysisDelay, 0),
 		maxEditAnalysisWait:      maxEditAnalysisWait,
 		analysisSemaphore:        make(chan struct{}, maxConcurrentAnalysis),
+		schemas:                  newSchemaDocuments(dependencies.SchemaLimits),
 		conn:                     nil,
 		serverCtx:                nil,
 		client:                   nil,
@@ -317,6 +321,10 @@ type ServerDependencies struct {
 	// ServerVersion is the version reported to clients in serverInfo. Empty falls back to
 	// defaultServerVersion.
 	ServerVersion string
+
+	// SchemaLimits bounds open schema documents and their checks, using defaults for
+	// nonpositive limits.
+	SchemaLimits SchemaDocumentLimits
 
 	// EditAnalysisDelay sets the quiet period before analysis. Zero selects the default and
 	// a negative delay starts analysis immediately.
@@ -580,7 +588,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 
 // Close permanently closes the connection's session and rejects later initialisation.
 //
-// After teardown finishes, Close releases the connection's open documents.
+// The server releases the connection's open documents only after teardown finishes.
 //
 // Returns error which wraps the cancellation cause if the wait for another teardown is
 // cancelled.
@@ -592,6 +600,9 @@ func (s *Server) Close(ctx context.Context) error {
 	s.mu.Unlock()
 	if err := s.Shutdown(ctx); err != nil {
 		return fmt.Errorf("closing the LSP server: %w", err)
+	}
+	if s.schemas != nil {
+		s.schemas.clear()
 	}
 	s.docCache.releaseConnection(s.connectionID)
 	return nil
@@ -894,12 +905,12 @@ func (s *Server) releasePriorGoplsSession(ctx context.Context) {
 	s.mu.Unlock()
 }
 
-// teardownConnection cancels the server context, unsubscribes from gopls diagnostics,
-// releases this connection's gopls overlays against the shared child, and drains
-// background goroutines.
+// teardownConnection stops the server and closes the workspace.
 //
-// Concurrency: takes s.mu to set the shutdown guard and snapshot state, then waits on
-// backgroundWg via a helper goroutine bounded by the shutdown grace period.
+// The connection drops its schema buffers, gopls subscription and overlays.
+//
+// Concurrency: Shutdown blocks new work before releasing s.mu. The server waits up
+// to shutdownGracePeriod for background work before closing the workspace.
 func (s *Server) teardownConnection(ctx context.Context) {
 	ctx, l := logger_domain.From(ctx, log)
 	s.mu.Lock()
@@ -915,6 +926,9 @@ func (s *Server) teardownConnection(ctx context.Context) {
 	budget := s.memoryBudget
 	s.memoryBudget = nil
 	s.mu.Unlock()
+	if s.schemas != nil {
+		s.schemas.clear()
+	}
 	budget.Close()
 
 	if unsubscribe != nil {

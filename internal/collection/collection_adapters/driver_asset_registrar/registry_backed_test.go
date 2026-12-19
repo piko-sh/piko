@@ -144,7 +144,7 @@ func TestRegisterCollectionAsset_ExceedsMaxSize(t *testing.T) {
 		UpsertArtefactFunc: func(
 			_ context.Context, _ string, _ string, _ io.Reader, _ string, _ []registry_dto.NamedProfile,
 		) (*registry_dto.ArtefactMeta, error) {
-			t.Fatal("UpsertArtefact must not be called when asset exceeds size cap")
+			require.Fail(t, "UpsertArtefact must not be called when asset exceeds size cap")
 			return nil, nil
 		},
 	}

@@ -22,6 +22,8 @@ import (
 	goast "go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -215,51 +217,62 @@ func TestToExportedName(t *testing.T) {
 	}
 }
 
-func TestGetAllPackages(t *testing.T) {
+func TestQuerierPackages(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
-	t.Run("should return empty map for nil typeData", func(t *testing.T) {
+	t.Run("should return an empty set for a querier without packages", func(t *testing.T) {
 		t.Parallel()
 		querier := &TypeQuerier{}
-		pkgs := querier.GetAllPackages()
-		assert.NotNil(t, pkgs)
-		assert.Empty(t, pkgs)
+		assert.NotNil(t, querier.Packages())
+		assert.Zero(t, querier.Packages().Len())
+		_, found := querier.LookupPackage(ctx, "pkg/a")
+		assert.False(t, found)
+		_, found = querier.FindPackageDefiningType(ctx, "a", "T")
+		assert.False(t, found)
+		assert.Empty(t, slices.Collect(querier.Packages().Paths()))
 	})
 
-	t.Run("should return empty map for nil Packages", func(t *testing.T) {
+	t.Run("should return an empty set for nil Packages", func(t *testing.T) {
 		t.Parallel()
 
-		querier := &TypeQuerier{typeData: &inspector_dto.TypeData{}}
-		pkgs := querier.GetAllPackages()
-		assert.NotNil(t, pkgs)
-		assert.Empty(t, pkgs)
+		querier := &TypeQuerier{packages: NewPackageSet(&inspector_dto.TypeData{})}
+		assert.Zero(t, querier.Packages().Len())
 	})
 
-	t.Run("should return packages from typeData", func(t *testing.T) {
+	t.Run("should serve packages from type data", func(t *testing.T) {
 		t.Parallel()
 
+		packageA := &inspector_dto.Package{Name: "a", Path: "pkg/a", NamedTypes: map[string]*inspector_dto.Type{"T": {Name: "T"}}}
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				Packages: map[string]*inspector_dto.Package{
-					"pkg/a": {Name: "a", Path: "pkg/a"},
-					"pkg/b": {Name: "b", Path: "pkg/b"},
+					"pkg/a":       packageA,
+					"other/pkg/a": {Name: "a", Path: "other/pkg/a", NamedTypes: map[string]*inspector_dto.Type{"T": {Name: "T"}}},
+					"pkg/b":       {Name: "b", Path: "pkg/b"},
 				},
-			},
+			}),
 		}
-		pkgs := querier.GetAllPackages()
-		assert.Len(t, pkgs, 2)
-		assert.Contains(t, pkgs, "pkg/a")
-		assert.Contains(t, pkgs, "pkg/b")
+		assert.ElementsMatch(t, []string{"pkg/a", "other/pkg/a", "pkg/b"}, slices.Collect(querier.Packages().Paths()))
+		got, found := querier.LookupPackage(ctx, "pkg/a")
+		require.True(t, found)
+		assert.Same(t, packageA, got)
+		path, found := querier.FindPackageDefiningType(ctx, "a", "T")
+		assert.True(t, found)
+		assert.Equal(t, "other/pkg/a", path)
+		declaring := maps.Collect(querier.PackagesDeclaringType("T"))
+		assert.Equal(t, map[string]string{"pkg/a": "a", "other/pkg/a": "a"}, declaring)
 	})
 }
 
 func TestGetImportsForFile(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	t.Run("should return empty map for nil typeData", func(t *testing.T) {
 		t.Parallel()
 		querier := &TypeQuerier{}
-		imports := querier.GetImportsForFile("pkg/a", "/src/a.go")
+		imports := querier.GetImportsForFile(ctx, "pkg/a", "/src/a.go")
 		assert.NotNil(t, imports)
 		assert.Empty(t, imports)
 	})
@@ -268,13 +281,13 @@ func TestGetImportsForFile(t *testing.T) {
 		t.Parallel()
 
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				Packages: map[string]*inspector_dto.Package{
 					"pkg/a": {Name: "a", Path: "pkg/a"},
 				},
-			},
+			}),
 		}
-		imports := querier.GetImportsForFile("pkg/a", "")
+		imports := querier.GetImportsForFile(ctx, "pkg/a", "")
 		assert.NotNil(t, imports)
 		assert.Empty(t, imports)
 	})
@@ -283,24 +296,24 @@ func TestGetImportsForFile(t *testing.T) {
 		t.Parallel()
 
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				Packages: map[string]*inspector_dto.Package{},
-			},
+			}),
 		}
-		imports := querier.GetImportsForFile("pkg/missing", "/src/a.go")
+		imports := querier.GetImportsForFile(ctx, "pkg/missing", "/src/a.go")
 		assert.Empty(t, imports)
 	})
 
 	t.Run("should return empty map for nil FileImports", func(t *testing.T) {
 		t.Parallel()
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				Packages: map[string]*inspector_dto.Package{
 					"pkg/a": {Name: "a", Path: "pkg/a", FileImports: nil},
 				},
-			},
+			}),
 		}
-		imports := querier.GetImportsForFile("pkg/a", "/src/a.go")
+		imports := querier.GetImportsForFile(ctx, "pkg/a", "/src/a.go")
 		assert.Empty(t, imports)
 	})
 
@@ -308,7 +321,7 @@ func TestGetImportsForFile(t *testing.T) {
 		t.Parallel()
 
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				Packages: map[string]*inspector_dto.Package{
 					"pkg/a": {
 						Name: "a",
@@ -318,9 +331,9 @@ func TestGetImportsForFile(t *testing.T) {
 						},
 					},
 				},
-			},
+			}),
 		}
-		imports := querier.GetImportsForFile("pkg/a", "/src/a.go")
+		imports := querier.GetImportsForFile(ctx, "pkg/a", "/src/a.go")
 		assert.Empty(t, imports)
 	})
 
@@ -328,7 +341,7 @@ func TestGetImportsForFile(t *testing.T) {
 		t.Parallel()
 
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				Packages: map[string]*inspector_dto.Package{
 					"my/pkg": {
 						Name: "pkg",
@@ -341,9 +354,9 @@ func TestGetImportsForFile(t *testing.T) {
 						},
 					},
 				},
-			},
+			}),
 		}
-		imports := querier.GetImportsForFile("my/pkg", "/src/a.go")
+		imports := querier.GetImportsForFile(ctx, "my/pkg", "/src/a.go")
 
 		assert.Equal(t, "fmt", imports["fmt"])
 		assert.Equal(t, "net/http", imports["http"])
@@ -354,42 +367,43 @@ func TestGetImportsForFile(t *testing.T) {
 }
 
 func TestFindFileWithImportAlias(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	t.Run("should return empty for nil typeData", func(t *testing.T) {
 		t.Parallel()
 		querier := &TypeQuerier{}
-		assert.Equal(t, "", querier.FindFileWithImportAlias("pkg/a", "fmt", "fmt"))
+		assert.Equal(t, "", querier.FindFileWithImportAlias(ctx, "pkg/a", "fmt", "fmt"))
 	})
 
 	t.Run("should return empty for missing package", func(t *testing.T) {
 		t.Parallel()
 
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				Packages: map[string]*inspector_dto.Package{},
-			},
+			}),
 		}
-		assert.Equal(t, "", querier.FindFileWithImportAlias("pkg/missing", "fmt", "fmt"))
+		assert.Equal(t, "", querier.FindFileWithImportAlias(ctx, "pkg/missing", "fmt", "fmt"))
 	})
 
 	t.Run("should return empty for nil FileImports", func(t *testing.T) {
 		t.Parallel()
 
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				Packages: map[string]*inspector_dto.Package{
 					"pkg/a": {Name: "a", Path: "pkg/a", FileImports: nil},
 				},
-			},
+			}),
 		}
-		assert.Equal(t, "", querier.FindFileWithImportAlias("pkg/a", "fmt", "fmt"))
+		assert.Equal(t, "", querier.FindFileWithImportAlias(ctx, "pkg/a", "fmt", "fmt"))
 	})
 
 	t.Run("should find file with matching alias and path", func(t *testing.T) {
 		t.Parallel()
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				Packages: map[string]*inspector_dto.Package{
 					"pkg/a": {
 						Name: "a",
@@ -400,9 +414,9 @@ func TestFindFileWithImportAlias(t *testing.T) {
 						},
 					},
 				},
-			},
+			}),
 		}
-		result := querier.FindFileWithImportAlias("pkg/a", "h", "net/http")
+		result := querier.FindFileWithImportAlias(ctx, "pkg/a", "h", "net/http")
 		assert.Equal(t, "/src/a.go", result)
 	})
 
@@ -410,7 +424,7 @@ func TestFindFileWithImportAlias(t *testing.T) {
 		t.Parallel()
 
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				Packages: map[string]*inspector_dto.Package{
 					"pkg/a": {
 						Name: "a",
@@ -420,9 +434,9 @@ func TestFindFileWithImportAlias(t *testing.T) {
 						},
 					},
 				},
-			},
+			}),
 		}
-		result := querier.FindFileWithImportAlias("pkg/a", "h", "fmt")
+		result := querier.FindFileWithImportAlias(ctx, "pkg/a", "h", "fmt")
 		assert.Equal(t, "", result)
 	})
 }
@@ -453,49 +467,50 @@ func TestFindPackagePathForTypeDTO(t *testing.T) {
 }
 
 func TestGetFilesForPackage(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	t.Run("should return nil for nil querier state", func(t *testing.T) {
 		t.Parallel()
 		var querier *TypeQuerier
-		assert.Nil(t, querier.GetFilesForPackage("pkg/a"))
+		assert.Nil(t, querier.GetFilesForPackage(ctx, "pkg/a"))
 	})
 
 	t.Run("should return nil for nil typeData", func(t *testing.T) {
 		t.Parallel()
 
 		querier := &TypeQuerier{}
-		assert.Nil(t, querier.GetFilesForPackage("pkg/a"))
+		assert.Nil(t, querier.GetFilesForPackage(ctx, "pkg/a"))
 	})
 
 	t.Run("should return nil for missing package", func(t *testing.T) {
 		t.Parallel()
 
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				Packages: map[string]*inspector_dto.Package{},
-			},
+			}),
 		}
-		assert.Nil(t, querier.GetFilesForPackage("pkg/missing"))
+		assert.Nil(t, querier.GetFilesForPackage(ctx, "pkg/missing"))
 	})
 
 	t.Run("should return nil for nil FileImports", func(t *testing.T) {
 		t.Parallel()
 
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				Packages: map[string]*inspector_dto.Package{
 					"pkg/a": {Name: "a", Path: "pkg/a", FileImports: nil},
 				},
-			},
+			}),
 		}
-		assert.Nil(t, querier.GetFilesForPackage("pkg/a"))
+		assert.Nil(t, querier.GetFilesForPackage(ctx, "pkg/a"))
 	})
 
 	t.Run("should return file paths from FileImports keys", func(t *testing.T) {
 		t.Parallel()
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				Packages: map[string]*inspector_dto.Package{
 					"pkg/a": {
 						Name: "a",
@@ -506,9 +521,9 @@ func TestGetFilesForPackage(t *testing.T) {
 						},
 					},
 				},
-			},
+			}),
 		}
-		files := querier.GetFilesForPackage("pkg/a")
+		files := querier.GetFilesForPackage(ctx, "pkg/a")
 		sort.Strings(files)
 		assert.Equal(t, []string{"/src/a.go", "/src/b.go"}, files)
 	})
@@ -527,11 +542,11 @@ func TestPackagePathForFile(t *testing.T) {
 		t.Parallel()
 
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				FileToPackage: map[string]string{
 					"/src/a.go": "my/pkg",
 				},
-			},
+			}),
 		}
 		assert.Equal(t, "my/pkg", querier.PackagePathForFile("/src/a.go"))
 	})
@@ -540,9 +555,9 @@ func TestPackagePathForFile(t *testing.T) {
 		t.Parallel()
 
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				FileToPackage: map[string]string{},
-			},
+			}),
 			Config: inspector_dto.Config{
 				BaseDir:    "/project",
 				ModuleName: "my/module",
@@ -555,9 +570,9 @@ func TestPackagePathForFile(t *testing.T) {
 		t.Parallel()
 
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				FileToPackage: map[string]string{},
-			},
+			}),
 			Config: inspector_dto.Config{
 				BaseDir:    "/project",
 				ModuleName: "my/module",
@@ -570,9 +585,9 @@ func TestPackagePathForFile(t *testing.T) {
 		t.Parallel()
 
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				FileToPackage: map[string]string{},
-			},
+			}),
 			Config: inspector_dto.Config{},
 		}
 		assert.Equal(t, "", querier.PackagePathForFile("/some/file.go"))
@@ -580,57 +595,58 @@ func TestPackagePathForFile(t *testing.T) {
 }
 
 func TestGetNamedTypeByPackageAndName(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	t.Run("should return nil for nil querier", func(t *testing.T) {
 		t.Parallel()
 		var querier *TypeQuerier
-		assert.Nil(t, querier.getNamedTypeByPackageAndName("pkg/a", "User"))
+		assert.Nil(t, querier.getNamedTypeByPackageAndName(ctx, "pkg/a", "User"))
 	})
 
 	t.Run("should return nil for nil typeData", func(t *testing.T) {
 		t.Parallel()
 
 		querier := &TypeQuerier{}
-		assert.Nil(t, querier.getNamedTypeByPackageAndName("pkg/a", "User"))
+		assert.Nil(t, querier.getNamedTypeByPackageAndName(ctx, "pkg/a", "User"))
 	})
 
 	t.Run("should return nil for empty packagePath", func(t *testing.T) {
 		t.Parallel()
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				Packages: map[string]*inspector_dto.Package{},
-			},
+			}),
 		}
-		assert.Nil(t, querier.getNamedTypeByPackageAndName("", "User"))
+		assert.Nil(t, querier.getNamedTypeByPackageAndName(ctx, "", "User"))
 	})
 
 	t.Run("should return nil for empty typeName", func(t *testing.T) {
 		t.Parallel()
 
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				Packages: map[string]*inspector_dto.Package{},
-			},
+			}),
 		}
-		assert.Nil(t, querier.getNamedTypeByPackageAndName("pkg/a", ""))
+		assert.Nil(t, querier.getNamedTypeByPackageAndName(ctx, "pkg/a", ""))
 	})
 
 	t.Run("should return nil for missing package", func(t *testing.T) {
 		t.Parallel()
 
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				Packages: map[string]*inspector_dto.Package{},
-			},
+			}),
 		}
-		assert.Nil(t, querier.getNamedTypeByPackageAndName("pkg/missing", "User"))
+		assert.Nil(t, querier.getNamedTypeByPackageAndName(ctx, "pkg/missing", "User"))
 	})
 
 	t.Run("should return nil for missing type", func(t *testing.T) {
 		t.Parallel()
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				Packages: map[string]*inspector_dto.Package{
 					"pkg/a": {
 						Name:       "a",
@@ -638,9 +654,9 @@ func TestGetNamedTypeByPackageAndName(t *testing.T) {
 						NamedTypes: map[string]*inspector_dto.Type{},
 					},
 				},
-			},
+			}),
 		}
-		assert.Nil(t, querier.getNamedTypeByPackageAndName("pkg/a", "Missing"))
+		assert.Nil(t, querier.getNamedTypeByPackageAndName(ctx, "pkg/a", "Missing"))
 	})
 
 	t.Run("should return type when found", func(t *testing.T) {
@@ -648,7 +664,7 @@ func TestGetNamedTypeByPackageAndName(t *testing.T) {
 
 		expected := &inspector_dto.Type{Name: "User"}
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				Packages: map[string]*inspector_dto.Package{
 					"pkg/a": {
 						Name: "a",
@@ -658,19 +674,20 @@ func TestGetNamedTypeByPackageAndName(t *testing.T) {
 						},
 					},
 				},
-			},
+			}),
 		}
-		assert.Equal(t, expected, querier.getNamedTypeByPackageAndName("pkg/a", "User"))
+		assert.Equal(t, expected, querier.getNamedTypeByPackageAndName(ctx, "pkg/a", "User"))
 	})
 }
 
 func TestDebug(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	t.Run("should return debug output with empty typeData", func(t *testing.T) {
 		t.Parallel()
-		querier := &TypeQuerier{typeData: &inspector_dto.TypeData{}}
-		lines := querier.Debug("", "")
+		querier := &TypeQuerier{packages: NewPackageSet(&inspector_dto.TypeData{})}
+		lines := querier.Debug(ctx, "", "")
 		output := strings.Join(lines, "\n")
 		assert.Contains(t, output, "TYPE INSPECTOR STATE")
 		assert.Contains(t, output, "GLOBAL CONTEXT")
@@ -681,13 +698,13 @@ func TestDebug(t *testing.T) {
 		t.Parallel()
 
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				Packages: map[string]*inspector_dto.Package{
 					"pkg/a": {Name: "a", Path: "pkg/a"},
 				},
-			},
+			}),
 		}
-		lines := querier.Debug("", "")
+		lines := querier.Debug(ctx, "", "")
 		output := strings.Join(lines, "\n")
 		assert.Contains(t, output, "pkg/a")
 	})
@@ -696,7 +713,7 @@ func TestDebug(t *testing.T) {
 		t.Parallel()
 
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				Packages: map[string]*inspector_dto.Package{
 					"pkg/a": {
 						Name: "a",
@@ -712,9 +729,9 @@ func TestDebug(t *testing.T) {
 						},
 					},
 				},
-			},
+			}),
 		}
-		lines := querier.Debug("pkg/a", "/src/a.go")
+		lines := querier.Debug(ctx, "pkg/a", "/src/a.go")
 		output := strings.Join(lines, "\n")
 		assert.Contains(t, output, "FOCUSED CONTEXT FOR PACKAGE: pkg/a")
 		assert.Contains(t, output, "FOCUSED CONTEXT FOR FILE")
@@ -726,23 +743,24 @@ func TestDebug(t *testing.T) {
 		t.Parallel()
 
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				Packages: map[string]*inspector_dto.Package{},
-			},
+			}),
 		}
-		lines := querier.Debug("pkg/missing", "")
+		lines := querier.Debug(ctx, "pkg/missing", "")
 		output := strings.Join(lines, "\n")
 		assert.Contains(t, output, "Could not find cached package data")
 	})
 }
 
 func TestDebugDTO(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	t.Run("should return error map for nil typeData", func(t *testing.T) {
 		t.Parallel()
 		querier := &TypeQuerier{}
-		result := querier.DebugDTO()
+		result := querier.DebugDTO(ctx)
 		require.Contains(t, result, "error")
 		assert.Contains(t, result["error"][0], "nil")
 	})
@@ -751,30 +769,31 @@ func TestDebugDTO(t *testing.T) {
 		t.Parallel()
 
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				Packages: map[string]*inspector_dto.Package{
 					"pkg/a": {Name: "a", Path: "pkg/a"},
 					"pkg/b": {Name: "b", Path: "pkg/b"},
 				},
-			},
+			}),
 		}
-		result := querier.DebugDTO()
+		result := querier.DebugDTO(ctx)
 		assert.Contains(t, result, "pkg/a")
 		assert.Contains(t, result, "pkg/b")
 	})
 }
 
 func TestDebugPackageDTO(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	t.Run("should handle missing package", func(t *testing.T) {
 		t.Parallel()
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				Packages: map[string]*inspector_dto.Package{},
-			},
+			}),
 		}
-		lines := querier.DebugPackageDTO("pkg/missing")
+		lines := querier.DebugPackageDTO(ctx, "pkg/missing")
 		output := strings.Join(lines, "\n")
 		assert.Contains(t, output, "ERROR: Package not found")
 	})
@@ -783,7 +802,7 @@ func TestDebugPackageDTO(t *testing.T) {
 		t.Parallel()
 
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				Packages: map[string]*inspector_dto.Package{
 					"pkg/a": {
 						Name:    "a",
@@ -831,9 +850,9 @@ func TestDebugPackageDTO(t *testing.T) {
 						},
 					},
 				},
-			},
+			}),
 		}
-		lines := querier.DebugPackageDTO("pkg/a")
+		lines := querier.DebugPackageDTO(ctx, "pkg/a")
 		output := strings.Join(lines, "\n")
 		assert.Contains(t, output, "Name:    a")
 		assert.Contains(t, output, "Path:    pkg/a")
@@ -899,29 +918,30 @@ type Props struct { Title string }
 }
 
 func TestFindRenderReturnType(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	t.Run("should return nil for nil typeData", func(t *testing.T) {
 		t.Parallel()
 		querier := &TypeQuerier{}
-		assert.Nil(t, querier.FindRenderReturnType("pkg/a", "/src/a.go"))
+		assert.Nil(t, querier.FindRenderReturnType(ctx, "pkg/a", "/src/a.go"))
 	})
 
 	t.Run("should return nil for missing package", func(t *testing.T) {
 		t.Parallel()
 
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				Packages: map[string]*inspector_dto.Package{},
-			},
+			}),
 		}
-		assert.Nil(t, querier.FindRenderReturnType("pkg/missing", "/src/a.go"))
+		assert.Nil(t, querier.FindRenderReturnType(ctx, "pkg/missing", "/src/a.go"))
 	})
 
 	t.Run("should find Render function return type", func(t *testing.T) {
 		t.Parallel()
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				Packages: map[string]*inspector_dto.Package{
 					"my/component": {
 						Name: "component",
@@ -941,9 +961,9 @@ func TestFindRenderReturnType(t *testing.T) {
 						},
 					},
 				},
-			},
+			}),
 		}
-		result := querier.FindRenderReturnType("my/component", "/src/component.go")
+		result := querier.FindRenderReturnType(ctx, "my/component", "/src/component.go")
 		assert.NotNil(t, result)
 	})
 }
@@ -954,9 +974,9 @@ func TestGetAllFieldsAndMethods(t *testing.T) {
 	t.Run("should return nil for nil baseType", func(t *testing.T) {
 		t.Parallel()
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				Packages: map[string]*inspector_dto.Package{},
-			},
+			}),
 		}
 		assert.Nil(t, querier.GetAllFieldsAndMethods(t.Context(), nil, "pkg/a", "/src/a.go"))
 	})
