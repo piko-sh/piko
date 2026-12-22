@@ -27,7 +27,7 @@ import (
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/config"
-	"piko.sh/piko/internal/config/config_domain"
+	"piko.sh/piko/internal/config/website"
 	"piko.sh/piko/internal/i18n/i18n_domain"
 	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/route_pattern"
@@ -114,7 +114,7 @@ func (mb *ManifestBuilder) Build(artefacts []*EmittedComponent) (*pagecontract_d
 // Returns error which wraps ErrInvalidWebsiteConfig when the website configuration's i18n
 // settings are invalid, or when an artefact cannot be processed.
 func (mb *ManifestBuilder) BuildWithContext(artefacts, contextArtefacts []*EmittedComponent) (*pagecontract_dto.Manifest, error) {
-	if err := config_domain.ValidateWebsiteConfig(mb.websiteConfig); err != nil {
+	if err := website.Validate(mb.websiteConfig); err != nil {
 		return nil, err
 	}
 

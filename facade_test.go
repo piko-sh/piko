@@ -111,7 +111,22 @@ func TestFacadeAPI(t *testing.T) {
 		"Setup":       ((*SSRServer)(nil)).Setup,
 		"Generate":    ((*SSRServer)(nil)).Generate,
 		"Run":         ((*SSRServer)(nil)).Run,
+		"Start":       ((*SSRServer)(nil)).Start,
 		"Stop":        ((*SSRServer)(nil)).Stop,
+
+		"EmbeddedServer":    (*EmbeddedServer)(nil),
+		"BuildInfo":         BuildInfo{},
+		"FrameworkAsset":    FrameworkAsset{},
+		"ContentAddressed":  ContentAddressed,
+		"Stable":            Stable,
+		"WithFrameworkURLs": WithFrameworkURLs,
+		"ProfilingBasePath": ProfilingBasePath,
+
+		"ErrServerAlreadyBuilt":   ErrServerAlreadyBuilt,
+		"ErrServerAlreadyStarted": ErrServerAlreadyStarted,
+		"ErrNativeAOTUnavailable": ErrNativeAOTUnavailable,
+		"ErrServerClosed":         ErrServerClosed,
+		"ErrShutdownIncomplete":   ErrShutdownIncomplete,
 
 		"GenerateModeAll":       GenerateModeAll,
 		"GenerateModeManifest":  GenerateModeManifest,

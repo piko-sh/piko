@@ -24,6 +24,8 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+
+	"piko.sh/piko/debugging"
 )
 
 // SetRuntimeRates configures the Go runtime block, mutex, and memory profiling rates.
@@ -31,11 +33,21 @@ import (
 // Takes config (Config) which provides BlockProfileRate, MutexProfileFraction, and
 // MemProfileRate.
 func SetRuntimeRates(config Config) {
-	runtime.SetBlockProfileRate(config.BlockProfileRate)
-	runtime.SetMutexProfileFraction(config.MutexProfileFraction)
+	debugging.SetBlockProfileRate(config.BlockProfileRate)
+	debugging.SetMutexProfileFraction(config.MutexProfileFraction)
 	if config.MemProfileRate > 0 {
 		runtime.MemProfileRate = config.MemProfileRate
 	}
+}
+
+// resetRuntimeRates turns block profiling off and restores the mutex profile fraction
+// through the process-wide profile gate, so a capture running at the same time does not
+// put its own rates back afterwards.
+//
+// Takes mutexFraction (int) which is the mutex profile fraction to restore.
+func resetRuntimeRates(mutexFraction int) {
+	debugging.SetBlockProfileRate(0)
+	debugging.SetMutexProfileFraction(mutexFraction)
 }
 
 // GoroutineCount returns the current number of goroutines.

@@ -38,3 +38,13 @@ func TestIdentity_DescribesTheRunningProcess(t *testing.T) {
 	}
 	assert.Equal(t, identity, Identity(), "the identity is resolved once per process")
 }
+
+func TestIdentityIsStable(t *testing.T) {
+	t.Parallel()
+
+	first := Identity()
+
+	assert.NotEmpty(t, first.InstanceID)
+	assert.NotEmpty(t, first.ServiceName)
+	assert.Equal(t, first, Identity(), "the identity is resolved once")
+}

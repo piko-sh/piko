@@ -23,12 +23,67 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
 	cache_provider_mock "piko.sh/piko/internal/cache/cache_adapters/provider_mock"
+	cache_adapters_otter "piko.sh/piko/internal/cache/cache_adapters/provider_otter"
 	"piko.sh/piko/internal/cache/cache_domain"
 )
 
-func TestContainer_GetCacheService_KeepsSuppliedService(t *testing.T) {
+func TestGetCacheService_DefaultsToOtter(t *testing.T) {
+	writeBuildTestProject(t, nil)
+	c := NewContainer()
+
+	service, err := c.GetCacheService()
+
+	require.NoError(t, err)
+	require.NotNil(t, service)
+	again, err := c.GetCacheService()
+	require.NoError(t, err)
+	assert.Same(t, service, again)
+}
+
+func TestGetCacheService_RegisteredProviders(t *testing.T) {
+	testCases := []struct {
+		name            string
+		defaultProvider string
+		wantErr         bool
+	}{
+		{name: "explicit default", defaultProvider: "secondary"},
+		{name: "implicit default"},
+		{name: "unknown default", defaultProvider: "missing", wantErr: true},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			writeBuildTestProject(t, nil)
+			c := NewContainer()
+			c.AddCacheProvider("primary", cache_adapters_otter.NewOtterProvider())
+			c.AddCacheProvider("secondary", cache_adapters_otter.NewOtterProvider())
+			c.SetCacheDefaultProvider(testCase.defaultProvider)
+
+			service, err := c.GetCacheService()
+
+			if testCase.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, service)
+		})
+	}
+}
+
+func TestGetCacheService_RejectsAnUnnamedProvider(t *testing.T) {
+	writeBuildTestProject(t, nil)
+	c := NewContainer()
+	c.AddCacheProvider("", cache_adapters_otter.NewOtterProvider())
+
+	service, err := c.GetCacheService()
+
+	require.Error(t, err)
+	assert.NotNil(t, service)
+}
+
+func TestGetCacheService_KeepsASuppliedService(t *testing.T) {
 	t.Parallel()
 
 	service := cache_domain.NewService(sharedCacheProviderName)

@@ -104,6 +104,28 @@ func TestEmbedEmitter_CopiesExactlyTheAllowList(t *testing.T) {
 		"the payload must contain exactly the allow-listed trees, the registry snapshot, and the marker; never the orchestrator snapshot, WAL segments, cache, logs, tmp, or the lock file")
 }
 
+func TestEmbedEmitter_GoScriptPrivateInputs(t *testing.T) {
+	t.Parallel()
+	emitter, directory := newEmbedFixture(t)
+	generation := filepath.Join(filepath.Dir(directory), ".piko", "gs", "generation")
+	require.NoError(t, os.MkdirAll(generation, 0o750))
+	for _, suffix := range []string{"", ".br", ".gz"} {
+		for _, name := range []string{"native.wasm", "native.wasm.symbols.json", "native.wasm.map", "browser.wasm.map", "module.mjs.map"} {
+			require.NoError(t, os.WriteFile(filepath.Join(generation, name+suffix), []byte(name), 0o640))
+		}
+	}
+	require.NoError(t, emitter.Emit(t.Context()))
+	payload := listPayload(t, directory)
+	for _, suffix := range []string{"", ".br", ".gz"} {
+		for _, name := range []string{"native.wasm", "browser.wasm.map", "module.mjs.map"} {
+			require.Contains(t, payload, "embed/piko/gs/generation/"+name+suffix)
+		}
+		for _, name := range []string{"native.wasm.symbols.json", "native.wasm.map"} {
+			require.NotContains(t, payload, "embed/piko/gs/generation/"+name+suffix)
+		}
+	}
+}
+
 func TestEmbedEmitter_IsIdempotentAndClearsStalePayload(t *testing.T) {
 	t.Parallel()
 

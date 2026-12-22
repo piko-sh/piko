@@ -1973,14 +1973,14 @@ function go(delta) {
 }
 
 function currentRoute() {
-  const location = window.location;
-  const searchParams = new URLSearchParams(location.search);
+  const location2 = window.location;
+  const searchParams = new URLSearchParams(location2.search);
   return {
-    path: location.pathname,
-    query: parseQuery(location.search),
-    hash: location.hash.replace(/^#/, ""),
-    href: location.href,
-    origin: location.origin,
+    path: location2.pathname,
+    query: parseQuery(location2.search),
+    hash: location2.hash.replace(/^#/, ""),
+    href: location2.href,
+    origin: location2.origin,
     getParam(name) {
       return searchParams.get(name);
     },
@@ -2945,9 +2945,9 @@ function baselineRecord(request, keys) {
   return record;
 }
 
-function restoredArgs(record, location) {
+function restoredArgs(record, location2) {
   const args = Object.fromEntries(new URLSearchParams(record.baseline ?? ""));
-  const query = new URLSearchParams(location.search);
+  const query = new URLSearchParams(location2.search);
   for (const key of record.keys) {
     const value = query.get(key);
     if (value !== null) {
@@ -3042,10 +3042,10 @@ function planReset(record, remoteRender) {
 }
 
 function createPartialHistoryRestorer(remoteRender) {
-  return (records, location, previousRecords = []) => {
+  return (records, location2, previousRecords = []) => {
     const plans = [];
     for (const record of records) {
-      const plan = planRender(record, restoredArgs(record, location), remoteRender);
+      const plan = planRender(record, restoredArgs(record, location2), remoteRender);
       if (!plan) {
         return null;
       }
@@ -3630,22 +3630,365 @@ function once(factory) {
   };
 }
 
+const runtimeKey = /* @__PURE__ */ Symbol.for("piko.debug.trace.runtime/1");
+
+const runtimes = globalThis;
+
+const traceRuntime = runtimes[runtimeKey] ??= {
+  active: void 0
+};
+
+const CORRELATION_HEADER = "X-Piko-Debug-Correlation";
+
+const MAX_CORRELATION_PREFIX_LENGTH = 220;
+
+const MAX_CORRELATION_LENGTH = 256;
+
+const UNSAFE_CORRELATION_CHARACTERS = /[^A-Za-z0-9._:-]/gu;
+
+const HIGH_SURROGATE_START = 55296;
+
+const HIGH_SURROGATE_END = 56319;
+
+const TRACE_ID_PATTERN = /^[0-9a-f]{32}$/;
+
+const SPAN_ID_PATTERN = /^[0-9a-f]{16}$/;
+
+let requestSequence = 0;
+
+function truncateText(value, maxLength) {
+  if (value.length <= maxLength) {
+    return value;
+  }
+  let end = Math.max(0, maxLength);
+  const lastCode = value.charCodeAt(end - 1);
+  if (end > 0 && lastCode >= HIGH_SURROGATE_START && lastCode <= HIGH_SURROGATE_END) {
+    end--;
+  }
+  return value.slice(0, end);
+}
+
+function debugTracer() {
+  return traceRuntime.active;
+}
+
+function debugSpan(name, detail) {
+  const tracer = debugTracer();
+  if (!tracer) {
+    return void 0;
+  }
+  const start = performance.now();
+  const context = tracer.captureContext() ?? null;
+  return () => {
+    tracer.recordSpan(name, performance.now() - start, detail, context);
+  };
+}
+
+function debugBind(callback) {
+  const tracer = debugTracer();
+  if (!tracer) {
+    return callback;
+  }
+  const context = tracer.captureContext();
+  return function(...args) {
+    return tracer.withContext(context, () => callback.apply(this, args));
+  };
+}
+
+function debugContext() {
+  return debugTracer()?.captureContext();
+}
+
+function debugRun(context, callback) {
+  const tracer = debugTracer();
+  return tracer ? tracer.withContext(context, callback) : callback();
+}
+
+function buildCorrelationID(context) {
+  let candidate;
+  if (context.request_id === void 0) {
+    const parts = [ context.session, context.navigation, context.input_id, context.operation ].filter(part => part !== void 0).join(".");
+    candidate = `${truncateText(parts, MAX_CORRELATION_PREFIX_LENGTH)}.${++requestSequence}`;
+  } else {
+    candidate = context.request_id;
+  }
+  return candidate.replace(UNSAFE_CORRELATION_CHARACTERS, "_").slice(0, MAX_CORRELATION_LENGTH);
+}
+
+function addTraceParent(headers, context) {
+  if (headers.has("traceparent")) {
+    return;
+  }
+  const traceID = context.trace_id ?? "";
+  const spanID = context.span_id ?? "";
+  if (TRACE_ID_PATTERN.test(traceID) && SPAN_ID_PATTERN.test(spanID)) {
+    headers.set("traceparent", `00-${traceID}-${spanID}-01`);
+  }
+}
+
+function debugRequest(url, headers) {
+  const tracer = debugTracer();
+  if (!tracer) {
+    return headers;
+  }
+  let target;
+  try {
+    target = new URL(url, location.href);
+  } catch {
+    return headers;
+  }
+  if (target.origin !== location.origin) {
+    return headers;
+  }
+  const context = tracer.captureContext();
+  if (!context) {
+    return headers;
+  }
+  try {
+    const result = new Headers(headers);
+    const requestID = buildCorrelationID(context);
+    if (requestID !== "" && !result.has(CORRELATION_HEADER)) {
+      result.set(CORRELATION_HEADER, requestID);
+    }
+    tracer.recordSpan("request.initiated", 0, target.pathname, {
+      ...context,
+      request_id: result.get(CORRELATION_HEADER) ?? requestID
+    });
+    addTraceParent(result, context);
+    return result;
+  } catch {
+    return headers;
+  }
+}
+
 const MAX_TRACE_ENTRIES = 1e3;
+
+const MAX_TRACE_MARKERS = 256;
+
+const MAX_SPAN_NAME = 128;
+
+const MAX_SPAN_DETAIL = 256;
+
+const MAX_CONTEXT_STRING = 256;
+
+const MAX_COMPONENT_NAME = 128;
+
+const MAX_METADATA_NODES = 128;
+
+const MAX_METADATA_DEPTH = 3;
+
+const MAX_METADATA_KEYS = 32;
+
+const MAX_METADATA_STRING = 256;
+
+const MAX_METADATA_KEY = 128;
+
+const HOST_CONTEXT_KEYS = [ "session", "navigation", "input_id", "operation", "client", "host_mono_ns", "request_id", "trace_id", "span_id" ];
+
+const HOST_CONTEXT_KEY = /* @__PURE__ */ Symbol.for("piko.debug.context");
+
+const TRACE_KEY = /* @__PURE__ */ Symbol.for("piko.debug.trace");
+
+class BoundedLog {
+  constructor(capacity) {
+    this.capacity = capacity;
+    this.items = [];
+    this.start = 0;
+  }
+  push(item) {
+    if (this.items.length < this.capacity) {
+      this.items.push(item);
+      return false;
+    }
+    this.items[this.start] = item;
+    this.start = (this.start + 1) % this.capacity;
+    return true;
+  }
+  toArray() {
+    if (this.start === 0) {
+      return [ ...this.items ];
+    }
+    return [ ...this.items.slice(this.start), ...this.items.slice(0, this.start) ];
+  }
+  unordered() {
+    return this.items;
+  }
+  clear() {
+    this.items = [];
+    this.start = 0;
+  }
+}
+
+function boundedMetadata(input) {
+  let budget = MAX_METADATA_NODES;
+  const seen = /* @__PURE__ */ new WeakSet;
+  function copy(value, depth) {
+    if (--budget < 0) {
+      return "[truncated]";
+    }
+    if (typeof value === "string") {
+      return truncateText(value, MAX_METADATA_STRING);
+    }
+    if (value === null || typeof value === "number" || typeof value === "boolean" || value === void 0) {
+      return value;
+    }
+    if (typeof value !== "object") {
+      return `[${typeof value}]`;
+    }
+    if (depth >= MAX_METADATA_DEPTH || seen.has(value)) {
+      return "[object]";
+    }
+    seen.add(value);
+    const result = /* @__PURE__ */ Object.create(null);
+    try {
+      for (const key of Object.getOwnPropertyNames(value).slice(0, MAX_METADATA_KEYS)) {
+        if (budget <= 0) {
+          break;
+        }
+        const descriptor = Object.getOwnPropertyDescriptor(value, key);
+        result[truncateText(key, MAX_METADATA_KEY)] = descriptor && "value" in descriptor ? copy(descriptor.value, depth + 1) : "[accessor]";
+      }
+    } catch {
+      return "[uninspectable]";
+    }
+    return result;
+  }
+  return copy(input, 0);
+}
 
 class PKTracer {
   constructor() {
     this.enabled = false;
+    this.inspectionHeld = false;
     this.config = {
       partialReloads: true,
       events: true,
       handlers: true,
       sse: true
     };
-    this.entries = [];
-    this.maxEntries = MAX_TRACE_ENTRIES;
+    this.entries = new BoundedLog(MAX_TRACE_ENTRIES);
+    this.dropped = 0;
+    this.sequence = 0;
+    this.markers = new BoundedLog(MAX_TRACE_MARKERS);
+    this.markerDropped = 0;
+    this.contextActive = false;
+  }
+  captureContext() {
+    if (!this.enabled) {
+      return void 0;
+    }
+    if (this.contextActive) {
+      return this.currentContext;
+    }
+    const source = globalThis[HOST_CONTEXT_KEY];
+    if (!source || typeof source !== "object") {
+      return void 0;
+    }
+    const result = {};
+    for (const key of HOST_CONTEXT_KEYS) {
+      const descriptor = Object.getOwnPropertyDescriptor(source, key);
+      if (!descriptor || !("value" in descriptor)) {
+        continue;
+      }
+      const value = descriptor.value;
+      if (typeof value === "string") {
+        result[key] = truncateText(value, MAX_CONTEXT_STRING);
+      } else if (typeof value === "number") {
+        result[key] = value;
+      }
+    }
+    return result;
+  }
+  withContext(context, callback) {
+    const previous = this.currentContext;
+    const active = this.contextActive;
+    this.currentContext = context;
+    this.contextActive = true;
+    try {
+      return callback();
+    } finally {
+      this.currentContext = previous;
+      this.contextActive = active;
+    }
+  }
+  mark(name, detail) {
+    if (!this.enabled) {
+      return;
+    }
+    const marker = {
+      name: truncateText(name, MAX_SPAN_NAME),
+      sequence: ++this.sequence,
+      timestamp: Date.now(),
+      detail: detail === void 0 ? void 0 : truncateText(detail, MAX_SPAN_DETAIL),
+      context: this.captureContext()
+    };
+    if (this.markers.push(marker)) {
+      this.markerDropped++;
+    }
+    this.addEntry({
+      type: "marker",
+      ...marker
+    });
+  }
+  countDOM(kind, count = 1) {
+    if (this.enabled && this.dom) {
+      this.dom[kind] = (this.dom[kind] ?? 0) + count;
+    }
+  }
+  beginDOM(component) {
+    if (!this.enabled) {
+      return void 0;
+    }
+    const previous = this.dom;
+    const counts = {};
+    this.dom = counts;
+    const context = this.captureContext();
+    return () => {
+      this.dom = previous;
+      this.addEntry({
+        type: "runtime",
+        name: "render.dom",
+        timestamp: Date.now(),
+        context: context,
+        metadata: {
+          component: truncateText(component, MAX_COMPONENT_NAME),
+          operations: counts
+        }
+      });
+    };
+  }
+  snapshot() {
+    return {
+      schema: "piko.debug.trace/2",
+      entries: this.getEntries(),
+      dropped: this.dropped,
+      enabled: this.enabled,
+      markers: this.markers.toArray().map(marker => ({
+        ...marker
+      })),
+      marker_dropped: this.markerDropped,
+      sequence: this.sequence,
+      clock: "Date.now timestamps; performance.now durations (simulation clock in some native hosts)"
+    };
+  }
+  recordSpan(name, duration, detail, context) {
+    if (!this.enabled) {
+      return;
+    }
+    this.addEntry({
+      type: "runtime",
+      name: truncateText(name, MAX_SPAN_NAME),
+      duration: duration,
+      timestamp: Date.now(),
+      context: context === void 0 ? this.captureContext() : context ?? void 0,
+      metadata: {
+        detail: detail === void 0 ? void 0 : truncateText(detail, MAX_SPAN_DETAIL)
+      }
+    });
   }
   enable(config) {
     this.enabled = true;
+    traceRuntime.active = traceInspectionHandle;
     if (config) {
       this.config = {
         ...this.config,
@@ -3655,21 +3998,36 @@ class PKTracer {
     console.log("%c[Piko] Tracing enabled", "color: #29e; font-weight: bold", this.config);
   }
   disable() {
+    if (this.inspectionHeld) {
+      return;
+    }
     this.enabled = false;
+    traceRuntime.active = void 0;
     console.log("%c[Piko] Tracing disabled", "color: #999");
+  }
+  enableInspection(config) {
+    this.inspectionHeld = true;
+    this.enable(config);
+  }
+  disableInspection() {
+    this.inspectionHeld = false;
+    this.disable();
   }
   isEnabled() {
     return this.enabled;
   }
   clear() {
-    this.entries = [];
+    this.entries.clear();
+    this.dropped = 0;
+    this.markers.clear();
+    this.markerDropped = 0;
   }
   getEntries() {
-    return [ ...this.entries ];
+    return this.entries.toArray();
   }
   getMetrics() {
     const metrics = /* @__PURE__ */ new Map;
-    for (const entry of this.entries) {
+    for (const entry of this.entries.unordered()) {
       let m = metrics.get(entry.name);
       if (!m) {
         m = {
@@ -3695,9 +4053,13 @@ class PKTracer {
     } ]));
   }
   addEntry(entry) {
-    this.entries.push(entry);
-    if (this.entries.length > this.maxEntries) {
-      this.entries = this.entries.slice(-this.maxEntries);
+    entry.name = truncateText(entry.name, MAX_SPAN_NAME);
+    entry.metadata = boundedMetadata(entry.metadata);
+    if (!Object.prototype.hasOwnProperty.call(entry, "context")) {
+      entry.context = this.captureContext();
+    }
+    if (this.entries.push(entry)) {
+      this.dropped++;
     }
   }
   tracePartialReload(name, duration, args) {
@@ -3711,7 +4073,7 @@ class PKTracer {
       timestamp: Date.now(),
       metadata: args
     });
-    console.log(`%c[Piko] Partial Reload: "${name}" (${duration.toFixed(1)}ms)`, "color: #29e; font-weight: bold", args ? `\n  Args: ${JSON.stringify(args)}` : "");
+    console.log(`%c[Piko] Partial Reload: "${name}" (${duration.toFixed(1)}ms)`, "color: #29e; font-weight: bold", args ? `\n  Args: ${JSON.stringify(boundedMetadata(args))}` : "");
   }
   traceEvent(eventName, source, payload) {
     if (!this.enabled || !this.config.events) {
@@ -3726,7 +4088,7 @@ class PKTracer {
         payload: payload
       }
     });
-    console.log(`%c[Piko] Event: "${eventName}"`, "color: #4a4; font-weight: bold", `\n  Source: ${source}`, payload !== void 0 ? `\n  Payload: ${JSON.stringify(payload)}` : "");
+    console.log(`%c[Piko] Event: "${eventName}"`, "color: #4a4; font-weight: bold", `\n  Source: ${source}`, payload !== void 0 ? `\n  Payload: ${JSON.stringify(boundedMetadata(payload))}` : "");
   }
   traceHandler(handlerName, duration, result) {
     if (!this.enabled || !this.config.handlers) {
@@ -3762,11 +4124,37 @@ class PKTracer {
       message: "color: #29e",
       error: "color: #f44"
     };
-    console.log(`%c[Piko] SSE ${event}: "${url}"`, `${colours[event]}; font-weight: bold`, data !== void 0 ? `\n  Data: ${JSON.stringify(data)}` : "");
+    console.log(`%c[Piko] SSE ${event}: "${url}"`, `${colours[event]}; font-weight: bold`, data !== void 0 ? `\n  Data: ${JSON.stringify(boundedMetadata(data))}` : "");
   }
 }
 
+function createInspectionHandle(tracer) {
+  return {
+    hookVersion: 1,
+    isEnabled: () => tracer.isEnabled(),
+    enable: config => {
+      tracer.enableInspection(config);
+    },
+    disable: () => tracer.disableInspection(),
+    clear: () => tracer.clear(),
+    snapshot: () => tracer.snapshot(),
+    recordSpan: (name, duration, detail, context) => tracer.recordSpan(name, duration, detail, context),
+    captureContext: () => tracer.captureContext(),
+    withContext: (context, callback) => tracer.withContext(context, callback),
+    mark: (name, detail) => tracer.mark(name, detail),
+    countDOM: (kind, count) => tracer.countDOM(kind, count),
+    beginDOM: component => tracer.beginDOM(component)
+  };
+}
+
 const trace = new PKTracer;
+
+const traceInspectionHandle = createInspectionHandle(trace);
+
+Object.defineProperty(globalThis, TRACE_KEY, {
+  value: traceInspectionHandle,
+  configurable: true
+});
 
 function traceLog(name, data) {
   if (!trace.isEnabled()) {
@@ -5349,6 +5737,7 @@ function rethrowAsActionError(error, options) {
 
 async function executeServerAction(actionName, args, method, actionToken, ephemeralToken, options) {
   const {controller: controller, timeoutId: timeoutId} = createRequestAbortController(options);
+  const actionSpan = debugSpan("action.request", actionName);
   try {
     return await sendWithCaptchaToken(actionName, args, controller.signal, async preparedArgs => {
       const {url: url, body: body, headers: headers} = buildActionRequest(actionName, preparedArgs, method, ephemeralToken);
@@ -5357,7 +5746,7 @@ async function executeServerAction(actionName, args, method, actionToken, epheme
       }
       const response = await fetch(url, {
         method: method,
-        headers: headers,
+        headers: debugRequest(url, headers),
         credentials: "same-origin",
         body: body,
         signal: controller.signal
@@ -5371,6 +5760,7 @@ async function executeServerAction(actionName, args, method, actionToken, epheme
     }
     throw error;
   } finally {
+    actionSpan?.();
     if (timeoutId) {
       clearTimeout(timeoutId);
     }
@@ -5476,10 +5866,11 @@ async function executeServerRequest(descriptor, element) {
 }
 
 async function handleActionSuccess(descriptor, response, element, event, form, actionStartTime) {
+  const context = debugContext();
   if (!descriptor.shouldSuppressHelpers && response._helpers && response._helpers.length > 0) {
     await executeHelpers(response._helpers, element, event);
   }
-  await invokeSuccessCallback(descriptor, response, element, event);
+  await debugRun(context, () => invokeSuccessCallback(descriptor, response, element, event));
 }
 
 function invokeErrorHandlers(actionError, descriptor, rawError) {
@@ -5495,6 +5886,7 @@ function invokeErrorHandlers(actionError, descriptor, rawError) {
 }
 
 async function handleActionFailure(descriptor, error, element, event, form, actionStartTime) {
+  const context = debugContext();
   const actionError = error;
   const errorCode = typeof actionError.data === "string" ? actionError.data : void 0;
   if (isCSRFError(actionError.status, {
@@ -5515,11 +5907,12 @@ async function handleActionFailure(descriptor, error, element, event, form, acti
   if (actionError.status === HTTP_STATUS_UNPROCESSABLE$1 && actionError.validationErrors && form) {
     applyServerErrors(form, actionError.validationErrors);
   }
-  invokeErrorHandlers(actionError, descriptor, error);
+  debugRun(context, () => invokeErrorHandlers(actionError, descriptor, error));
   return false;
 }
 
 async function executeAction(descriptor, element, event) {
+  const context = debugContext();
   const actionStartTime = Date.now();
   const form = element.closest("form");
   if (!validateAndEmitStart(descriptor, element, form, actionStartTime, event)) {
@@ -5537,17 +5930,18 @@ async function executeAction(descriptor, element, event) {
   }
   try {
     const response = await executeServerRequest(descriptor, element);
-    await handleActionSuccess(descriptor, response, element, event, form, actionStartTime);
+    await debugRun(context, () => handleActionSuccess(descriptor, response, element, event, form, actionStartTime));
   } catch (error) {
-    const recovered = await handleActionFailure(descriptor, error, element, event, form);
+    const recovered = await debugRun(context, () => handleActionFailure(descriptor, error, element, event, form));
     if (recovered) {
       return;
     }
     throw error;
   } finally {
-    if (descriptor.onComplete) {
+    const onComplete = descriptor.onComplete;
+    if (onComplete) {
       try {
-        descriptor.onComplete();
+        debugRun(context, () => onComplete.call(descriptor));
       } catch (error) {
         console.error("[ActionExecutor] onComplete callback failed:", error);
       }
@@ -5670,6 +6064,8 @@ async function readSSEResponse(response, method, handlers, signal) {
 
 async function executeServerActionSSEInternal(params) {
   const {actionName: actionName, args: args, method: method, actionToken: actionToken, ephemeralToken: ephemeralToken, onProgress: onProgress, options: options, lastEventId: lastEventId, onEventId: onEventId} = params;
+  debugBind(onProgress);
+  onEventId ? debugBind(onEventId) : void 0;
   const headers = buildSSEHeaders(actionToken, ephemeralToken, lastEventId);
   const {controller: controller, timeoutId: timeoutId} = createRequestAbortController(options);
   try {
@@ -5678,7 +6074,7 @@ async function executeServerActionSSEInternal(params) {
       const {url: url, body: body} = buildSSERequest(actionName, preparedArgs, method, actionToken, ephemeralToken);
       const response = await fetch(url, {
         method: method,
-        headers: headers,
+        headers: debugRequest(url, headers),
         credentials: "same-origin",
         body: body,
         signal: controller.signal
@@ -7772,15 +8168,30 @@ async function readWithProgress(response, onProgress) {
   return new TextDecoder("utf-8").decode(combined);
 }
 
+function bindDebugContext(options) {
+  return {
+    ...options,
+    onHeadersReceived: options.onHeadersReceived ? debugBind(options.onHeadersReceived) : void 0,
+    onProgress: options.onProgress ? debugBind(options.onProgress) : void 0
+  };
+}
+
 function createFetchClient(deps = {}) {
   const http = deps.http ?? browserHTTPOperations;
   let controller = null;
   return {
     async get(url, options = {}) {
+      if (debugTracer()) {
+        options = bindDebugContext(options);
+      }
       try {
         controller = new AbortController;
+        const debugHeaders = debugRequest(url, void 0);
         const response = await http.fetch(url, {
           method: "GET",
+          ...debugHeaders ? {
+            headers: debugHeaders
+          } : {},
           credentials: "same-origin",
           signal: controller.signal
         });
@@ -7807,7 +8218,7 @@ function createFetchClient(deps = {}) {
       controller = new AbortController;
       return http.fetch(url, {
         method: "POST",
-        headers: headers,
+        headers: debugRequest(url, headers),
         body: body,
         credentials: "same-origin",
         signal: controller.signal
@@ -7828,8 +8239,8 @@ function resolveAgainstDocument(urlValue) {
 }
 
 function pageLocation() {
-  const location = globalThis.location;
-  return location;
+  const location2 = globalThis.location;
+  return location2;
 }
 
 function appendRawQuery(urlValue, name, value) {
@@ -8132,6 +8543,8 @@ async function performNavigation(state, deps, targetUrl, event, options) {
   const localBeforeNavigate = options.beforeNavigate ?? state.globalConfig.beforeNavigate;
   const localAfterNavigate = options.afterNavigate ?? state.globalConfig.afterNavigate;
   emitNavigationStart(deps, ctx, localBeforeNavigate);
+  const context = debugContext();
+  const navigationSpan = debugTracer() ? debugSpan("route.navigation", navigationPath(targetUrl, ctx.previousUrl)) : void 0;
   try {
     if (!isPopNavigation) {
       updateHistoryState(windowOps, targetUrl, options.replaceHistory);
@@ -8148,12 +8561,33 @@ async function performNavigation(state, deps, targetUrl, event, options) {
   } catch (error) {
     handleNavigationError(deps, targetUrl, error);
   } finally {
+    navigationSpan?.();
     if (navigationId === state.navigationId) {
       state.navigating = false;
       loader.hide();
     }
-    safeInvokeCallback(localAfterNavigate, targetUrl);
+    debugRun(context, () => safeInvokeCallback(localAfterNavigate, targetUrl));
   }
+}
+
+function navigationPath(targetUrl, baseUrl) {
+  try {
+    return new URL(targetUrl, baseUrl).pathname;
+  } catch {
+    return "";
+  }
+}
+
+function watchFocusChanges(windowOps) {
+  let moved = false;
+  const listener = () => {
+    moved = true;
+  };
+  windowOps.addEventListener("focusin", listener);
+  return {
+    moved: () => moved,
+    stop: () => windowOps.removeEventListener("focusin", listener)
+  };
 }
 
 async function showFetchedPage(state, deps, ctx, fragment) {
@@ -8178,14 +8612,23 @@ async function showFetchedPage(state, deps, ctx, fragment) {
     return;
   }
   const scrollOptions = buildScrollOptions(ctx, options, windowOps);
-  await onPageLoad(parsedDocument, pageUrl, scrollOptions);
-  focusMainContent(domOps);
+  const focusWatch = watchFocusChanges(windowOps);
+  try {
+    await debugRun(debugContext(), () => onPageLoad(parsedDocument, pageUrl, scrollOptions));
+  } finally {
+    focusWatch.stop();
+  }
+  focusMainContent(domOps, focusWatch.moved());
   emitNavigationSuccess(deps, ctx, parsedDocument.title || document.title);
 }
 
-function focusMainContent(domOps) {
+function focusMainContent(domOps, focusMovedDuringLoad) {
   const mainContent = domOps.querySelector('[role="main"], main, #app');
   if (mainContent) {
+    const focused = domOps.getActiveElement();
+    if (focusMovedDuringLoad && focused && focused !== mainContent && mainContent.contains(focused)) {
+      return;
+    }
     const hadTabIndex = mainContent.hasAttribute("tabindex");
     const originalTabIndex = mainContent.getAttribute("tabindex");
     mainContent.setAttribute("tabindex", "-1");
@@ -8200,9 +8643,9 @@ function focusMainContent(domOps) {
   }
 }
 
-function restorePartialsInPlace(state, deps, location, records, previousRecords, restore) {
+function restorePartialsInPlace(state, deps, location2, records, previousRecords, restore) {
   const {windowOps: windowOps, fetchClient: fetchClient} = deps;
-  if (records.length === 0 || location.pathname !== state.renderedPathname) {
+  if (records.length === 0 || location2.pathname !== state.renderedPathname) {
     return false;
   }
   if (state.navigating) {
@@ -8211,7 +8654,7 @@ function restorePartialsInPlace(state, deps, location, records, previousRecords,
     state.navigating = false;
     deps.loader.hide();
   }
-  const pending = restore(records, location, previousRecords);
+  const pending = restore(records, location2, previousRecords);
   if (!pending) {
     return false;
   }
@@ -8248,8 +8691,8 @@ function createRouter(deps) {
   };
   const navigateTo = (targetUrl, event, options = {}) => performNavigation(state, navDeps, targetUrl, event, options);
   const popstateHandler = () => {
-    const location = windowOps.getLocation();
-    if (!isSameDomain(location)) {
+    const location2 = windowOps.getLocation();
+    if (!isSameDomain(location2)) {
       windowOps.locationReload();
       return;
     }
@@ -8257,7 +8700,7 @@ function createRouter(deps) {
     const records = readPartialHistoryRecords(historyState);
     const previousRecords = shownPartialHistoryRecords();
     noteShownPartialHistory(records);
-    if (restorePartialsInPlace(state, navDeps, location, records, previousRecords, restorePartialHistory)) {
+    if (restorePartialsInPlace(state, navDeps, location2, records, previousRecords, restorePartialHistory)) {
       return;
     }
     const restoreScrollY = historyState?.scrollY;
@@ -9063,6 +9506,45 @@ function handleScrollPosition(scrollOptions) {
   }
 }
 
+const DEFERRED_MANIFEST_ID = "piko-deferred-components";
+
+function readDeferredManifest(island) {
+  if (!island?.textContent) {
+    return void 0;
+  }
+  try {
+    const parsed = JSON.parse(island.textContent);
+    return typeof parsed === "object" && parsed !== null ? parsed : void 0;
+  } catch {
+    return void 0;
+  }
+}
+
+function mergeDeferredManifest(parsedDocument) {
+  const incoming = readDeferredManifest(parsedDocument.getElementById(DEFERRED_MANIFEST_ID));
+  if (!incoming?.components) {
+    return;
+  }
+  const island = document.getElementById(DEFERRED_MANIFEST_ID);
+  const current = readDeferredManifest(island);
+  const merged = {
+    schema: incoming.schema ?? current?.schema,
+    components: {
+      ...current?.components,
+      ...incoming.components
+    }
+  };
+  if (island) {
+    island.textContent = JSON.stringify(merged);
+    return;
+  }
+  const created = document.createElement("script");
+  created.type = "application/json";
+  created.id = DEFERRED_MANIFEST_ID;
+  created.textContent = JSON.stringify(merged);
+  document.head.appendChild(created);
+}
+
 function syncPageID(parsedDocument) {
   const pageID = parsedDocument.querySelector("[data-pageid]")?.getAttribute("data-pageid");
   if (pageID) {
@@ -9084,7 +9566,9 @@ function performDOMUpdate(deps, parsedDocument, oldAppRoot, newAppRoot, scrollOp
       getNodeKey: getNodeKey
     });
   }
+  swapPageStyle(parsedDocument);
   syncPageID(parsedDocument);
+  mergeDeferredManifest(parsedDocument);
   handleScrollPosition(scrollOptions);
   deps.bindDOM(oldAppRoot);
   const scriptsLoading = deps.moduleLoader.loadFromDocument(parsedDocument);
@@ -9092,6 +9576,14 @@ function performDOMUpdate(deps, parsedDocument, oldAppRoot, newAppRoot, scrollOp
   registerPartialInstancesFromDOM(parsedDocument);
   _executeConnectedForPartials(oldAppRoot);
   loadWidgetScripts(parsedDocument);
+  const newTitle = parsedDocument.querySelector("title");
+  if (newTitle) {
+    document.title = (newTitle.textContent ?? "").trim();
+  }
+  return scriptsLoading;
+}
+
+function swapPageStyle(parsedDocument) {
   const newPageStyle = parsedDocument.querySelector("style[pk-page]");
   const oldPageStyle = document.head.querySelector("style[pk-page]");
   if (oldPageStyle) {
@@ -9101,11 +9593,6 @@ function performDOMUpdate(deps, parsedDocument, oldAppRoot, newAppRoot, scrollOp
     const clonedStyle = newPageStyle.cloneNode(true);
     document.head.appendChild(applyPageCSPToken(clonedStyle));
   }
-  const newTitle = parsedDocument.querySelector("title");
-  if (newTitle) {
-    document.title = (newTitle.textContent ?? "").trim();
-  }
-  return scriptsLoading;
 }
 
 async function handlePageLoad(deps, parsedDocument, _targetUrl, scrollOptions) {

@@ -130,6 +130,15 @@ const (
 	// svgWarningSymbolFellBack is the warning logged once per content for an SVG whose
 	// symbol is copied verbatim because its identifiers could not be namespaced.
 	svgWarningSymbolFellBack = "SVG symbol build fell back to verbatim copy"
+
+	// svgWarningMinifiedSymbolFellBack is the warning logged for an SVG whose minified
+	// form could not be symbolised while its unminified form could, so the unminified form
+	// is used. It points at a minifier defect for that input.
+	svgWarningMinifiedSymbolFellBack = "Minified SVG could not be symbolised; using unminified SVG"
+
+	// svgForeignObjectMarker is the lower-cased element name whose content the SVG minifier
+	// cannot rewrite safely.
+	svgForeignObjectMarker = "foreignobject"
 )
 
 var (
@@ -975,6 +984,10 @@ func (a *SVGCatalogueAdapter) validateSVGFileInfo(info fs.FileInfo, sandboxRelPa
 // minifyAndReparseSVG minifies raw SVG bytes inside SafeCall1 and re-parses them, falling
 // back to parsed with a warning when minification or re-parsing fails.
 //
+// An SVG containing a foreignObject is not minified. The minifier treats the embedded
+// XHTML as SVG, which unescapes entities inside quoted attributes and garbles inline CSS,
+// so the result can be malformed or silently wrong.
+//
 // The minifier writes into the spare capacity of its input, and raw is the cached slice
 // that loadFileBytes hands to every lookup of the same file, so the minifier works on a
 // private copy with no spare capacity and the cached bytes are never changed.
@@ -995,6 +1008,11 @@ func (a *SVGCatalogueAdapter) minifyAndReparseSVG(
 	parsed *svgasset.ParsedSVG,
 ) *svgasset.ParsedSVG {
 	ctx, l := logger_domain.From(ctx, log)
+	if svgHasForeignObject(raw) {
+		l.Trace(ctx, "SVG contains a foreignObject; using unminified SVG",
+			logger_domain.String(svgLogKeyAssetID, assetID))
+		return parsed
+	}
 	input := slices.Clip(bytes.Clone(raw))
 	minified, minifyErr := goroutine.SafeCall1(ctx, "generator_adapters.svgCatalogueMinifier", func() ([]byte, error) {
 		if a.minifyFunc != nil {
@@ -1016,6 +1034,31 @@ func (a *SVGCatalogueAdapter) minifyAndReparseSVG(
 		return parsed
 	}
 	return minParsed
+}
+
+// svgHasForeignObject reports whether raw mentions a foreignObject element in any case.
+//
+// A false positive, such as the name inside a comment or text, only skips minification.
+//
+// Takes raw ([]byte) which contains the SVG source bytes.
+//
+// Returns bool which is true when the source may contain a foreignObject.
+func svgHasForeignObject(raw []byte) bool {
+	marker := []byte(svgForeignObjectMarker)
+	for offset := 0; len(raw)-offset >= len(marker); offset++ {
+		next := bytes.IndexAny(raw[offset:], "fF")
+		if next < 0 {
+			return false
+		}
+		offset += next
+		if len(raw)-offset < len(marker) {
+			return false
+		}
+		if bytes.EqualFold(raw[offset:offset+len(marker)], marker) {
+			return true
+		}
+	}
+	return false
 }
 
 // DisabledSVGCatalogue creates a disabled SVG catalogue adapter for environments without

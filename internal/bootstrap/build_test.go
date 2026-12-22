@@ -20,12 +20,15 @@ package bootstrap
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -34,6 +37,7 @@ import (
 	"piko.sh/piko/internal/pagecontract/pagecontract_adapters"
 	"piko.sh/piko/internal/schemagen/schemagen_dto"
 	"piko.sh/piko/internal/shutdown"
+	"piko.sh/piko/internal/sqldb/sqldb_domain"
 	"piko.sh/piko/internal/sqldb/sqldb_dto"
 )
 
@@ -453,4 +457,293 @@ func TestWithSchemaGeneration_DeepCopiesPointerFields(t *testing.T) {
 	assert.Equal(t, periwinkle.AccessorPinned, *c.schemaGenerationOptions.Accessors)
 	assert.True(t, *c.schemaGenerationOptions.EmitTests)
 	assert.True(t, *c.schemaGenerationOptions.EmitDigest)
+}
+
+const (
+	// buildTestPage is a minimal static page template.
+	buildTestPage = `<template>
+  <div><h1>Hello</h1></div>
+</template>
+
+<script type="application/x-go">
+package main
+</script>
+`
+
+	// buildTestPartial is a minimal partial template.
+	buildTestPartial = `<template>
+  <section class="card">Card</section>
+</template>
+
+<script type="application/x-go">
+package main
+</script>
+`
+
+	// buildTestEmail is a minimal email template.
+	buildTestEmail = `<template>
+  <pml-container>
+    <pml-row><pml-col><pml-p>Welcome</pml-p></pml-col></pml-row>
+  </pml-container>
+</template>
+
+<script type="application/x-go">
+package main
+</script>
+`
+
+	// buildTestPdf is a minimal PDF template.
+	buildTestPdf = `<template>
+  <div><p>Invoice</p></div>
+</template>
+
+<script type="application/x-go">
+package main
+</script>
+`
+)
+
+func (*fakeSQLToolchain) Dialect() string { return "fake" }
+
+func (f *fakeSQLToolchain) Toolchain() sqldb_domain.ToolchainPort { return f }
+
+// writeBuildTestProject lays out a throwaway Go module holding the given files, makes it
+// the working directory, and runs the process-wide shutdown hooks when the test ends.
+// Hooks left behind by earlier tests are run, not dropped, before the project is laid
+// out.
+//
+// Takes files (map[string]string) which maps paths relative to the project root to their
+// contents.
+//
+// Returns string which is the absolute project directory.
+func writeBuildTestProject(t *testing.T, files map[string]string) string {
+	t.Helper()
+
+	shutdown.Cleanup(context.Background(), 30*time.Second)
+	shutdown.Reset()
+	directory := t.TempDir()
+	t.Cleanup(func() {
+		shutdown.Cleanup(context.Background(), 30*time.Second)
+		shutdown.Reset()
+	})
+
+	_, thisFile, _, ok := runtime.Caller(0)
+	require.True(t, ok)
+	moduleRoot := filepath.Clean(filepath.Join(filepath.Dir(thisFile), "..", ".."))
+	goMod := "module example.com/buildtest\n\ngo 1.27.0\n\nrequire piko.sh/piko v0.0.0\n\nreplace piko.sh/piko => " + moduleRoot + "\n"
+	require.NoError(t, os.WriteFile(filepath.Join(directory, "go.mod"), []byte(goMod), 0o600))
+	goSum, err := os.ReadFile(filepath.Join(moduleRoot, "go.sum"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(directory, "go.sum"), goSum, 0o600))
+	t.Setenv("GOFLAGS", "-mod=mod")
+	for name, content := range files {
+		path := filepath.Join(directory, filepath.FromSlash(name))
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+	}
+	t.Chdir(directory)
+	return directory
+}
+
+// skipFullBuildInShortMode skips a test that compiles a whole project when the suite
+// runs with -short, as each such build takes seconds under the race detector.
+func skipFullBuildInShortMode(t *testing.T) {
+	t.Helper()
+
+	if testing.Short() {
+		t.Skip("skipping a full project build in short mode")
+	}
+}
+
+// newBuildTestContainer runs the configuration phase against the project directory. The
+// process-wide container is restored when the test ends, as configuration may install
+// this one.
+//
+// Takes directory (string) which is the project root.
+// Takes opts (...Option) which adjust the container.
+//
+// Returns *Container which is ready to build.
+// Returns *Dependencies which holds the router the container was configured with.
+func newBuildTestContainer(t *testing.T, directory string, opts ...Option) (*Container, *Dependencies) {
+	t.Helper()
+
+	useGlobalContainer(t, nil)
+	deps := &Dependencies{AppRouter: chi.NewRouter()}
+	container, err := ConfigAndContainer(context.Background(), deps, append([]Option{WithBaseDir(directory)}, opts...)...)
+	require.NoError(t, err)
+	return container, deps
+}
+
+// fullBuildTestProject returns a project holding one of every kind of template.
+//
+// Returns map[string]string which maps template paths to their contents.
+func fullBuildTestProject() map[string]string {
+	return map[string]string{
+		"pages/index.pk":      buildTestPage,
+		"pages/about/team.pk": buildTestPage,
+		"pages/!404.pk":       buildTestPage,
+		"pages/!error.pk":     buildTestPage,
+		"pages/notes.txt":     "not a template",
+		"partials/card.pk":    buildTestPartial,
+		"emails/welcome.pk":   buildTestEmail,
+		"pdfs/invoice.pk":     buildTestPdf,
+	}
+}
+
+func TestBuildProject_ManifestModeWritesManifestAndGeneratedCode(t *testing.T) {
+	skipFullBuildInShortMode(t)
+	directory := writeBuildTestProject(t, fullBuildTestProject())
+	container, _ := newBuildTestContainer(t, directory)
+
+	require.NoError(t, BuildProject(t.Context(), GenerateModeManifest, container))
+
+	assert.True(t, container.isBuildTime)
+	assert.FileExists(t, filepath.Join(directory, distDirName, manifestFilenameBinary))
+	generated, err := filepath.Glob(filepath.Join(directory, distDirName, "pages", "*", "*.go"))
+	require.NoError(t, err)
+	assert.NotEmpty(t, generated)
+}
+
+func TestBuildProject_AllModeEmitsCodeAndBuildsAssets(t *testing.T) {
+	skipFullBuildInShortMode(t)
+	directory := writeBuildTestProject(t, map[string]string{
+		"pages/index.pk":   buildTestPage,
+		"partials/card.pk": buildTestPartial,
+	})
+	container, _ := newBuildTestContainer(t, directory)
+
+	require.NoError(t, BuildProject(t.Context(), GenerateModeAll, container))
+
+	assert.FileExists(t, filepath.Join(directory, distDirName, manifestFilenameBinary))
+}
+
+func TestBuildProject_AssetsModeSkipsCodeEmission(t *testing.T) {
+	skipFullBuildInShortMode(t)
+	directory := writeBuildTestProject(t, map[string]string{"pages/index.pk": buildTestPage})
+	container, _ := newBuildTestContainer(t, directory)
+
+	require.NoError(t, BuildProject(t.Context(), GenerateModeAssets, container))
+
+	assert.NoFileExists(t, filepath.Join(directory, distDirName, manifestFilenameBinary))
+}
+
+func TestBuildProject_WithoutPublicPages(t *testing.T) {
+	testCases := []struct {
+		name string
+		mode string
+	}{
+		{name: "manifest mode finishes with nothing to do", mode: GenerateModeManifest},
+		{name: "assets mode still builds static assets", mode: GenerateModeAssets},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			directory := writeBuildTestProject(t, map[string]string{
+				"pages/.keep":      "",
+				"partials/card.pk": buildTestPartial,
+			})
+			container, _ := newBuildTestContainer(t, directory)
+
+			require.NoError(t, BuildProject(t.Context(), testCase.mode, container))
+			assert.NoFileExists(t, filepath.Join(directory, distDirName, manifestFilenameBinary))
+		})
+	}
+}
+
+func TestBuildProject_RejectsBadInput(t *testing.T) {
+	testCases := []struct {
+		files       map[string]string
+		name        string
+		mode        string
+		wantErrText string
+	}{
+		{
+			name:        "unknown generate mode",
+			files:       map[string]string{"pages/index.pk": buildTestPage},
+			mode:        "bogus",
+			wantErrText: `unsupported generate mode "bogus"`,
+		},
+		{
+			name:        "missing pages directory",
+			files:       map[string]string{"partials/card.pk": buildTestPartial},
+			mode:        GenerateModeManifest,
+			wantErrText: "pages source directory",
+		},
+		{
+			name: "bang file that is not an error page",
+			files: map[string]string{
+				"pages/index.pk": buildTestPage,
+				"pages/!oops.pk": buildTestPage,
+			},
+			mode:        GenerateModeManifest,
+			wantErrText: `invalid error page filename "!oops.pk"`,
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			directory := writeBuildTestProject(t, testCase.files)
+			container, _ := newBuildTestContainer(t, directory)
+
+			err := BuildProject(t.Context(), testCase.mode, container)
+
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), testCase.wantErrText)
+		})
+	}
+}
+
+func TestBuildProject_CancelledContextStopsDiscovery(t *testing.T) {
+	directory := writeBuildTestProject(t, map[string]string{"pages/index.pk": buildTestPage})
+	container, _ := newBuildTestContainer(t, directory)
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cancel(errors.New("build cancelled before discovery"))
+
+	err := BuildProject(ctx, GenerateModeManifest, container)
+
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestBuildOperation_DiscoverEntryPointsClassifiesTemplates(t *testing.T) {
+	files := fullBuildTestProject()
+	files["e2e/pages/check.pk"] = buildTestPage
+	files["e2e/partials/probe.pk"] = buildTestPartial
+	directory := writeBuildTestProject(t, files)
+	container, _ := newBuildTestContainer(t, directory)
+	container.serverConfig.Build.E2EMode = new(true)
+	operation := &buildOperation{container: container, runMode: GenerateModeManifest}
+
+	require.NoError(t, operation.discoverEntryPoints(t.Context()))
+
+	byPath := make(map[string]struct{ page, public, email, pdf, e2e, errorPage, catchAll bool }, len(operation.entryPoints))
+	statusCodes := make(map[string]int, len(operation.entryPoints))
+	for _, entryPoint := range operation.entryPoints {
+		byPath[entryPoint.Path] = struct{ page, public, email, pdf, e2e, errorPage, catchAll bool }{
+			entryPoint.IsPage, entryPoint.IsPublic, entryPoint.IsEmail, entryPoint.IsPdf,
+			entryPoint.IsE2EOnly, entryPoint.IsErrorPage, entryPoint.IsCatchAllError,
+		}
+		statusCodes[entryPoint.Path] = entryPoint.ErrorStatusCode
+	}
+
+	require.Len(t, byPath, 9)
+	assert.True(t, byPath["example.com/buildtest/pages/index.pk"].page)
+	assert.True(t, byPath["example.com/buildtest/pages/about/team.pk"].page)
+	assert.True(t, byPath["example.com/buildtest/pages/!404.pk"].errorPage)
+	assert.False(t, byPath["example.com/buildtest/pages/!404.pk"].page)
+	assert.True(t, byPath["example.com/buildtest/pages/!404.pk"].public)
+	assert.Equal(t, 404, statusCodes["example.com/buildtest/pages/!404.pk"])
+	assert.True(t, byPath["example.com/buildtest/pages/!error.pk"].catchAll)
+	assert.False(t, byPath["example.com/buildtest/partials/card.pk"].public)
+	assert.True(t, byPath["example.com/buildtest/emails/welcome.pk"].email)
+	assert.True(t, byPath["example.com/buildtest/pdfs/invoice.pk"].pdf)
+	assert.True(t, byPath["example.com/buildtest/e2e/pages/check.pk"].e2e)
+	assert.True(t, byPath["example.com/buildtest/e2e/pages/check.pk"].page)
+	assert.True(t, byPath["example.com/buildtest/e2e/partials/probe.pk"].e2e)
+}
+
+func TestStringOrDefault(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "value", stringOrDefault("value", "fallback"))
+	assert.Equal(t, "fallback", stringOrDefault("", "fallback"))
 }

@@ -31,6 +31,7 @@ import (
 	"sync"
 	"time"
 
+	"piko.sh/piko/debugging"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/monitoring/monitoring_domain"
 	"piko.sh/piko/wdk/goroutine"
@@ -157,10 +158,6 @@ type Controller struct {
 	// mu guards the controller's mutable state (server, timer, enabled, etc.).
 	mu sync.Mutex
 
-	// captureMu serialises CPU profile and trace captures because the Go runtime only
-	// permits one of each at a time.
-	captureMu sync.Mutex
-
 	// enabled is true when the pprof server is running.
 	enabled bool
 }
@@ -267,8 +264,7 @@ func (c *Controller) Disable(ctx context.Context) (bool, error) {
 
 	c.mu.Unlock()
 
-	runtime.SetBlockProfileRate(0)
-	runtime.SetMutexProfileFraction(originalMutexFraction)
+	resetRuntimeRates(originalMutexFraction)
 
 	var shutdownErr error
 	if serverToShutdown != nil {
@@ -409,8 +405,7 @@ func (c *Controller) startProfilingServer(
 
 	server, err := StartServer(ctx, config)
 	if err != nil {
-		runtime.SetBlockProfileRate(0)
-		runtime.SetMutexProfileFraction(originalMutexFraction)
+		resetRuntimeRates(originalMutexFraction)
 		return nil, fmt.Errorf("starting pprof server: %w", err)
 	}
 	server.SetErrorHandler(func(serverErr error) {
@@ -490,8 +485,7 @@ func (c *Controller) handleEnableRace(
 		l.Warn(ctx, "Failed to shut down duplicate pprof server", logger_domain.Error(shutdownErr))
 	}
 	cancel()
-	runtime.SetBlockProfileRate(0)
-	runtime.SetMutexProfileFraction(originalMutexFraction)
+	resetRuntimeRates(originalMutexFraction)
 
 	c.mu.Lock()
 	status := c.statusLocked()
@@ -544,7 +538,7 @@ func (c *Controller) captureTrace(ctx context.Context, durationSeconds int, w io
 
 // captureDurationBased captures a duration-based profile (CPU or trace) by calling
 // startFunc to begin recording and stopFunc to finalise. It validates the requested
-// duration, serialises access via captureMu, and respects context cancellation.
+// duration, claims the process-wide profile gate, and respects context cancellation.
 //
 // Takes durationSeconds (int) which is the requested capture duration.
 // Takes defaultSeconds (int) which is the fallback when durationSeconds is zero or
@@ -555,11 +549,13 @@ func (c *Controller) captureTrace(ctx context.Context, durationSeconds int, w io
 // Takes w (io.Writer) which receives the raw profile data.
 //
 // Returns string which is always empty for duration-based captures.
-// Returns error when the duration exceeds the maximum or the capture fails.
+// Returns error when the duration exceeds the maximum, another coordinated capture is
+// active (wrapping debugging.ErrProfileBusy), or the capture fails.
 //
-// Concurrency: serialises access via captureMu because the Go runtime only permits one
-// CPU profile or trace at a time.
-func (c *Controller) captureDurationBased(
+// Concurrency: claims the process-wide profile gate without waiting, because the Go
+// runtime only permits one CPU profile or trace at a time. A second capture fails at
+// once instead of queueing behind one that may run for minutes.
+func (*Controller) captureDurationBased(
 	ctx context.Context,
 	durationSeconds int,
 	defaultSeconds int,
@@ -577,8 +573,11 @@ func (c *Controller) captureDurationBased(
 	}
 	duration := time.Duration(durationSeconds) * time.Second
 
-	c.captureMu.Lock()
-	defer c.captureMu.Unlock()
+	release, captureErr := debugging.BeginProfile(label)
+	if captureErr != nil {
+		return "", fmt.Errorf("claiming the profile gate: %w", captureErr)
+	}
+	defer release()
 
 	if err := startFunc(w); err != nil {
 		return "", fmt.Errorf("starting %s capture: %w", label, err)

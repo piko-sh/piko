@@ -627,6 +627,8 @@ func (*runnableDaemon) Stop(context.Context) error { return nil }
 
 func (*runnableDaemon) GetHandler() http.Handler { return http.NotFoundHandler() }
 
+func (*runnableDaemon) InProcessHandler(context.Context) http.Handler { return http.NotFoundHandler() }
+
 func TestConfigure_AppliesThePublicConfigToTheServerConfig(t *testing.T) {
 	baseDirectory := t.TempDir()
 	server := New()
@@ -641,7 +643,7 @@ func TestConfigure_AppliesThePublicConfigToTheServerConfig(t *testing.T) {
 
 	require.NoError(t, server.Setup())
 
-	serverConfig := server.Container.GetServerConfig()
+	serverConfig := server.container.Load().GetServerConfig()
 	assert.Equal(t, "5151", *serverConfig.Network.Port)
 	assert.Equal(t, baseDirectory, *serverConfig.Paths.BaseDir)
 	assert.Equal(t, "views", *serverConfig.Paths.PagesSourceDir)
@@ -657,7 +659,7 @@ func TestSetup_ReportsInvalidProviderConfiguration(t *testing.T) {
 
 	require.Error(t, err)
 	assert.ErrorContains(t, err, "failed to initialise container")
-	assert.Nil(t, server.Container)
+	assert.Nil(t, server.container.Load())
 }
 
 func TestRegisterLifecycle_IgnoresNilAndStartsComponentsInOrder(t *testing.T) {
@@ -759,7 +761,8 @@ func TestStopAndGetHandler_DependOnTheDaemon(t *testing.T) {
 		t.Parallel()
 
 		daemon := &stoppableDaemon{}
-		server := &SSRServer{daemon: daemon}
+		server := &SSRServer{}
+		server.daemon.Store(newDaemonHandle(daemon))
 
 		require.NoError(t, server.Stop())
 		assert.Equal(t, 1, daemon.stops)
@@ -792,7 +795,8 @@ func TestRunDaemonForMode_SelectsTheRunMethodForTheMode(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			server := &SSRServer{daemon: testCase.daemon}
+			server := &SSRServer{}
+			server.daemon.Store(newDaemonHandle(testCase.daemon))
 
 			err := server.runDaemonForMode(t.Context(), testCase.runMode)
 
@@ -865,11 +869,12 @@ func TestPrepareContainerForMode_RunsGlobalSetup(t *testing.T) {
 	t.Cleanup(server.Close)
 	require.NoError(t, server.Setup())
 
-	require.NoError(t, prepareContainerForMode(t.Context(), server.Container, RunModeProd))
+	require.NoError(t, prepareContainerForMode(t.Context(), server.container.Load(), RunModeProd))
 
 	assert.DirExists(t, filepath.Join(baseDirectory, config.PikoInternalPath))
-	assert.False(t, daemon_frontend.IsSRIEnabled())
-	assert.Contains(t, daemon_frontend.GetModuleScriptHTML(), "prepare-test")
+	assets := server.container.Load().FrameworkAssets()
+	assert.False(t, assets.IsSRIEnabled())
+	assert.Contains(t, assets.GetModuleScriptHTML(), "prepare-test")
 }
 
 func TestGenerate_SQLModeOnAProjectWithoutDatabases(t *testing.T) {
@@ -879,7 +884,7 @@ func TestGenerate_SQLModeOnAProjectWithoutDatabases(t *testing.T) {
 
 	require.NoError(t, server.Generate(t.Context(), GenerateModeSQL))
 
-	require.NotNil(t, server.Container)
+	require.NotNil(t, server.container.Load())
 	assert.DirExists(t, filepath.Join(baseDirectory, config.PikoInternalPath))
 }
 
@@ -896,7 +901,8 @@ func TestRetireRelease_ReportsAContainerThatCannotBeBuilt(t *testing.T) {
 func TestRetireRelease_IgnoresRegistriesWithoutReleases(t *testing.T) {
 	t.Cleanup(shutdown.Reset)
 
-	server := &SSRServer{Container: bootstrap.NewContainer(WithRegistryService(&registry_domain.MockRegistryService{}))}
+	server := &SSRServer{}
+	server.container.Store(bootstrap.NewContainer(WithRegistryService(&registry_domain.MockRegistryService{})))
 
 	assert.NoError(t, server.RetireRelease(t.Context(), "release-1"))
 }
@@ -950,4 +956,54 @@ func TestEnvironmentOverrideOptions_WinOverExplicitOptions(t *testing.T) {
 	none, err := environmentOverrideOptions(func(string) string { return "" })
 	require.NoError(t, err)
 	assert.Empty(t, none)
+}
+
+func (*probingLifecycleComponent) StartTimeout() time.Duration {
+	return time.Minute
+}
+
+func TestPrepareInterpretedDeps(t *testing.T) {
+	t.Parallel()
+
+	t.Run("requires an interpreter provider", func(t *testing.T) {
+		t.Parallel()
+
+		err := New().prepareInterpretedDependencies(t.Context(), &bootstrap.Dependencies{})
+		assert.ErrorContains(t, err, "requires an interpreter provider")
+	})
+
+	t.Run("registers symbols and installs the pool", func(t *testing.T) {
+		t.Parallel()
+
+		provider := &scriptedInterpreterProvider{}
+		server := New()
+		server.WithInterpreterProvider(provider)
+		server.WithSymbols(SymbolExports{"example.com/a": {"Value": reflect.ValueOf(1)}})
+		deps := &bootstrap.Dependencies{}
+
+		require.NoError(t, server.prepareInterpretedDependencies(t.Context(), deps))
+
+		assert.Contains(t, provider.registered, "example.com/a")
+		assert.NotNil(t, deps.InterpreterPool)
+		assert.Same(t, provider, deps.InterpreterProvider)
+	})
+
+	t.Run("reports a module that fails to load", func(t *testing.T) {
+		t.Parallel()
+
+		server := New()
+		server.WithInterpreterProvider(&scriptedInterpreterProvider{loadErr: errScriptedFailure})
+
+		err := server.prepareInterpretedDependencies(t.Context(), &bootstrap.Dependencies{})
+		require.ErrorIs(t, err, errScriptedFailure)
+		assert.ErrorContains(t, err, "loading interpreter modules")
+	})
+}
+
+func TestRunDaemonForModeRejectsUnknownModes(t *testing.T) {
+	t.Parallel()
+
+	server := newServerWithDaemon(&scriptedDaemonService{})
+
+	assert.ErrorContains(t, server.runDaemonForMode(t.Context(), "bogus"), "invalid run mode")
 }

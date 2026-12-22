@@ -27,7 +27,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"piko.sh/piko/internal/shutdown"
+	"piko.sh/piko/wdk/clock"
 )
 
 func TestManager_Register(t *testing.T) {
@@ -414,22 +418,39 @@ func TestManager_Cleanup_FunctionReceivesContextWithDeadline(t *testing.T) {
 }
 
 func TestManager_Cleanup_CanBeCalledMultipleTimes(t *testing.T) {
-	t.Run("cleanup can be called more than once", func(t *testing.T) {
+	t.Run("a second cleanup does not run functions again", func(t *testing.T) {
 		manager := shutdown.NewManager()
 		callCount := 0
 
-		manager.Register(context.Background(), "repeatable", func(ctx context.Context) error {
+		manager.Register(t.Context(), "once", func(ctx context.Context) error {
 			callCount++
 			return nil
 		})
 
-		ctx := context.Background()
-		manager.Cleanup(ctx, 5*time.Second)
-		manager.Cleanup(ctx, 5*time.Second)
+		manager.Cleanup(t.Context(), 5*time.Second)
+		manager.Cleanup(t.Context(), 5*time.Second)
 
-		if callCount != 2 {
-			t.Errorf("cleanup function called %d times, want 2", callCount)
-		}
+		assert.Equal(t, 1, callCount, "each cleanup function runs at most once")
+		assert.Zero(t, manager.Count(), "cleanup clears the registered functions")
+	})
+
+	t.Run("functions registered after a cleanup run in the next one", func(t *testing.T) {
+		manager := shutdown.NewManager()
+		var calls []string
+
+		manager.Register(t.Context(), "first", func(ctx context.Context) error {
+			calls = append(calls, "first")
+			return nil
+		})
+		manager.Cleanup(t.Context(), 5*time.Second)
+
+		manager.Register(t.Context(), "second", func(ctx context.Context) error {
+			calls = append(calls, "second")
+			return nil
+		})
+		manager.Cleanup(t.Context(), 5*time.Second)
+
+		assert.Equal(t, []string{"first", "second"}, calls)
 	})
 }
 
@@ -552,5 +573,82 @@ func TestManager_Cleanup_CancelledContext(t *testing.T) {
 		if !executed {
 			t.Error("cleanup function should still execute with cancelled parent context")
 		}
+	})
+}
+
+func TestManager_WithClock(t *testing.T) {
+	t.Run("skips remaining functions once the injected clock passes the deadline", func(t *testing.T) {
+		mockClock := clock.NewMockClock(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+		manager := shutdown.NewManager(shutdown.WithClock(mockClock))
+		var executed []string
+
+		manager.Register(t.Context(), "skipped-second", func(context.Context) error {
+			executed = append(executed, "skipped-second")
+			return nil
+		})
+		manager.Register(t.Context(), "skipped-first", func(context.Context) error {
+			executed = append(executed, "skipped-first")
+			return nil
+		})
+		manager.Register(t.Context(), "slow", func(context.Context) error {
+			executed = append(executed, "slow")
+			mockClock.Advance(2 * time.Second)
+			return nil
+		})
+
+		manager.Cleanup(t.Context(), time.Second)
+
+		assert.Equal(t, []string{"slow"}, executed)
+		assert.Zero(t, manager.Count())
+	})
+
+	t.Run("gives each function an even share of the remaining budget", func(t *testing.T) {
+		start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		mockClock := clock.NewMockClock(start)
+		manager := shutdown.NewManager(shutdown.WithClock(mockClock))
+		var deadlines []time.Time
+
+		recordDeadline := func(ctx context.Context) error {
+			deadline, ok := ctx.Deadline()
+			require.True(t, ok)
+			deadlines = append(deadlines, deadline)
+			return nil
+		}
+		manager.Register(t.Context(), "first", recordDeadline)
+		manager.Register(t.Context(), "second", recordDeadline)
+
+		before := time.Now()
+		manager.Cleanup(t.Context(), 20*time.Second)
+
+		require.Len(t, deadlines, 2)
+		assert.WithinRange(t, deadlines[0], before.Add(10*time.Second), time.Now().Add(10*time.Second))
+	})
+
+	t.Run("ignores a nil clock", func(t *testing.T) {
+		manager := shutdown.NewManager(shutdown.WithClock(nil))
+		executed := false
+
+		manager.Register(t.Context(), "runs", func(context.Context) error {
+			executed = true
+			return nil
+		})
+		manager.Cleanup(t.Context(), time.Second)
+
+		assert.True(t, executed)
+	})
+}
+
+func TestPackageLevelReset(t *testing.T) {
+	t.Run("discards functions registered on the default manager", func(t *testing.T) {
+		executed := false
+		shutdown.Register(t.Context(), "discarded", func(context.Context) error {
+			executed = true
+			return nil
+		})
+
+		shutdown.Reset()
+		shutdown.Cleanup(t.Context(), time.Second)
+
+		assert.False(t, executed)
 	})
 }

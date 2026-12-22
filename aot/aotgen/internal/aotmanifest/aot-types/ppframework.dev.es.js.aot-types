@@ -1,0 +1,11 @@
+#piko.aot-types/1
+fn 94 1 164 2 aa
+rec 94 1 0 DevReloadPiko
+use 94 1 hooks DevReloadPiko
+lit 94 1 0 DevReload
+fn 168 43 168 65 -
+use 168 43 destroy DevReload
+type RebuildEvent affectedRoutes:v
+type TemplateChangedEvent affectedPaths:v
+type DevReloadPiko hooks:v nav:v
+type DevReload destroy:v

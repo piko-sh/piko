@@ -204,11 +204,12 @@ func TestOwnerElectionHelperProcess(t *testing.T) {
 	require.True(t, hasArtefact(ctx, secondary, t, "art-owner"), "the second process must start warm")
 	writeCheckpointArtefact(t, secondary, ctx, "art-helper")
 	require.NoError(t, secondary.Checkpoint(ctx), "the secondary checkpoint must be a no-op")
+	ownerPID := secondary.ownerPID
 	require.NoError(t, secondary.Close(ctx), "the second process must close")
 
 	var report strings.Builder
 	report.WriteString("helper: secondary warm owner_pid=")
-	report.WriteString(strconv.Itoa(secondary.ownerPID))
+	report.WriteString(strconv.Itoa(ownerPID))
 	t.Log(report.String())
 	_, _ = os.Stdout.WriteString(report.String() + "\n")
 }

@@ -28,9 +28,14 @@ import (
 	"piko.sh/piko/internal/testutil/leakcheck"
 )
 
+var testFrontendAssets daemon_frontend.FrameworkAssets
+
 func TestMain(m *testing.M) {
-	if err := daemon_frontend.InitAssetStore(context.Background()); err != nil {
+	if err := testFrontendAssets.InitAssetStore(context.Background()); err != nil {
 		panic("failed to initialise embedded asset store: " + err.Error())
+	}
+	if err := daemon_frontend.InitAssetStore(context.Background()); err != nil {
+		panic("failed to initialise the default embedded asset store: " + err.Error())
 	}
 
 	code := m.Run()

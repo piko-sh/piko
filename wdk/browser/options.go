@@ -30,15 +30,15 @@ const (
 	// defaultBuildTimeout is the time limit for building the test binary.
 	defaultBuildTimeout = 5 * time.Minute
 
+	// defaultServerReadyTimeout is how long the harness waits for the server to accept
+	// connections on its port.
+	defaultServerReadyTimeout = 30 * time.Second
+
 	// defaultWaitTimeout is the default timeout used by wait methods.
 	defaultWaitTimeout = 5 * time.Second
 
 	// defaultSpecTimeout is the default time limit for running a spec.
 	defaultSpecTimeout = 5 * time.Minute
-
-	// serverReadyTimeout is the time limit for the test server to accept connections after
-	// it starts.
-	serverReadyTimeout = 30 * time.Second
 
 	// downloadWaitTimeout is the time limit for a triggered download to finish.
 	downloadWaitTimeout = 30 * time.Second
@@ -95,6 +95,9 @@ type harnessOptions struct {
 
 	// buildTimeout is the maximum time allowed to build the test binary.
 	buildTimeout time.Duration
+
+	// serverReadyTimeout is the maximum time the server may take to accept connections.
+	serverReadyTimeout time.Duration
 
 	// port specifies the TCP port number; 0 uses a random available port.
 	port int
@@ -238,6 +241,23 @@ func WithBuildTimeout(d time.Duration) HarnessOption {
 	}
 }
 
+// WithServerReadyTimeout sets how long the harness waits for the server to accept
+// connections on its port. The default is 30 seconds. A server command that compiles the
+// project first ("go run") may need longer on a cold build cache. A zero or negative
+// value is ignored and the current timeout is kept.
+//
+// Takes d (time.Duration) which specifies the readiness timeout.
+//
+// Returns HarnessOption which configures the readiness timeout.
+func WithServerReadyTimeout(d time.Duration) HarnessOption {
+	return func(o *harnessOptions) {
+		if d <= 0 {
+			return
+		}
+		o.serverReadyTimeout = d
+	}
+}
+
 // WithSkipBuild skips the build step if the project is already built, speeding up
 // repeated test runs.
 //
@@ -268,6 +288,13 @@ func WithEnv(key, value string) HarnessOption {
 //
 // By default the harness uses a server binary in the project root when present. Otherwise
 // it runs go run ./cmd/main, or go run ./cmd/server when only that package exists.
+// When the harness stops the server on Unix it also stops the processes the server
+// started, such as the program "go run" compiled, through the server's process group.
+// On other platforms, Windows included, only the server process itself is stopped, so a
+// "go run" command leaves the compiled server running and holding its port; there, pass
+// a command that runs the server program directly.
+//
+// Takes arguments (...string) which specifies the command and its arguments.
 //
 // Takes arguments (...string) which give the command followed by its arguments.
 //
@@ -358,18 +385,19 @@ func WithSpecTimeout(d time.Duration) SpecOption {
 // Returns harnessOptions which contains sensible defaults for test harness configuration.
 func defaultHarnessOptions() harnessOptions {
 	return harnessOptions{
-		env:            make(map[string]string),
-		projectDir:     ".",
-		outputDir:      ".",
-		serverCommand:  nil,
-		serverArgs:     nil,
-		buildTimeout:   defaultBuildTimeout,
-		port:           0,
-		headless:       !*flagHeaded && !*flagInteractive,
-		interactive:    *flagInteractive,
-		interactiveTUI: *flagInteractive && !*flagInteractiveSimple,
-		skipBuild:      false,
-		sandboxFactory: nil,
+		env:                make(map[string]string),
+		projectDir:         ".",
+		outputDir:          ".",
+		serverCommand:      nil,
+		serverArgs:         nil,
+		buildTimeout:       defaultBuildTimeout,
+		serverReadyTimeout: defaultServerReadyTimeout,
+		port:               0,
+		headless:           !*flagHeaded && !*flagInteractive,
+		interactive:        *flagInteractive,
+		interactiveTUI:     *flagInteractive && !*flagInteractiveSimple,
+		skipBuild:          false,
+		sandboxFactory:     nil,
 	}
 }
 

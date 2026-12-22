@@ -20,13 +20,16 @@ package compiler_domain
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 
 	"piko.sh/json"
 	"piko.sh/piko/internal/htmllexer"
+	"piko.sh/piko/internal/logger/logger_domain"
 )
 
 const (
@@ -112,7 +115,7 @@ func ParseTimeline(content string) (string, error) {
 
 		switch tt { //nolint:exhaustive // exhaustive case-set intentionally partial; missing entries are no-ops
 		case htmllexer.ErrorToken:
-			return serialiseActions(actions)
+			return finishTimeline(lexer.Err(), actions)
 
 		case htmllexer.StartTagToken, htmllexer.StartTagVoidToken:
 			tagName := string(bytes.ToLower(lexer.Text()))
@@ -389,6 +392,28 @@ func readAttributes(lexer *htmllexer.Lexer) map[string]string {
 		}
 		attrs[key] = string(val)
 	}
+}
+
+// finishTimeline turns the lexer's state at its final token into the parse result.
+//
+// An unterminated <svg> or <math> block swallows the rest of the content, so the actions
+// found before it are kept, the rest is ignored, and a warning says so.
+//
+// Takes err (error) which is the lexer's error state at the error token.
+// Takes actions ([]timelineAction) which holds the actions parsed so far.
+//
+// Returns string which is the JSON array of the actions.
+// Returns error when the lexer stopped with any other error, or serialising fails.
+func finishTimeline(err error, actions []timelineAction) (string, error) {
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, htmllexer.ErrUnterminatedForeignContent) {
+		return "", fmt.Errorf("lexing piko:timeline content: %w", err)
+	}
+	if errors.Is(err, htmllexer.ErrUnterminatedForeignContent) {
+		log.Warn(context.Background(), "A piko:timeline block has an unclosed <svg> or <math> element; the timeline steps after it are ignored",
+			logger_domain.Int("keptActions", len(actions)))
+	}
+
+	return serialiseActions(actions)
 }
 
 // serialiseActions converts a slice of timeline actions to a JSON string.

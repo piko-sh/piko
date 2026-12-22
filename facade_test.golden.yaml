@@ -16,6 +16,17 @@ AnalyticsConfig: |- # Kind: Struct
       // Field
       DisablePageView bool
   }
+BuildInfo: |- # Kind: Struct
+  struct {
+      // Field
+      Release string
+      // Field
+      PikoVersion string
+      // Field
+      CoreVariant string
+      // Field
+      FrameworkAssets []daemon_frontend.FrameworkAsset
+  }
 CachePolicy: |- # Kind: Struct
   struct {
       // Field
@@ -40,6 +51,7 @@ ConfigResolver: |- # Kind: Interface
   }
 Configure: func(piko.PublicConfig) # Kind: Func
 Container: '*bootstrap.Container' # Kind: Type
+ContentAddressed: daemon_frontend.FrameworkURLMode # Kind: Type
 DevSchemaLimits: |- # Kind: Struct
   struct {
       // Field
@@ -56,6 +68,35 @@ DevSchemaLimits: |- # Kind: Struct
       MaxBrowserScopes int
       // Field
       MaxBrowserTextRunes int
+  }
+EmbeddedServer: |- # Kind: Interface
+  interface {
+      BuildInfo() piko.BuildInfo
+      DiagnosticSnapshot(context.Context, monitoring_domain.DiagnosticRequest) (monitoring_domain.DiagnosticSnapshot, error)
+      ProfilingAddress() string
+      ProfilingURL() string
+      Shutdown(context.Context) error
+      Start(context.Context, string) (http.Handler, error)
+  }
+ErrNativeAOTUnavailable: '*errors.errorString' # Kind: Type
+ErrServerAlreadyBuilt: '*errors.errorString' # Kind: Type
+ErrServerAlreadyStarted: '*errors.errorString' # Kind: Type
+ErrServerClosed: '*errors.errorString' # Kind: Type
+ErrShutdownIncomplete: '*errors.errorString' # Kind: Type
+FrameworkAsset: |- # Kind: Struct
+  struct {
+      // Field
+      Path string
+      // Field
+      ServedURL string
+      // Field
+      ImmutableURL string
+      // Field
+      Variant string
+      // Field
+      SHA256 string
+      // Field
+      Integrity string
   }
 FrontendModule: daemon_frontend.FrontendModule # Kind: Type
 Generate: func(context.Context, string) error # Kind: Func
@@ -131,6 +172,7 @@ NoResponse: |- # Kind: Struct
   struct {
   }
 Option: func(*bootstrap.Container) # Kind: Func
+ProfilingBasePath: string # Kind: Type
 PublicConfig: |- # Kind: Struct
   struct {
       // Field
@@ -230,22 +272,28 @@ SSRServer: |- # Kind: Struct
       // Field
       AppRouter *chi.Mux
       // Field
-      Container *bootstrap.Container
-      // Field
       PreBuildHook func()
 
-      // (+6 unexported fields)
+      // (+17 unexported fields)
 
+      // Method
+      BuildInfo() piko.BuildInfo
       // Method
       Close()
       // Method
       Configure(piko.PublicConfig)
+      // Method
+      DiagnosticSnapshot(context.Context, monitoring_domain.DiagnosticRequest) (monitoring_domain.DiagnosticSnapshot, error)
       // Method
       Generate(context.Context, string) error
       // Method
       GetHandler() http.Handler
       // Method
       HealthProbe() readiness.Probe
+      // Method
+      ProfilingAddress() string
+      // Method
+      ProfilingURL() string
       // Method
       RegisterLifecycle(piko.LifecycleComponent)
       // Method
@@ -254,6 +302,10 @@ SSRServer: |- # Kind: Struct
       Run(string) error
       // Method
       Setup() error
+      // Method
+      Shutdown(context.Context) error
+      // Method
+      Start(context.Context, string) (http.Handler, error)
       // Method
       Stop() error
       // Method
@@ -357,6 +409,8 @@ SchemaLimits: |- # Kind: Struct
   }
 SetActionInput: func(interface {}, ...interface {}) # Kind: Func
 Setup: func() error # Kind: Func
+Stable: daemon_frontend.FrameworkURLMode # Kind: Type
+Start: func(context.Context, string) (http.Handler, error) # Kind: Func
 Stop: func() error # Kind: Func
 TaskDataLimits: |- # Kind: Struct
   struct {
@@ -392,6 +446,7 @@ WithConfigResolvers: func(...config_domain.Resolver) func(*bootstrap.Container) 
 WithCustomFrontendModule: func(string, []uint8, ...map[string]interface {}) func(*bootstrap.Container) # Kind: Func
 WithDevSchemaLimits: func(bootstrap.DevSchemaLimits) func(*bootstrap.Container) # Kind: Func
 WithEventBus: func(orchestrator_domain.EventBus) func(*bootstrap.Container) # Kind: Func
+WithFrameworkURLs: func(daemon_frontend.FrameworkURLMode) func(*bootstrap.Container) # Kind: Func
 WithFrontendModule: func(daemon_frontend.FrontendModule, ...interface {}) func(*bootstrap.Container) # Kind: Func
 WithI18nJSONFileMaxBytes: func(int64) func(*bootstrap.Container) # Kind: Func
 WithI18nManifestMaxBytes: func(int64) func(*bootstrap.Container) # Kind: Func

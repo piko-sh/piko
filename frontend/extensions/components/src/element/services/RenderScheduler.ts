@@ -17,6 +17,7 @@
 // strip others of their rights and dignity.
 
 import {patch, type VirtualNode} from '@/vdom';
+import {debugSpan, debugMark, debugBind, debugDOMSpan} from '../../../../../shared/utils/debugTrace';
 import type {LifecycleManager} from '@/element/services/LifecycleManager';
 import type {StateManager} from '@/element/services/StateManager';
 import type {AttributeSyncService} from '@/element/services/AttributeSyncService';
@@ -77,6 +78,9 @@ export interface RenderSchedulerOptions {
 
     /** Optional callback invoked after each render cycle. */
     onRenderComplete?: () => void;
+
+    /** Tag name of the component, used to label trace entries. */
+    componentName?: string;
 }
 
 /**
@@ -123,7 +127,7 @@ function reflectChangedProps(ctx: RenderContext): void {
  * @returns The new virtual DOM tree, or the existing one if rendering was skipped.
  */
 function executeRender(ctx: RenderContext): VirtualNode | null {
-    const {getShadowRoot, isConnected, renderVDOM, refs, lifecycleManager, onRenderComplete} =
+    const {getShadowRoot, isConnected, renderVDOM, refs, lifecycleManager, onRenderComplete, componentName} =
         ctx.options;
 
     const shadowRoot = getShadowRoot();
@@ -133,8 +137,21 @@ function executeRender(ctx: RenderContext): VirtualNode | null {
 
     lifecycleManager.executeBeforeRender();
 
-    const newVirtualTree = renderVDOM();
-    patch(ctx.oldVDOM, newVirtualTree, refs, shadowRoot, null);
+    const vdomSpan = debugSpan('render.vdom', componentName);
+    let newVirtualTree: VirtualNode;
+    try {
+        newVirtualTree = renderVDOM();
+    } finally {
+        vdomSpan?.();
+    }
+    const patchSpan = debugSpan('render.patch', componentName);
+    const domSpan = debugDOMSpan(componentName ?? '');
+    try {
+        patch(ctx.oldVDOM, newVirtualTree, refs, shadowRoot, null);
+    } finally {
+        domSpan?.();
+        patchSpan?.();
+    }
 
     reflectChangedProps(ctx);
 
@@ -165,6 +182,7 @@ export function createRenderScheduler(options: RenderSchedulerOptions): RenderSc
 
     return {
         scheduleRender(): void {
+            debugMark(renderScheduled ? 'render.coalesced' : 'render.schedule', options.componentName);
             if (options.isInitialising()) {
                 pendingAfterInit = true;
                 return;
@@ -176,13 +194,15 @@ export function createRenderScheduler(options: RenderSchedulerOptions): RenderSc
 
             if (!renderScheduled) {
                 renderScheduled = true;
-                queueMicrotask(() => {
+                const queuedSpan = debugSpan('render.queue');
+                queueMicrotask(debugBind(() => {
+                    queuedSpan?.();
                     renderScheduled = false;
                     if (options.isConnected()) {
                         oldVDOM = executeRender(ctx);
                         options.lifecycleManager.executeConnected();
                     }
-                });
+                }));
             }
         },
 

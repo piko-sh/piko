@@ -33,9 +33,27 @@ import (
 //
 // Takes statement (js_ast.Stmt) which is the esbuild statement to convert.
 //
+// When source-map capture is on, the converted node is remembered as coming from the
+// original one, by an explicit call rather than a deferred closure on every statement.
+//
 // Returns parsejs.IStmt which is the converted tdewolff statement.
 // Returns error when the conversion fails.
 func (c *ASTConverter) convertStatement(statement js_ast.Stmt) (parsejs.IStmt, error) {
+	result, err := c.convertStatementNode(statement)
+	if c.capturingOrigins() {
+		c.rememberSource(result, statement.Data)
+	}
+	return result, err
+}
+
+// convertStatementNode converts a statement without remembering its origin; see
+// convertStatement.
+//
+// Takes statement (js_ast.Stmt) which is the esbuild statement to convert.
+//
+// Returns parsejs.IStmt which is the converted tdewolff statement.
+// Returns error when the conversion fails.
+func (c *ASTConverter) convertStatementNode(statement js_ast.Stmt) (parsejs.IStmt, error) {
 	if statement.Data == nil {
 		return nil, nil
 	}

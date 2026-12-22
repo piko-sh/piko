@@ -38,6 +38,7 @@
                 <button p-class="{ active: state.activeTab == 'providers' }" p-on:click="setTabProviders">Providers</button>
                 <button p-class="{ active: state.activeTab == 'memory' }" p-on:click="setTabMemory">Memory</button>
                 <button p-class="{ active: state.activeTab == 'preview' }" p-on:click="setTabPreview">Preview</button>
+                <button p-class="{ active: state.activeTab == 'goscript' }" p-on:click="setTabGoScript">GoScript</button>
                 <button p-class="{ active: state.activeTab == 'about' }" p-on:click="setTabAbout">About</button>
             </nav>
             <button class="close-btn" p-on:click="togglePanel" aria-label="Close">&#x2715;</button>
@@ -45,6 +46,7 @@
 
         <div class="content">
             <div class="tab-panel" p-show="state.activeTab == 'overview'">
+                <p p-if="state.visualSessionURL != ''"><a :href="state.visualSessionURL" target="_blank" rel="noopener">Visual session, traces and captures</a></p>
                 <div class="stat-grid">
                     <div class="stat-card">
                         <span class="stat-label">Piko</span>
@@ -226,6 +228,14 @@
                 <p class="hint" p-show="state.previewLoaded && state.previewEmpty">No templates with Preview() found.</p>
             </div>
 
+            <div class="tab-panel" p-show="state.activeTab == 'goscript'">
+                <div p-show="state.goscriptCount != '0'">
+                    <h4>lang="gs" scripts (<span p-text="state.goscriptCount"></span>)</h4>
+                    <div class="preformatted mono" p-text="state.goscriptText"></div>
+                </div>
+                <p class="hint" p-show="state.goscriptCount == '0'">No lang="gs" scripts compiled yet.</p>
+            </div>
+
             <div class="tab-panel" p-show="state.activeTab == 'about'">
                 <div class="about-content">
                     <p class="about-intro">Piko is an open-source website development kit for building fast, server-rendered web applications with Go. Built by PolitePixels Limited.</p>
@@ -255,8 +265,12 @@ limitations under the License.</pre>
 
 <script lang="ts">
     const state = {
+        visualSessionURL: '' as string,
         isOpen: false as boolean,
         activeTab: 'overview' as string,
+
+        goscriptCount: '0' as string,
+        goscriptText: '' as string,
 
         connectionStatus: 'connecting' as string,
 
@@ -362,7 +376,32 @@ limitations under the License.</pre>
         if (eventSource) { eventSource.close(); eventSource = null; }
     }
 
-    function togglePanel() { state.isOpen = !state.isOpen; }
+    const loopbackHostnames = ['127.0.0.1', 'localhost', '[::1]'];
+
+    // Reports whether a URL is plain HTTP on this machine with no credentials,
+    // so the widget never links to an application-supplied remote URL.
+    function isLoopbackHTTPURL(candidate: string): boolean {
+        let url: URL;
+        try {
+            url = new URL(candidate);
+        } catch {
+            return false;
+        }
+        if (url.protocol !== 'http:') {
+            return false;
+        }
+        if (!loopbackHostnames.includes(url.hostname)) {
+            return false;
+        }
+        return url.username === '' && url.password === '';
+    }
+
+    function togglePanel() {
+        state.isOpen = !state.isOpen;
+        // Set explicitly by a local inspector tool.
+        const candidate: unknown = (globalThis as unknown as Record<symbol, unknown>)[Symbol.for('piko.debug.inspector')];
+        state.visualSessionURL = typeof candidate === 'string' && isLoopbackHTTPURL(candidate) ? candidate : '';
+    }
     function setTabOverview() { state.activeTab = 'overview'; }
     function setTabStats() { state.activeTab = 'stats'; }
     function setTabBuild() { state.activeTab = 'build'; }
@@ -377,6 +416,39 @@ limitations under the License.</pre>
         }
     }
     function setTabAbout() { state.activeTab = 'about'; }
+    function setTabGoScript() { state.activeTab = 'goscript'; fetchGoScript(); }
+
+    function fetchGoScript() {
+        fetch('/_piko/dev/gs')
+            .then((r) => r.json())
+            .then((data) => {
+                const entries = (data && data.entries) || [];
+                state.goscriptCount = String(entries.length);
+                state.goscriptText = entries.map((entry) => {
+                    const lines = [
+                        (entry.tag || entry.source) + '  [' + (entry.kind || '') + ']',
+                        '  source      ' + entry.source,
+                        '  target      ' + (entry.target || '-') + (entry.uses_wasm ? ' (WebAssembly)' : ''),
+                        '  generation  ' + (entry.generation ? entry.generation.slice(0, 16) : 'failed'),
+                        '  package     ' + (entry.package || '-'),
+                    ];
+                    if (entry.native_module) {
+                        lines.push('  native      ' + entry.native_module);
+                    }
+                    for (const diagnostic of entry.diagnostics || []) {
+                        lines.push('  ! ' + diagnostic);
+                    }
+                    for (const remark of entry.explain || []) {
+                        lines.push('  explain ' + remark);
+                    }
+                    return lines.join('\n');
+                }).join('\n\n');
+            })
+            .catch(() => {
+                state.goscriptCount = '0';
+                state.goscriptText = '';
+            });
+    }
 
     function connectSSE() {
         if (eventSource) { eventSource.close(); eventSource = null; }

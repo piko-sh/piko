@@ -29,6 +29,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
+	"piko.sh/piko/internal/buildcapture"
 	"piko.sh/piko/internal/capabilities/capabilities_domain"
 	"piko.sh/piko/internal/compiler/compiler_domain"
 	"piko.sh/piko/internal/compiler/compiler_dto"
@@ -216,6 +217,17 @@ func extractOutput(
 		l.ReportError(ctx, span, err, "Expected entrypoint file not found")
 		return "", err
 	}
+	// A component's script is stored by its content and has no file to sit beside, so
+	// its type sidecar is stored under the SHA-256 of the script.
+	if recorder := buildcapture.RecorderFrom(ctx); recorder != nil {
+		if err := recorder.Types(ctx, outputJS, artefact.Files[artefact.BaseJSPath+buildcapture.TypesSuffix]); err != nil {
+			return "", fmt.Errorf("writing the type sidecar of '%s': %w", sourcePath, err)
+		}
+		if err := recorder.SourceMap(ctx, outputJS, artefact.Files[artefact.BaseJSPath+".map"]); err != nil {
+			return "", fmt.Errorf("preserving the source map of '%s': %w", sourcePath, err)
+		}
+	}
+
 	return outputJS, nil
 }
 
@@ -239,6 +251,10 @@ func checkArtefactDiagnostics(
 	for _, diagnostic := range artefact.Diagnostics {
 		switch diagnostic.Severity {
 		case compiler_dto.DiagnosticSeverityError:
+			if diagnostic.Line > 0 {
+				failures = append(failures, fmt.Errorf("%s:%d:%d: %s", sourcePath, diagnostic.Line, diagnostic.Column, diagnostic.Message))
+				continue
+			}
 			failures = append(failures, errors.New(diagnostic.Message))
 		case compiler_dto.DiagnosticSeverityWarning:
 			l.Warn(ctx, "Component compiled with a warning",

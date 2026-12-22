@@ -58,7 +58,6 @@ func TestFrontendModule_AssetPath(t *testing.T) {
 		{name: "toasts", module: ModuleToasts, want: "built/ppframework.toasts.es.js"},
 		{name: "dev", module: ModuleDev, want: "built/ppframework.dev.es.js"},
 		{name: "components", module: ModuleComponents, want: "built/ppframework.components.es.js"},
-		{name: "unknown", module: FrontendModule(99), want: ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -77,6 +76,7 @@ func TestFrontendModule_ServeURLNamesTheBuildsVersionedURL(t *testing.T) {
 		module FrontendModule
 		build  CoreRuntimeBuild
 	}{
+		{name: "unknown", module: FrontendModule(99), want: ""},
 		{name: "analytics in production", module: ModuleAnalytics, build: CoreRuntimeBuildProduction, want: "/_piko/dist/" + CoreRuntimeBuildProduction.RuntimeVersion() + "/ppframework.analytics.es.js"},
 		{name: "analytics in development", module: ModuleAnalytics, build: CoreRuntimeBuildDevelopment, want: "/_piko/dist/" + CoreRuntimeBuildDevelopment.RuntimeVersion() + "/ppframework.analytics.es.js"},
 		{name: "modals", module: ModuleModals, build: CoreRuntimeBuildProduction, want: "/_piko/dist/" + CoreRuntimeBuildProduction.RuntimeVersion() + "/ppframework.modals.es.js"},
@@ -127,4 +127,40 @@ func TestCustomFrontendModule_AssetPath(t *testing.T) {
 
 	m := &CustomFrontendModule{Name: "widget"}
 	assert.Equal(t, "built/ppframework.widget.min.js", m.AssetPath())
+}
+
+func TestGenerateModuleHTML_WithSRI(t *testing.T) {
+	assets := &FrameworkAssets{}
+	t.Cleanup(assets.ResetSRIState)
+
+	assets.ResetSRIState()
+	assets.SetSRIEnabled(true)
+	assets.SetSRIHash(ModuleToasts.AssetPath(), "sha384-toasts")
+
+	custom := NewCustomFrontendModule("widget", []byte("export {}"), nil)
+	assets.SetSRIHash(custom.AssetPath(), "sha384-widget")
+
+	preloadHTML, scriptHTML, _ := assets.GenerateModuleHTML(CoreRuntimeBuildDevelopment,
+		[]ModuleEntry{{Module: ModuleToasts}},
+		map[string]*CustomFrontendModule{custom.Name: custom},
+	)
+
+	assert.Contains(t, preloadHTML,
+		`<link rel="modulepreload" href="`+ModuleToasts.ServeURL(CoreRuntimeBuildDevelopment)+`" integrity="sha384-toasts" crossorigin="anonymous">`)
+	assert.Contains(t, scriptHTML,
+		`<script type="module" src="`+ModuleToasts.ServeURL(CoreRuntimeBuildDevelopment)+`" integrity="sha384-toasts" crossorigin="anonymous"></script>`)
+	assert.Contains(t, preloadHTML,
+		`<link rel="modulepreload" href="/_piko/dist/ppframework.widget.min.js" integrity="sha384-widget" crossorigin="anonymous">`)
+	assert.Contains(t, scriptHTML,
+		`<script type="module" src="/_piko/dist/ppframework.widget.min.js" integrity="sha384-widget" crossorigin="anonymous"></script>`)
+}
+
+func TestGenerateModuleHTML_SkipsUnknownModule(t *testing.T) {
+	assets := &FrameworkAssets{}
+	t.Parallel()
+
+	preloadHTML, scriptHTML, configHTML := assets.GenerateModuleHTML(CoreRuntimeBuildDevelopment, []ModuleEntry{{Module: FrontendModule(0)}}, nil)
+	assert.Empty(t, preloadHTML)
+	assert.Empty(t, scriptHTML)
+	assert.Empty(t, configHTML)
 }

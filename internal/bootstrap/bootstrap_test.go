@@ -32,6 +32,7 @@ import (
 	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/config/config_domain"
 	"piko.sh/piko/internal/monitoring/monitoring_domain"
+	"piko.sh/piko/internal/shutdown"
 )
 
 type otelStubMonitoringService struct {
@@ -47,6 +48,12 @@ func (*otelStubMonitoringService) SpanProcessor() monitoring_domain.SpanProcesso
 func (*otelStubMonitoringService) MetricsReader() monitoring_domain.MetricReader { return nil }
 
 func (*otelStubMetricsExporter) Reader() monitoring_domain.MetricReader { return nil }
+
+type noopSpanProcessor struct{}
+
+func (*noopSpanProcessor) Shutdown(context.Context) error { return nil }
+
+func (*noopSpanProcessor) ForceFlush(context.Context) error { return nil }
 
 func TestBuildersDispatchTable(t *testing.T) {
 
@@ -221,55 +228,8 @@ func TestServiceProbesTable(t *testing.T) {
 	assert.Len(t, serviceProbes, len(expectedServices), "unexpected number of service probes")
 }
 
-func TestConfigAndContainer_RejectsAMissingAppRouter(t *testing.T) {
-	t.Parallel()
-
-	container, err := ConfigAndContainer(context.Background(), &Dependencies{})
-
-	require.Error(t, err)
-	assert.Nil(t, container)
-	assert.Contains(t, err.Error(), "appRouter dependency cannot be nil")
-}
-
-func TestConfigAndContainer_RejectsInvalidProviderConfiguration(t *testing.T) {
-	t.Parallel()
-
-	invalid := func(c *Container) { c.SetEmailDefaultProvider("missing") }
-
-	container, err := ConfigAndContainer(context.Background(), &Dependencies{AppRouter: chi.NewRouter()}, invalid)
-
-	require.Error(t, err)
-	assert.Nil(t, container)
-	assert.Contains(t, err.Error(), "validating provider configuration")
-}
-
-func TestConfigAndContainer_RejectsAMissingBaseDirectory(t *testing.T) {
-	t.Parallel()
-
-	missing := filepath.Join(t.TempDir(), "absent")
-
-	container, err := ConfigAndContainer(context.Background(), &Dependencies{AppRouter: chi.NewRouter()}, WithBaseDir(missing))
-
-	require.Error(t, err)
-	assert.Nil(t, container)
-	assert.Contains(t, err.Error(), "website base directory not found")
-}
-
-func TestConfigAndContainer_RejectsABaseDirectoryThatIsAFile(t *testing.T) {
-	t.Parallel()
-
-	file := filepath.Join(t.TempDir(), "file.txt")
-	require.NoError(t, os.WriteFile(file, []byte("x"), 0o600))
-
-	container, err := ConfigAndContainer(context.Background(), &Dependencies{AppRouter: chi.NewRouter()}, WithBaseDir(file))
-
-	require.Error(t, err)
-	assert.Nil(t, container)
-	assert.Contains(t, err.Error(), "baseDir is not a directory")
-}
-
-func TestConfigAndContainer_ResolvesConfigurationAndInstallsTheContainer(t *testing.T) {
-	installGlobalContainer(t, nil)
+func TestConfigAndContainer_ResolvesTheServerAndWebsiteConfiguration(t *testing.T) {
+	useGlobalContainer(t, nil)
 	runGlobalShutdownOnCleanup(t)
 	baseDir := t.TempDir()
 	website := config.WebsiteConfig{Name: "Example"}
@@ -281,7 +241,7 @@ func TestConfigAndContainer_ResolvesConfigurationAndInstallsTheContainer(t *test
 		WithPort(9999),
 		WithWebsiteConfig(website),
 		WithAutoMemoryLimit(func() (int64, error) { return 256 << 20, nil }),
-		WithSpanProcessor(&optionsStubSpanProcessor{}),
+		WithSpanProcessor(&stubOptionsSpanProcessor{}),
 	)
 
 	require.NoError(t, err)
@@ -292,7 +252,7 @@ func TestConfigAndContainer_ResolvesConfigurationAndInstallsTheContainer(t *test
 }
 
 func TestConfigAndContainer_UsesDefaultWebsiteConfiguration(t *testing.T) {
-	installGlobalContainer(t, nil)
+	useGlobalContainer(t, nil)
 	runGlobalShutdownOnCleanup(t)
 
 	container, err := ConfigAndContainer(
@@ -306,31 +266,106 @@ func TestConfigAndContainer_UsesDefaultWebsiteConfiguration(t *testing.T) {
 	assert.Empty(t, container.GetWebsiteConfig().Name)
 }
 
+func TestConfigAndContainer_RejectsBadInput(t *testing.T) {
+	notADirectory := filepath.Join(t.TempDir(), "file.txt")
+	require.NoError(t, os.WriteFile(notADirectory, []byte("x"), 0o600))
+
+	testCases := []struct {
+		deps        *Dependencies
+		name        string
+		wantErrText string
+		options     []Option
+	}{
+		{
+			name:        "missing router",
+			deps:        &Dependencies{},
+			wantErrText: "appRouter dependency cannot be nil",
+		},
+		{
+			name:        "missing base directory",
+			deps:        &Dependencies{AppRouter: chi.NewRouter()},
+			options:     []Option{WithBaseDir(filepath.Join(t.TempDir(), "absent"))},
+			wantErrText: "website base directory not found",
+		},
+		{
+			name:        "base directory is a file",
+			deps:        &Dependencies{AppRouter: chi.NewRouter()},
+			options:     []Option{WithBaseDir(notADirectory)},
+			wantErrText: "baseDir is not a directory",
+		},
+		{
+			name:        "invalid provider configuration",
+			deps:        &Dependencies{AppRouter: chi.NewRouter()},
+			options:     []Option{func(c *Container) { c.SetEmailDefaultProvider("missing") }},
+			wantErrText: "validating provider configuration",
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			shutdown.Reset()
+			t.Cleanup(shutdown.Reset)
+
+			container, err := ConfigAndContainer(context.Background(), testCase.deps, testCase.options...)
+
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), testCase.wantErrText)
+			assert.Nil(t, container)
+		})
+	}
+}
+
 func TestDaemon_RejectsAnUnknownRunMode(t *testing.T) {
 	t.Parallel()
 
-	daemon, err := Daemon(context.Background(), "staging", NewContainer(), &Dependencies{AppRouter: chi.NewRouter()})
+	container := NewContainer()
+
+	daemon, err := Daemon(t.Context(), "staging", container, &Dependencies{})
 
 	require.Error(t, err)
-	assert.Nil(t, daemon)
 	assert.Contains(t, err.Error(), `invalid or unknown run mode: "staging"`)
+	assert.Nil(t, daemon)
+	assert.False(t, container.daemonAssembled)
 }
 
 func TestBuildOtelSetupOptions_CollectsTheConfiguredComponents(t *testing.T) {
 	t.Parallel()
 
-	assert.Nil(t, buildOtelSetupOptions(context.Background(), NewContainer()))
+	t.Run("nothing configured", func(t *testing.T) {
+		t.Parallel()
 
-	c := NewContainer()
-	c.SetMonitoringService(&otelStubMonitoringService{})
-	c.SetMetricsExporter(&otelStubMetricsExporter{})
-	c.AddSpanProcessor(&optionsStubSpanProcessor{})
+		assert.Nil(t, buildOtelSetupOptions(t.Context(), NewContainer()))
+	})
 
-	opts := buildOtelSetupOptions(context.Background(), c)
+	t.Run("an extra span processor only", func(t *testing.T) {
+		t.Parallel()
 
-	require.NotNil(t, opts)
-	assert.Len(t, opts.AdditionalSpanProcessors, 2)
-	assert.Len(t, opts.AdditionalMetricReaders, 2)
+		c := NewContainer()
+		processor := &noopSpanProcessor{}
+		c.AddSpanProcessor(processor)
+
+		options := buildOtelSetupOptions(t.Context(), c)
+
+		require.NotNil(t, options)
+		require.Len(t, options.AdditionalSpanProcessors, 1)
+		assert.Same(t, processor, options.AdditionalSpanProcessors[0])
+		assert.Empty(t, options.AdditionalMetricReaders)
+	})
+
+	t.Run("monitoring, a metrics exporter and an extra span processor", func(t *testing.T) {
+		t.Parallel()
+
+		c := NewContainer()
+		c.SetMonitoringService(&otelStubMonitoringService{})
+		c.SetMetricsExporter(&otelStubMetricsExporter{})
+		c.AddSpanProcessor(&stubOptionsSpanProcessor{})
+
+		options := buildOtelSetupOptions(t.Context(), c)
+
+		require.NotNil(t, options)
+		assert.Len(t, options.AdditionalSpanProcessors, 2)
+		assert.Len(t, options.AdditionalMetricReaders, 2)
+	})
 }
 
 type prefixedTestResolver struct {

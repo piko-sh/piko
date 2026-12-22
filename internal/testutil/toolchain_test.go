@@ -61,11 +61,15 @@ func TestWithoutVCSStampingDisablesStampingUnlessGOFLAGSSetsIt(t *testing.T) {
 func TestToolchainEnvAppendsExtraAfterTheCap(t *testing.T) {
 	t.Parallel()
 
-	environment := ToolchainEnv("GOWORK=off", "CGO_ENABLED=0")
+	// The extras are values no caller's environment carries: a test run with GOWORK=off
+	// exported (the documented way to run this module alone) put an inherited
+	// "GOWORK=off" ahead of the cap, and the first match was that one.
+	const first, second = "PIKO_TOOLCHAIN_TEST_FIRST=1", "PIKO_TOOLCHAIN_TEST_SECOND=1"
+	environment := ToolchainEnv(first, second)
 
 	capIndex := slices.Index(environment, "GOMAXPROCS=2")
-	workIndex := slices.Index(environment, "GOWORK=off")
-	cgoIndex := slices.Index(environment, "CGO_ENABLED=0")
+	workIndex := slices.Index(environment, first)
+	cgoIndex := slices.Index(environment, second)
 
 	require.NotEqual(t, -1, capIndex)
 	require.NotEqual(t, -1, workIndex)

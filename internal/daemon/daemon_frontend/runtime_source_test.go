@@ -85,3 +85,65 @@ func TestVerifyFrameworkSource_AlgorithmsAndErrors(t *testing.T) {
 		}
 	})
 }
+
+func TestFrameworkRuntimeSources(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		load func() (FrameworkRuntimeSource, error)
+		name string
+	}{
+		{name: "core", load: FrameworkCore},
+		{name: "components", load: FrameworkComponents},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			source, err := testCase.load()
+			require.NoError(t, err)
+			assert.NotEmpty(t, source.Source)
+			assert.Equal(t, ComputeSRIHash([]byte(source.Source)), source.SRI)
+		})
+	}
+}
+
+func TestVerifyFrameworkSource(t *testing.T) {
+	t.Parallel()
+
+	const source = "export const answer = 42;"
+	sha256Sum := sha256.Sum256([]byte(source))
+
+	testCases := []struct {
+		name      string
+		source    string
+		sriEntry  string
+		expectErr bool
+	}{
+		{name: "matching sha384", source: source, sriEntry: ComputeSRIHash([]byte(source))},
+		{name: "matching sha384 with surrounding whitespace", source: source, sriEntry: " " + ComputeSRIHash([]byte(source)) + "\n"},
+		{name: "matching sha256", source: source, sriEntry: "sha256-" + base64.StdEncoding.EncodeToString(sha256Sum[:])},
+		{name: "mismatched sha256", source: source, sriEntry: "sha256-AAAA", expectErr: true},
+		{name: "mismatched sha384", source: source, sriEntry: "sha384-AAAA", expectErr: true},
+		{name: "mismatched sha512", source: source, sriEntry: "sha512-AAAA", expectErr: true},
+		{name: "unsupported prefix", source: source, sriEntry: "md5-AAAA", expectErr: true},
+		{name: "missing SRI", source: source, sriEntry: "  ", expectErr: true},
+		{name: "missing source", source: "", sriEntry: ComputeSRIHash([]byte(source)), expectErr: true},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			verified, err := verifyFrameworkSource("probe.js", testCase.source, testCase.sriEntry)
+			if testCase.expectErr {
+				require.ErrorIs(t, err, errFrameworkRuntimeIntegrity)
+				assert.Empty(t, verified.Source)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, testCase.source, verified.Source)
+		})
+	}
+}

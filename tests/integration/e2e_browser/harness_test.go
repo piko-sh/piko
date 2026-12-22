@@ -22,7 +22,6 @@ package e2e_browser_test
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -57,6 +56,7 @@ import (
 )
 
 type E2EBrowserHarness struct {
+	CheckFrameworkCSP  bool
 	T                  *testing.T
 	TestCase           testCase
 	Spec               *E2ETestSpec
@@ -109,7 +109,10 @@ var (
 		}
 	{{- end}}
 
-		server := piko.New(
+		options := []piko.Option{
+	{{- if .CheckFrameworkCSP}}
+			piko.WithFrontendModule(piko.ModuleModals),
+	{{- end}}
 			piko.WithCSSReset(piko.WithCSSResetComplete()),
 	{{- if .RequiresMarkdown}}
 			piko.WithMarkdownParser(markdown_provider_goldmark.NewParser()),
@@ -121,6 +124,16 @@ var (
 			piko.WithCaptchaProvider("hmac_challenge", captchaProvider),
 			piko.WithDefaultCaptchaProvider("hmac_challenge"),
 	{{- end}}
+		}
+	{{- if .CheckFrameworkCSP}}
+		switch os.Getenv("PIKO_TEST_CSP_PRESET") {
+		case "strict":
+			options = append(options, piko.WithStrictCSP())
+		case "defaults":
+			options = append(options, piko.WithPikoDefaultCSP())
+		}
+	{{- end}}
+		server := piko.New(options...)
 	{{- if .RequiresStrictCSP}}
 			piko.WithStrictCSP(),
 	{{- end}}
@@ -153,7 +166,7 @@ func NewE2EBrowserHarness(t *testing.T, tc testCase) *E2EBrowserHarness {
 }
 
 func (h *E2EBrowserHarness) Setup() error {
-
+	h.T.Helper()
 	resetGlobalStateForTestIsolation()
 
 	specPath := filepath.Join(h.TestCase.Path, "testspec.json")
@@ -204,7 +217,7 @@ func (h *E2EBrowserHarness) BuildServer() error {
 		return fmt.Errorf("changing to source directory: %w", err)
 	}
 
-	srcTidyCmd := exec.CommandContext(context.Background(), "go", "mod", "tidy")
+	srcTidyCmd := exec.CommandContext(h.T.Context(), "go", "mod", "tidy")
 	srcTidyCmd.Dir = absSrcDir
 	srcTidyCmd.Env = append(os.Environ(), "GOWORK=off")
 	if output, err := srcTidyCmd.CombinedOutput(); err != nil {
@@ -234,7 +247,7 @@ func (h *E2EBrowserHarness) BuildServer() error {
 		)
 	}
 	server := piko.New(serverOptions...)
-	err = server.Generate(context.Background(), piko.GenerateModeAll)
+	err = server.Generate(h.T.Context(), piko.GenerateModeAll)
 	server.Close()
 
 	if restoreErr := os.Chdir(originalWd); restoreErr != nil {
@@ -315,6 +328,7 @@ func (h *E2EBrowserHarness) BuildServer() error {
 
 	templateData := map[string]any{
 		"ModuleName":        moduleName,
+		"CheckFrameworkCSP": h.CheckFrameworkCSP,
 		"RequiresMarkdown":  h.Spec.RequiresMarkdown,
 		"RequiresRateLimit": h.Spec.RequiresRateLimit,
 		"RequiresCaptcha":   h.Spec.RequiresCaptcha,
@@ -324,14 +338,14 @@ func (h *E2EBrowserHarness) BuildServer() error {
 		return fmt.Errorf("executing main.go template: %w", err)
 	}
 
-	tidyCmd := exec.CommandContext(context.Background(), "go", "mod", "tidy")
+	tidyCmd := exec.CommandContext(h.T.Context(), "go", "mod", "tidy")
 	tidyCmd.Dir = h.TempDir
 	tidyCmd.Env = append(os.Environ(), "GOWORK=off")
 	if output, err := tidyCmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("go mod tidy failed: %w\nOutput: %s", err, string(output))
 	}
 
-	buildCmd := exec.CommandContext(context.Background(), "go", "build", "-buildvcs=false", "-o", "server", ".")
+	buildCmd := exec.CommandContext(h.T.Context(), "go", "build", "-buildvcs=false", "-o", "server", ".")
 	buildCmd.Dir = h.TempDir
 	buildCmd.Env = append(os.Environ(), "GOWORK=off")
 	if output, err := buildCmd.CombinedOutput(); err != nil {
@@ -347,7 +361,7 @@ func (h *E2EBrowserHarness) StartServer() error {
 	h.ServerPort = findAvailablePort(h.T)
 	h.ServerURL = fmt.Sprintf("http://localhost:%d", h.ServerPort)
 
-	h.ServerCmd = exec.CommandContext(context.Background(), "./server")
+	h.ServerCmd = exec.CommandContext(h.T.Context(), "./server")
 	h.ServerCmd.Dir = h.TempDir
 	h.ServerCmd.Env = append(os.Environ(),
 		fmt.Sprintf("PIKO_TEST_PORT=%d", h.ServerPort),

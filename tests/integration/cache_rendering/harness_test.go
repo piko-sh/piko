@@ -92,6 +92,8 @@ func setupServer(t *testing.T, tc testCase) (*piko.SSRServer, string, func()) {
 	}
 
 	server := piko.New(
+		// Keep rendering fixtures independent of the framework bundle digest.
+		piko.WithFrameworkURLs(piko.Stable),
 		piko.WithCSSReset(piko.WithCSSResetComplete()),
 	)
 	server.WithInterpreterProvider(interp_provider_pipit.NewProvider())

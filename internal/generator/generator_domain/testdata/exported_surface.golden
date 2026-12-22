@@ -99,7 +99,7 @@ func GetMainComponent(result *annotator_dto.AnnotationResult) (*annotator_dto.Vi
 type I18nEmitterPort interface{EmitI18n(ctx context.Context) ([]byte, error)}
 func IsI18nEnabled(i18nConfig config.I18nConfig) bool
 type JSTranspiler struct
-  method JSTranspiler.Transpile(_ context.Context, source string, opts TranspileOptions) (*TranspileResult, error)
+  method JSTranspiler.Transpile(ctx context.Context, source string, opts TranspileOptions) (*TranspileResult, error)
 type ManifestBuilder struct
   method ManifestBuilder.Build(artefacts []*EmittedComponent) (*pagecontract_dto.Manifest, error)
   method ManifestBuilder.BuildWithContext(artefacts []*EmittedComponent, contextArtefacts []*EmittedComponent) (*pagecontract_dto.Manifest, error)
@@ -119,7 +119,7 @@ func NewGenerationCommitter(ports GenerationCommitPorts, options ...GenerationCo
   returns method GenerationCommitter.Commit(ctx context.Context, staged *StagedGeneration, manifest StagedFile) error
 func NewGeneratorService(pathsConfig GeneratorPathsConfig, i18nDefaultLocale string, ports GeneratorPorts, policy generator_dto.EmissionPolicy, opts ...GeneratorServiceOption) (GeneratorService, error)
 func NewJSTranspiler() *JSTranspiler
-  returns method JSTranspiler.Transpile(_ context.Context, source string, opts TranspileOptions) (*TranspileResult, error)
+  returns method JSTranspiler.Transpile(ctx context.Context, source string, opts TranspileOptions) (*TranspileResult, error)
 func NewManifestBuilder(pathsConfig GeneratorPathsConfig, i18nDefaultLocale string, baseDir string, websiteConfig config.WebsiteConfig) *ManifestBuilder
   returns method ManifestBuilder.Build(artefacts []*EmittedComponent) (*pagecontract_dto.Manifest, error)
   returns method ManifestBuilder.BuildWithContext(artefacts []*EmittedComponent, contextArtefacts []*EmittedComponent) (*pagecontract_dto.Manifest, error)
@@ -192,6 +192,8 @@ type TranspileOptions struct
   field Minify bool
 type TranspileResult struct
   field Code string
+  field SourceMap string
+  field AOTTypes string
 func WithAnnotationReady(ready func(result *annotator_dto.ProjectAnnotationResult)) GenerateProjectOption
 func WithCompileMemoBytes(limit int64) PKScriptCompilerOption
 func WithDistSandbox(sandbox safedisk.Sandbox) GeneratorServiceOption

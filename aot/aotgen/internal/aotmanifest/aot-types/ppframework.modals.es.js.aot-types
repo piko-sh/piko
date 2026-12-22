@@ -1,0 +1,8 @@
+#piko.aot-types/1
+fn 90 1 162 2 aaa
+use 90 1 on ModalHooks
+lit 90 1 0 ModalBehaviour
+fn 112 18 118 4 aaab
+type ModalHookPayload modalId:v
+type ModalHooks on:v
+type ModalBehaviour destroy:v

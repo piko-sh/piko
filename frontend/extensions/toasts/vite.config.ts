@@ -21,11 +21,13 @@ import terser from '@rollup/plugin-terser';
 import { READABLE_OUTPUT_OPTIONS } from '../../core/vite-readable-output.ts';
 import { compression } from 'vite-plugin-compression2';
 import sriPlugin from '../../core/vite-plugin-sri.ts';
+import sourceMapPlugin from '../../core/vite-plugin-source-map.ts';
 import * as path from 'path';
 
 export default defineConfig({
   plugins: [
     sriPlugin(),
+    sourceMapPlugin(),
     compression({
       include: /\.(js|mjs)$/,
       threshold: 512,

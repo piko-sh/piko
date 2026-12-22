@@ -150,7 +150,7 @@ type Container struct {
 // Returns *Container which is the configured dependency injection container.
 func NewContainer(opts ...Option) *Container {
 	c := &Container{}
-	c.containerLifecycle = newContainerLifecycle()
+	c.metadataCacheProvider = defaultMetadataCacheProvider
 	c.emissionTargets = generator_dto.DefaultProductionEmissionSettings().Targets
 	c.csrfSecretKeyProvider = func() []byte {
 		return resolveCSRFSecret(c.GetAppContext(), deref(c.serverConfig.CSRFSecret, ""))
@@ -497,7 +497,7 @@ func (c *Container) GetProfilingConfig() *profiler.Config {
 //
 // Returns string which is empty when profiling is disabled or the server failed to start.
 func (c *Container) GetProfilingAddress() string {
-	return c.profilingServer.Address()
+	return c.profilingServer.Load().Address()
 }
 
 // SetProfilingConfig stores the pprof server configuration. This is called by
@@ -663,7 +663,7 @@ func (c *Container) StartProfilingServer() {
 	server.SetErrorHandler(func(err error) {
 		l.Error(ctx, "Profiling server error", logger_domain.Error(err))
 	})
-	c.profilingServer = server
+	c.profilingServer.Store(server)
 	addr := server.Address()
 
 	shutdown.Register(c.GetAppContext(), "ProfilingServer", func(ctx context.Context) error {

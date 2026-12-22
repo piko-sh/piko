@@ -20,6 +20,7 @@ package browser_provider_chromedp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -36,6 +37,15 @@ import (
 const (
 	// errElementNotFoundFormat is the format string for element-not-found errors.
 	errElementNotFoundFormat = "element not found: %s"
+)
+
+var (
+	// errTabContextEnded reports that a wait stopped because its browser tab was closed or
+	// its context was cancelled.
+	errTabContextEnded = errors.New("browser tab context ended")
+
+	// errPartialNotFound reports that no element on the page carries the partial's name.
+	errPartialNotFound = errors.New("partial not found")
 )
 
 // ActionContext holds the context needed for browser action execution.
@@ -716,7 +726,7 @@ func TriggerPartialReload(ctx *ActionContext, partialName string, data map[strin
 			return fmt.Errorf("marshalling preserveAttrs: %w", err)
 		}
 		jsCall = scripts.MustExecute("partial_reload_with_options.js.tmpl", map[string]any{
-			"PartialName":       partialName,
+			tmplKeyPartialName:  partialName,
 			"DataJSON":          dataJSON,
 			"ModeJSON":          string(modeJSON),
 			"OwnedAttrsJSON":    string(ownedJSON),
@@ -724,12 +734,12 @@ func TriggerPartialReload(ctx *ActionContext, partialName string, data map[strin
 		})
 	} else {
 		jsCall = scripts.MustExecute("partial_reload.js.tmpl", map[string]any{
-			"PartialName": partialName,
-			"DataJSON":    dataJSON,
+			tmplKeyPartialName: partialName,
+			"DataJSON":         dataJSON,
 		})
 	}
 
-	err := chromedp.Run(ctx.Ctx, chromedp.Evaluate(jsCall, nil))
+	err := runPikoScript(ctx, "TriggerPartialReload", jsCall, nil)
 	if err != nil {
 		return fmt.Errorf("triggering partial reload: %w", err)
 	}
@@ -755,7 +765,7 @@ func TriggerBusEvent(ctx *ActionContext, eventName string, detail map[string]any
 		tmplKeyDetailJSON: string(detailJSON),
 	})
 
-	err = chromedp.Run(ctx.Ctx, chromedp.Evaluate(jsCall, nil))
+	err = runPikoScript(ctx, "TriggerBusEvent", jsCall, nil)
 	if err != nil {
 		return fmt.Errorf("triggering bus event: %w", err)
 	}
@@ -812,27 +822,38 @@ func AwaitPromise(p *runtime.EvaluateParams) *runtime.EvaluateParams {
 // Takes partialName (string) which identifies the partial to wait for.
 // Takes timeout (time.Duration) which sets the maximum wait time.
 //
-// Returns error when the timeout is reached before the partial finishes loading.
+// Returns error when the timeout is reached before the partial finishes loading,
+// wrapping errPartialNotFound when no element carried the partial's name at the last
+// check, or the last evaluation error when the check kept failing.
 func WaitForPartialReload(ctx *ActionContext, partialName string, timeout time.Duration) error {
-	selector := fmt.Sprintf("[data-partial=%q]", partialName)
-
 	deadline := time.Now().Add(timeout)
 	ticker := time.NewTicker(DefaultPollingInterval)
 	defer ticker.Stop()
 
-	for {
-		js := scripts.MustExecute("check_partial_not_loading.js.tmpl", map[string]any{
-			tmplKeySelector: selector,
-		})
+	js := scripts.MustExecute("check_partial_not_loading.js.tmpl", map[string]any{
+		tmplKeyPartialName: partialName,
+	})
 
-		var notLoading bool
+	var lastErr error
+	for {
+		var notLoading *bool
 		err := chromedp.Run(ctx.Ctx, chromedp.Evaluate(js, &notLoading))
-		if err == nil && notLoading {
+		switch {
+		case err != nil:
+			lastErr = err
+		case notLoading == nil:
+			lastErr = fmt.Errorf("%w: %q", errPartialNotFound, partialName)
+		case *notLoading:
 			return nil
+		default:
+			lastErr = nil
 		}
 
 		if time.Now().After(deadline) {
-			return fmt.Errorf("timed out waiting for partial '%s' to finish loading", partialName)
+			if lastErr != nil {
+				return fmt.Errorf("timed out after %v waiting for partial %q to finish loading: %w", timeout, partialName, lastErr)
+			}
+			return fmt.Errorf("timed out after %v waiting for partial %q to finish loading", timeout, partialName)
 		}
 
 		if err := waitForTick(ctx.Ctx, ticker); err != nil {
@@ -865,15 +886,22 @@ func WaitForNotVisible(ctx *ActionContext, selector string, timeout time.Duratio
 	ticker := time.NewTicker(DefaultPollingInterval)
 	defer ticker.Stop()
 
+	var lastErr error
 	for {
 		visible, err := IsElementVisible(ctx.Ctx, selector)
+		if endedErr := tabContextEndedError(ctx.Ctx); endedErr != nil {
+			return fmt.Errorf("waiting for %q to become hidden: %w", selector, endedErr)
+		}
 		if err == nil && !visible {
 			return nil
 		}
+		if err != nil {
+			lastErr = err
+		}
 
 		if time.Now().After(deadline) {
-			if err != nil {
-				return fmt.Errorf("timed out waiting for '%s' to become hidden after %v: %w", selector, timeout, err)
+			if lastErr != nil {
+				return fmt.Errorf("timed out waiting for '%s' to become hidden after %v: %w", selector, timeout, lastErr)
 			}
 			return fmt.Errorf("timed out waiting for '%s' to become hidden after %v", selector, timeout)
 		}
@@ -945,8 +973,8 @@ func WaitForNotPresent(ctx *ActionContext, selector string, timeout time.Duratio
 	var lookupErr error
 	for {
 		count, err := countElements(ctx.Ctx, selector)
-		if ctx.Ctx.Err() != nil {
-			return fmt.Errorf("waiting for %q to be removed from DOM: %w", selector, context.Cause(ctx.Ctx))
+		if endedErr := tabContextEndedError(ctx.Ctx); endedErr != nil {
+			return fmt.Errorf("waiting for %q to be removed from DOM: %w", selector, endedErr)
 		}
 		if err == nil && count == 0 {
 			return nil
@@ -997,14 +1025,16 @@ func submitInShadowDOM(ctx context.Context, selector string) error {
 //
 // Takes ticker (*time.Ticker) which paces the poll loop.
 //
-// Returns error which is the cause of ctx ending, or nil when the ticker fired.
+// Returns error which wraps errTabContextEnded and the cause of ctx ending, so a wait on
+// a closed tab fails straight away instead of polling until its timeout, or nil when the
+// ticker fired.
 func waitForTick(ctx context.Context, ticker *time.Ticker) error {
-	if ctx.Err() != nil {
-		return context.Cause(ctx)
+	if endedErr := tabContextEndedError(ctx); endedErr != nil {
+		return endedErr
 	}
 	select {
 	case <-ctx.Done():
-		return context.Cause(ctx)
+		return tabContextEndedError(ctx)
 	case <-ticker.C:
 		return nil
 	}
@@ -1075,4 +1105,34 @@ func waitForBoolCondition(
 			return fmt.Errorf("waiting for %q to be %s: %w", selector, conditionDesc, err)
 		}
 	}
+}
+
+// tabContextEndedError reports whether the tab's context has ended.
+//
+// Returns error which wraps errTabContextEnded and the context's cause when the context
+// has ended, or nil while it is still live.
+func tabContextEndedError(ctx context.Context) error {
+	if ctx.Err() == nil {
+		return nil
+	}
+	return fmt.Errorf("%w: %w", errTabContextEnded, context.Cause(ctx))
+}
+
+// runPikoScript evaluates a Piko framework script and waits for its promise. The wait is
+// bounded by DefaultActionTimeout, so a stalled request fails the step instead of blocking
+// it.
+//
+// Takes ctx (*ActionContext) which provides the browser context.
+// Takes actionName (string) which names the action in the timeout error.
+// Takes js (string) which is the script to evaluate.
+// Takes result (any) which receives the value, or nil to discard it.
+// Takes opts (...chromedp.EvaluateOption) which adjust the evaluation.
+//
+// Returns error when the script throws, its promise rejects, or the wait times out.
+func runPikoScript(ctx *ActionContext, actionName, js string, result any, opts ...chromedp.EvaluateOption) error {
+	timedCtx, cancel := context.WithTimeoutCause(ctx.Ctx, DefaultActionTimeout,
+		fmt.Errorf("%s exceeded %s timeout", actionName, DefaultActionTimeout))
+	defer cancel()
+
+	return chromedp.Run(timedCtx, chromedp.Evaluate(js, result, append(opts, AwaitPromise)...))
 }

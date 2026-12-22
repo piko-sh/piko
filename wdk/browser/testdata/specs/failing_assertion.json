@@ -1,0 +1,8 @@
+{
+  "description": "Checks text that the page does not show",
+  "requestURL": "/index.html",
+  "browserSteps": [
+    {"action": "checkAttribute", "selector": "#heading", "attribute": "data-role", "expected": "footer"},
+    {"action": "checkElementCount", "selector": "#list li", "expected": 3}
+  ]
+}

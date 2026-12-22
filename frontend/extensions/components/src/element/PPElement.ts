@@ -16,6 +16,8 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
+import {snapshotState, type StateSnapshot} from './services/debugState';
+import {toRaw} from '@/reactivity';
 import {dom, VirtualNode} from '@/vdom';
 import {getBehaviour} from '@/behaviours';
 import type {CustomValidityResult, PropTypeDefinition, SlotChangeCallback, StateContext} from '@/element/types';
@@ -26,6 +28,7 @@ import {
     createBehaviourApplicator,
     createFormAssociation,
     createLifecycleManager,
+    createPageStateService,
     createPropTypeRegistry,
     createRenderScheduler,
     createShadowDOMService,
@@ -33,6 +36,7 @@ import {
     createStateManager,
     type FormAssociation,
     type LifecycleManager,
+    type PageStateService,
     propertyToAttributeName,
     type PropTypeRegistry,
     type RenderScheduler,
@@ -60,6 +64,8 @@ export class PPElement extends HTMLElement {
     private _propTypeRegistry!: PropTypeRegistry;
     /** Manages component state and change tracking. */
     private _stateManager!: StateManager;
+    /** Reads the server's initial-state island, for hydration state parity. */
+    private _pageStateService!: PageStateService;
     /** Handles form-associated custom element internals. */
     private _formAssociation!: FormAssociation;
     /** Applies registered behaviours to the component. */
@@ -144,6 +150,8 @@ export class PPElement extends HTMLElement {
             tagName: this.tagName,
         });
 
+        this._pageStateService = createPageStateService();
+
         this._formAssociation = createFormAssociation({
             host: this,
             formAssociated: constructor.formAssociated,
@@ -166,7 +174,7 @@ export class PPElement extends HTMLElement {
             tagName: this.tagName,
         });
 
-        this._lifecycleManager = createLifecycleManager();
+        this._lifecycleManager = createLifecycleManager(this.localName);
 
         this._attributeSyncService = createAttributeSyncService({
             host: this,
@@ -176,6 +184,7 @@ export class PPElement extends HTMLElement {
         });
 
         this._renderScheduler = createRenderScheduler({
+            componentName: this.localName,
             getShadowRoot: () => this.shadowRoot,
             isConnected: () => this.isConnected,
             isInitialising: () => this._attributeSyncService.isInitialising(),
@@ -260,6 +269,16 @@ export class PPElement extends HTMLElement {
      */
     get effectiveDisabled(): boolean {
         return Boolean(this.state?.disabled) || this._formDisabled;
+    }
+
+    /**
+     * Returns a bounded copy of the component's state for debugging tools.
+     * Getters and toJSON are never run.
+     *
+     * @returns The state snapshot.
+     */
+    [Symbol.for('piko.debug.state')](): StateSnapshot {
+        return snapshotState(toRaw(this._stateManager.getState()));
     }
 
     /** Returns the current component state object. */
@@ -404,6 +423,10 @@ export class PPElement extends HTMLElement {
                     state[propName] = defaults[propName];
                 }
             }
+            // Seed from the server's initial state before the attributes, so an
+            // attribute still wins over a slice value; a component with no
+            // slice, or no island, keeps its defaults.
+            this._pageStateService.applyComponentState(this.tagName.toLowerCase(), state);
         }
 
         this._attributeSyncService.syncAllAttributesToState();

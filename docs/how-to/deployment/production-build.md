@@ -59,6 +59,27 @@ bin/generator all
 | `bin/generator assets` | `piko.GenerateModeAssets` | Asset processing only. |
 | `bin/generator all` | `piko.GenerateModeAll` | Everything. |
 
+To support native builds, import `piko.sh/piko/aot/aotgen` in `cmd/generator` and pass `aotgen.Option()` to the generator's server constructor.
+
+`piko build --native-aot` sets `PIKO_NATIVE_AOT=1` for the generator and verifies that it wrote a fresh `dist/aot/manifest.json`. The CLI compiles both the generator and the server with `go build`, so their release identifiers reflect the same Git revision. Source archives and builds with `GOFLAGS=-buildvcs=false` use `unversioned` unless the application specifies `WithReleaseID`. The manifest identifies the generated JavaScript, its source maps and type sidecars. It also covers the framework bundles copied into `dist/aot/framework`. To request these outputs when running a generator directly, use `PIKO_NATIVE_AOT=1 bin/generator all`.
+
+The manifest schema is `piko.aot/3`. Its build identity contains the application
+release and Piko version. Each entry has a `kind` (`script` or `wasm`) and a
+`media_type`, and names the digest of its exact bytes. A `wasm` entry is a
+WebAssembly module the native build translates to C with wasm2c and links into
+the application. It may name an `abi` C header and an `imports` JSON list
+(`<module>.wasm.h` and `<module>.wasm.imports.json` beside the module, or copies
+under `dist/aot/wasm`), each with its own SHA-256 digest, and `piko build
+--native-aot` checks the module and both sidecars against those digests. The
+`source_map` and `types` fields name optional relative paths with independent
+SHA-256 digests. Entries for served assets include an origin-relative immutable
+URL, a variant and a SHA-384 subresource integrity value. A retained application
+blob can have an immutable URL even after another release takes its logical
+URL. The manifest includes both framework variants. `SSRServer.BuildInfo()`
+returns the assets selected by the running server. A Go consumer can decode
+any manifest version (`piko.aot/1` to `piko.aot/3`) with
+`aot.Decode(reader, aot.Limits{})`; entries of older versions are all scripts.
+
 ## Step 2: Build the server binary
 
 Build a statically linked, stripped, self-contained binary:
@@ -275,6 +296,17 @@ Before the first deploy, work through this list:
 - **Health probe.** Make it reachable by the orchestrator with `piko.WithHealthBindAddress("0.0.0.0")`.
 - **Metrics.** Enable `/metrics` on the health probe server with `piko.WithHealthMetricsEnabled(true)`.
 - **Process manager.** Configure it to restart the binary on failure.
+
+## Upgrades and rolling back
+
+The orchestrator's task store, kept in `.piko/wal/persistence/orchestrator`, uses a new record format from this release. Older releases cannot read it, so after the new release has written one task you cannot roll back to an earlier release with the same task store. The older binary fails to open its task store at start-up. No data is lost or truncated, but its orchestrator does not start.
+
+Before you upgrade, back up `.piko/wal/persistence`. To roll back, do one of these:
+
+- Restore the backup taken before the upgrade, then start the earlier release.
+- Start the earlier release with an empty task store. Pending and scheduled tasks are lost; tasks that the application dispatches again at start-up are recreated.
+
+Rolling forward again to this release, or a later one, always works.
 
 ## Prepare to run more than one instance
 

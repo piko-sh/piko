@@ -139,10 +139,11 @@ func (c *Container) createDefaultEmailService() {
 	}
 
 	if dispatcher != nil {
-		if err := s.RegisterDispatcher(ctx, dispatcher); err != nil {
+		if err := s.RegisterDispatcher(context.WithoutCancel(ctx), dispatcher); err != nil {
 			c.emailErr = fmt.Errorf("failed to register and start email dispatcher: %w", err)
 			return
 		}
+		registerCloseableForShutdown(ctx, "EmailDispatcher", dispatcher)
 	}
 
 	c.emailService = s

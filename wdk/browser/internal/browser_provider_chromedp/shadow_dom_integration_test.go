@@ -24,6 +24,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"piko.sh/safedisk"
 )
 
@@ -55,26 +58,14 @@ func TestClickInShadowDOM(t *testing.T) {
 		t.Run("click button in shadow DOM", func(t *testing.T) {
 
 			err := Click(ctx, "#host >>> #shadow-btn")
-			if err != nil {
-				t.Fatalf("Click() error = %v", err)
-			}
+			require.NoError(t, err)
 
-			time.Sleep(100 * time.Millisecond)
-
-			text, err := GetElementText(page.Ctx(), "#result")
-			if err != nil {
-				t.Fatalf("GetElementText() error = %v", err)
-			}
-			if text != "clicked" {
-				t.Errorf("expected 'clicked', got %q", text)
-			}
+			assert.NoError(t, CheckText(newActionContext(page), "#result", "clicked"))
 		})
 
 		t.Run("click nonexistent element in shadow DOM", func(t *testing.T) {
 			err := Click(ctx, "#host >>> #nonexistent")
-			if err == nil {
-				t.Error("expected error for nonexistent element")
-			}
+			assert.Error(t, err, "expected error for nonexistent element")
 		})
 	})
 }
@@ -89,26 +80,14 @@ func TestDoubleClickInShadowDOM(t *testing.T) {
 
 		t.Run("double-click button in shadow DOM", func(t *testing.T) {
 			err := DoubleClick(ctx, "#host >>> #shadow-dblclick-btn")
-			if err != nil {
-				t.Fatalf("DoubleClick() error = %v", err)
-			}
+			require.NoError(t, err)
 
-			time.Sleep(100 * time.Millisecond)
-
-			text, err := GetElementText(page.Ctx(), "#result")
-			if err != nil {
-				t.Fatalf("GetElementText() error = %v", err)
-			}
-			if text != "double-clicked" {
-				t.Errorf("expected 'double-clicked', got %q", text)
-			}
+			assert.NoError(t, CheckText(newActionContext(page), "#result", "double-clicked"))
 		})
 
 		t.Run("double-click nonexistent element", func(t *testing.T) {
 			err := DoubleClick(ctx, "#host >>> #nonexistent")
-			if err == nil {
-				t.Error("expected error for nonexistent element")
-			}
+			assert.Error(t, err, "expected error for nonexistent element")
 		})
 	})
 }
@@ -123,26 +102,14 @@ func TestRightClickInShadowDOM(t *testing.T) {
 
 		t.Run("right-click button in shadow DOM", func(t *testing.T) {
 			err := RightClick(ctx, "#host >>> #shadow-rightclick-btn")
-			if err != nil {
-				t.Fatalf("RightClick() error = %v", err)
-			}
+			require.NoError(t, err)
 
-			time.Sleep(100 * time.Millisecond)
-
-			text, err := GetElementText(page.Ctx(), "#result")
-			if err != nil {
-				t.Fatalf("GetElementText() error = %v", err)
-			}
-			if text != "right-clicked" {
-				t.Errorf("expected 'right-clicked', got %q", text)
-			}
+			assert.NoError(t, CheckText(newActionContext(page), "#result", "right-clicked"))
 		})
 
 		t.Run("right-click nonexistent element", func(t *testing.T) {
 			err := RightClick(ctx, "#host >>> #nonexistent")
-			if err == nil {
-				t.Error("expected error for nonexistent element")
-			}
+			assert.Error(t, err, "expected error for nonexistent element")
 		})
 	})
 }
@@ -157,26 +124,14 @@ func TestHoverInShadowDOM(t *testing.T) {
 
 		t.Run("hover over element in shadow DOM", func(t *testing.T) {
 			err := Hover(ctx, "#host >>> #shadow-hover-target")
-			if err != nil {
-				t.Fatalf("Hover() error = %v", err)
-			}
+			require.NoError(t, err)
 
-			time.Sleep(100 * time.Millisecond)
-
-			text, err := GetElementText(page.Ctx(), "#result")
-			if err != nil {
-				t.Fatalf("GetElementText() error = %v", err)
-			}
-			if text != "hovered" {
-				t.Errorf("expected 'hovered', got %q", text)
-			}
+			assert.NoError(t, CheckText(newActionContext(page), "#result", "hovered"))
 		})
 
 		t.Run("hover nonexistent element", func(t *testing.T) {
 			err := Hover(ctx, "#host >>> #nonexistent")
-			if err == nil {
-				t.Error("expected error for nonexistent element")
-			}
+			assert.Error(t, err, "expected error for nonexistent element")
 		})
 	})
 }
@@ -191,26 +146,14 @@ func TestFillInShadowDOM(t *testing.T) {
 
 		t.Run("fill input in shadow DOM", func(t *testing.T) {
 			err := Fill(ctx, "#host >>> #shadow-input", "test value")
-			if err != nil {
-				t.Fatalf("Fill() error = %v", err)
-			}
+			require.NoError(t, err)
 
-			time.Sleep(100 * time.Millisecond)
-
-			text, err := GetElementText(page.Ctx(), "#result")
-			if err != nil {
-				t.Fatalf("GetElementText() error = %v", err)
-			}
-			if text != "input:test value" {
-				t.Errorf("expected 'input:test value', got %q", text)
-			}
+			assert.NoError(t, CheckText(newActionContext(page), "#result", "input:test value"))
 		})
 
 		t.Run("fill nonexistent element", func(t *testing.T) {
 			err := Fill(ctx, "#host >>> #nonexistent", "value")
-			if err == nil {
-				t.Error("expected error for nonexistent element")
-			}
+			assert.Error(t, err, "expected error for nonexistent element")
 		})
 	})
 }
@@ -226,33 +169,19 @@ func TestClearInShadowDOM(t *testing.T) {
 		t.Run("clear input in shadow DOM", func(t *testing.T) {
 
 			err := Fill(ctx, "#host >>> #shadow-input", "initial value")
-			if err != nil {
-				t.Fatalf("Fill() error = %v", err)
-			}
+			require.NoError(t, err)
 
 			time.Sleep(100 * time.Millisecond)
 
 			err = Clear(ctx, "#host >>> #shadow-input")
-			if err != nil {
-				t.Fatalf("Clear() error = %v", err)
-			}
+			require.NoError(t, err)
 
-			time.Sleep(100 * time.Millisecond)
-
-			text, err := GetElementText(page.Ctx(), "#result")
-			if err != nil {
-				t.Fatalf("GetElementText() error = %v", err)
-			}
-			if text != "input:" {
-				t.Errorf("expected 'input:', got %q", text)
-			}
+			assert.NoError(t, CheckText(newActionContext(page), "#result", "input:"))
 		})
 
 		t.Run("clear nonexistent element", func(t *testing.T) {
 			err := Clear(ctx, "#host >>> #nonexistent")
-			if err == nil {
-				t.Error("expected error for nonexistent element")
-			}
+			assert.Error(t, err, "expected error for nonexistent element")
 		})
 	})
 }
@@ -267,35 +196,21 @@ func TestCheckInShadowDOM(t *testing.T) {
 
 		t.Run("check checkbox in shadow DOM", func(t *testing.T) {
 			err := Check(ctx, "#host >>> #shadow-checkbox")
-			if err != nil {
-				t.Fatalf("Check() error = %v", err)
-			}
+			require.NoError(t, err)
 
-			time.Sleep(100 * time.Millisecond)
-
-			text, err := GetElementText(page.Ctx(), "#result")
-			if err != nil {
-				t.Fatalf("GetElementText() error = %v", err)
-			}
-			if text != "checkbox:true" {
-				t.Errorf("expected 'checkbox:true', got %q", text)
-			}
+			assert.NoError(t, CheckText(newActionContext(page), "#result", "checkbox:true"))
 		})
 
 		t.Run("check already checked checkbox", func(t *testing.T) {
 
 			err := Check(ctx, "#host >>> #shadow-checkbox-checked")
-			if err != nil {
-				t.Fatalf("Check() error = %v", err)
-			}
+			require.NoError(t, err)
 
 		})
 
 		t.Run("check nonexistent element", func(t *testing.T) {
 			err := Check(ctx, "#host >>> #nonexistent")
-			if err == nil {
-				t.Error("expected error for nonexistent element")
-			}
+			assert.Error(t, err, "expected error for nonexistent element")
 		})
 	})
 }
@@ -310,34 +225,20 @@ func TestUncheckInShadowDOM(t *testing.T) {
 
 		t.Run("uncheck checkbox in shadow DOM", func(t *testing.T) {
 			err := Uncheck(ctx, "#host >>> #shadow-checkbox-checked")
-			if err != nil {
-				t.Fatalf("Uncheck() error = %v", err)
-			}
+			require.NoError(t, err)
 
-			time.Sleep(100 * time.Millisecond)
-
-			text, err := GetElementText(page.Ctx(), "#result")
-			if err != nil {
-				t.Fatalf("GetElementText() error = %v", err)
-			}
-			if text != "checkbox-checked:false" {
-				t.Errorf("expected 'checkbox-checked:false', got %q", text)
-			}
+			assert.NoError(t, CheckText(newActionContext(page), "#result", "checkbox-checked:false"))
 		})
 
 		t.Run("uncheck already unchecked checkbox", func(t *testing.T) {
 			err := Uncheck(ctx, "#host >>> #shadow-checkbox")
-			if err != nil {
-				t.Fatalf("Uncheck() error = %v", err)
-			}
+			require.NoError(t, err)
 
 		})
 
 		t.Run("uncheck nonexistent element", func(t *testing.T) {
 			err := Uncheck(ctx, "#host >>> #nonexistent")
-			if err == nil {
-				t.Error("expected error for nonexistent element")
-			}
+			assert.Error(t, err, "expected error for nonexistent element")
 		})
 	})
 }
@@ -352,26 +253,14 @@ func TestFocusInShadowDOM(t *testing.T) {
 
 		t.Run("focus input in shadow DOM", func(t *testing.T) {
 			err := Focus(ctx, "#host >>> #shadow-focus-input")
-			if err != nil {
-				t.Fatalf("Focus() error = %v", err)
-			}
+			require.NoError(t, err)
 
-			time.Sleep(100 * time.Millisecond)
-
-			text, err := GetElementText(page.Ctx(), "#result")
-			if err != nil {
-				t.Fatalf("GetElementText() error = %v", err)
-			}
-			if text != "focused" {
-				t.Errorf("expected 'focused', got %q", text)
-			}
+			assert.NoError(t, CheckText(newActionContext(page), "#result", "focused"))
 		})
 
 		t.Run("focus nonexistent element", func(t *testing.T) {
 			err := Focus(ctx, "#host >>> #nonexistent")
-			if err == nil {
-				t.Error("expected error for nonexistent element")
-			}
+			assert.Error(t, err, "expected error for nonexistent element")
 		})
 	})
 }
@@ -387,33 +276,19 @@ func TestBlurInShadowDOM(t *testing.T) {
 		t.Run("blur input in shadow DOM", func(t *testing.T) {
 
 			err := Focus(ctx, "#host >>> #shadow-focus-input")
-			if err != nil {
-				t.Fatalf("Focus() error = %v", err)
-			}
+			require.NoError(t, err)
 
 			time.Sleep(100 * time.Millisecond)
 
 			err = Blur(ctx, "#host >>> #shadow-focus-input")
-			if err != nil {
-				t.Fatalf("Blur() error = %v", err)
-			}
+			require.NoError(t, err)
 
-			time.Sleep(100 * time.Millisecond)
-
-			text, err := GetElementText(page.Ctx(), "#result")
-			if err != nil {
-				t.Fatalf("GetElementText() error = %v", err)
-			}
-			if text != "blurred" {
-				t.Errorf("expected 'blurred', got %q", text)
-			}
+			assert.NoError(t, CheckText(newActionContext(page), "#result", "blurred"))
 		})
 
 		t.Run("blur nonexistent element", func(t *testing.T) {
 			err := Blur(ctx, "#host >>> #nonexistent")
-			if err == nil {
-				t.Error("expected error for nonexistent element")
-			}
+			assert.Error(t, err, "expected error for nonexistent element")
 		})
 	})
 }
@@ -429,17 +304,13 @@ func TestSubmitInShadowDOM(t *testing.T) {
 		t.Run("submit form in shadow DOM succeeds", func(t *testing.T) {
 
 			err := Submit(ctx, "#host >>> #shadow-form")
-			if err != nil {
-				t.Fatalf("Submit() error = %v", err)
-			}
+			require.NoError(t, err)
 
 		})
 
 		t.Run("submit nonexistent form", func(t *testing.T) {
 			err := Submit(ctx, "#host >>> #nonexistent")
-			if err == nil {
-				t.Error("expected error for nonexistent element")
-			}
+			assert.Error(t, err, "expected error for nonexistent element")
 		})
 	})
 }
@@ -454,23 +325,17 @@ func TestShadowDOMWithInvalidHost(t *testing.T) {
 
 		t.Run("click with invalid host", func(t *testing.T) {
 			err := Click(ctx, "#invalid-host >>> #shadow-btn")
-			if err == nil {
-				t.Error("expected error for invalid host")
-			}
+			assert.Error(t, err, "expected error for invalid host")
 		})
 
 		t.Run("fill with invalid host", func(t *testing.T) {
 			err := Fill(ctx, "#invalid-host >>> #shadow-input", "test")
-			if err == nil {
-				t.Error("expected error for invalid host")
-			}
+			assert.Error(t, err, "expected error for invalid host")
 		})
 
 		t.Run("hover with invalid host", func(t *testing.T) {
 			err := Hover(ctx, "#invalid-host >>> #shadow-hover-target")
-			if err == nil {
-				t.Error("expected error for invalid host")
-			}
+			assert.Error(t, err, "expected error for invalid host")
 		})
 	})
 }
@@ -482,24 +347,15 @@ func TestGetElementTextInShadowDOM(t *testing.T) {
 
 	withTestPage(t, server.URL, func(t *testing.T, page *PageHelper) {
 		t.Run("get text from shadow DOM", func(t *testing.T) {
-			text, err := GetElementText(page.Ctx(), "#host >>> #inner")
-			if err != nil {
-				t.Fatalf("GetElementText() error = %v", err)
-			}
-			if text != "Shadow Content" {
-				t.Errorf("expected 'Shadow Content', got %q", text)
-			}
+			text := eventuallyElementText(t, page, "#host >>> #inner")
+			assert.Equal(t, "Shadow Content", text)
 		})
 
 		t.Run("get text from nonexistent element", func(t *testing.T) {
 			text, err := GetElementText(page.Ctx(), "#host >>> #nonexistent")
 
-			if err != nil {
-				t.Fatalf("GetElementText() error = %v", err)
-			}
-			if text != "" {
-				t.Errorf("expected empty string, got %q", text)
-			}
+			require.NoError(t, err)
+			assert.Equal(t, "", text)
 		})
 	})
 }
@@ -512,35 +368,21 @@ func TestGetElementAttributeInShadowDOM(t *testing.T) {
 	withTestPage(t, server.URL, func(t *testing.T, page *PageHelper) {
 		t.Run("get existing attribute", func(t *testing.T) {
 			attr, err := GetElementAttribute(page.Ctx(), "#host >>> #inner", "id")
-			if err != nil {
-				t.Fatalf("GetElementAttribute() error = %v", err)
-			}
-			if attr == nil {
-				t.Fatal("expected attribute to exist")
-			}
-			if *attr != "inner" {
-				t.Errorf("expected 'inner', got %q", *attr)
-			}
+			require.NoError(t, err)
+			require.NotNil(t, attr, "expected attribute to exist")
+			assert.Equal(t, "inner", *attr)
 		})
 
 		t.Run("get nonexistent attribute", func(t *testing.T) {
 			attr, err := GetElementAttribute(page.Ctx(), "#host >>> #inner", "nonexistent")
-			if err != nil {
-				t.Fatalf("GetElementAttribute() error = %v", err)
-			}
-			if attr != nil {
-				t.Errorf("expected nil for nonexistent attribute, got %q", *attr)
-			}
+			require.NoError(t, err)
+			assert.Nil(t, attr)
 		})
 
 		t.Run("get attribute from nonexistent element", func(t *testing.T) {
 			attr, err := GetElementAttribute(page.Ctx(), "#host >>> #nonexistent", "id")
-			if err != nil {
-				t.Fatalf("GetElementAttribute() error = %v", err)
-			}
-			if attr != nil {
-				t.Errorf("expected nil, got %q", *attr)
-			}
+			require.NoError(t, err)
+			assert.Nil(t, attr)
 		})
 	})
 }
@@ -553,26 +395,16 @@ func TestGetElementHTMLInShadowDOM(t *testing.T) {
 	withTestPage(t, server.URL, func(t *testing.T, page *PageHelper) {
 		t.Run("get HTML from shadow DOM", func(t *testing.T) {
 			html, err := GetElementHTML(page.Ctx(), "#host >>> #inner")
-			if err != nil {
-				t.Fatalf("GetElementHTML() error = %v", err)
-			}
-			if html == "" {
-				t.Error("expected non-empty HTML")
-			}
+			require.NoError(t, err)
+			assert.NotEmpty(t, html, "expected non-empty HTML")
 
-			if !containsString(html, "Shadow Content") {
-				t.Errorf("HTML should contain 'Shadow Content', got %q", html)
-			}
+			assert.Contains(t, html, "Shadow Content")
 		})
 
 		t.Run("get HTML from nonexistent element", func(t *testing.T) {
 			html, err := GetElementHTML(page.Ctx(), "#host >>> #nonexistent")
-			if err != nil {
-				t.Fatalf("GetElementHTML() error = %v", err)
-			}
-			if html != "" {
-				t.Errorf("expected empty string, got %q", html)
-			}
+			require.NoError(t, err)
+			assert.Equal(t, "", html)
 		})
 	})
 }
@@ -588,29 +420,17 @@ func TestGetElementValueInShadowDOM(t *testing.T) {
 		t.Run("get value after fill", func(t *testing.T) {
 
 			err := Fill(ctx, "#host >>> #shadow-input", "test value")
-			if err != nil {
-				t.Fatalf("Fill() error = %v", err)
-			}
+			require.NoError(t, err)
 
 			time.Sleep(100 * time.Millisecond)
 
-			value, err := GetElementValue(page.Ctx(), "#host >>> #shadow-input")
-			if err != nil {
-				t.Fatalf("GetElementValue() error = %v", err)
-			}
-			if value != "test value" {
-				t.Errorf("expected 'test value', got %q", value)
-			}
+			value := eventuallyElementValue(t, page, "#host >>> #shadow-input")
+			assert.Equal(t, "test value", value)
 		})
 
 		t.Run("get value from nonexistent element", func(t *testing.T) {
-			value, err := GetElementValue(page.Ctx(), "#host >>> #nonexistent")
-			if err != nil {
-				t.Fatalf("GetElementValue() error = %v", err)
-			}
-			if value != "" {
-				t.Errorf("expected empty string, got %q", value)
-			}
+			value := eventuallyElementValue(t, page, "#host >>> #nonexistent")
+			assert.Equal(t, "", value)
 		})
 	})
 }
@@ -623,22 +443,14 @@ func TestIsElementVisibleInShadowDOM(t *testing.T) {
 	withTestPage(t, server.URL, func(t *testing.T, page *PageHelper) {
 		t.Run("visible element", func(t *testing.T) {
 			visible, err := IsElementVisible(page.Ctx(), "#host >>> #inner")
-			if err != nil {
-				t.Fatalf("IsElementVisible() error = %v", err)
-			}
-			if !visible {
-				t.Error("expected element to be visible")
-			}
+			require.NoError(t, err)
+			assert.True(t, visible, "expected element to be visible")
 		})
 
 		t.Run("nonexistent element", func(t *testing.T) {
 			visible, err := IsElementVisible(page.Ctx(), "#host >>> #nonexistent")
-			if err != nil {
-				t.Fatalf("IsElementVisible() error = %v", err)
-			}
-			if visible {
-				t.Error("expected nonexistent element to not be visible")
-			}
+			require.NoError(t, err)
+			assert.False(t, visible, "expected nonexistent element to not be visible")
 		})
 	})
 }
@@ -651,29 +463,19 @@ func TestIsElementCheckedInShadowDOM(t *testing.T) {
 	withTestPage(t, server.URL, func(t *testing.T, page *PageHelper) {
 		t.Run("unchecked checkbox", func(t *testing.T) {
 			checked, err := IsElementChecked(page.Ctx(), "#host >>> #shadow-checkbox")
-			if err != nil {
-				t.Fatalf("IsElementChecked() error = %v", err)
-			}
-			if checked {
-				t.Error("expected checkbox to be unchecked")
-			}
+			require.NoError(t, err)
+			assert.False(t, checked, "expected checkbox to be unchecked")
 		})
 
 		t.Run("checked checkbox", func(t *testing.T) {
 			checked, err := IsElementChecked(page.Ctx(), "#host >>> #shadow-checkbox-checked")
-			if err != nil {
-				t.Fatalf("IsElementChecked() error = %v", err)
-			}
-			if !checked {
-				t.Error("expected checkbox to be checked")
-			}
+			require.NoError(t, err)
+			assert.True(t, checked, "expected checkbox to be checked")
 		})
 
 		t.Run("nonexistent element returns error", func(t *testing.T) {
 			_, err := IsElementChecked(page.Ctx(), "#host >>> #nonexistent")
-			if err == nil {
-				t.Error("expected error for nonexistent element")
-			}
+			assert.Error(t, err, "expected error for nonexistent element")
 		})
 	})
 }
@@ -686,19 +488,13 @@ func TestIsElementEnabledInShadowDOM(t *testing.T) {
 	withTestPage(t, server.URL, func(t *testing.T, page *PageHelper) {
 		t.Run("enabled element", func(t *testing.T) {
 			enabled, err := IsElementEnabled(page.Ctx(), "#host >>> #shadow-input")
-			if err != nil {
-				t.Fatalf("IsElementEnabled() error = %v", err)
-			}
-			if !enabled {
-				t.Error("expected element to be enabled")
-			}
+			require.NoError(t, err)
+			assert.True(t, enabled, "expected element to be enabled")
 		})
 
 		t.Run("nonexistent element returns error", func(t *testing.T) {
 			_, err := IsElementEnabled(page.Ctx(), "#host >>> #nonexistent")
-			if err == nil {
-				t.Error("expected error for nonexistent element")
-			}
+			assert.Error(t, err, "expected error for nonexistent element")
 		})
 	})
 }
@@ -711,17 +507,13 @@ func TestScrollIntoViewInShadowDOM(t *testing.T) {
 	withTestPage(t, server.URL, func(t *testing.T, page *PageHelper) {
 		t.Run("scroll to shadow element", func(t *testing.T) {
 			err := ScrollIntoView(page.Ctx(), "#host >>> #inner")
-			if err != nil {
-				t.Fatalf("ScrollIntoView() error = %v", err)
-			}
+			require.NoError(t, err)
 
 		})
 
 		t.Run("scroll to nonexistent element", func(t *testing.T) {
 			err := ScrollIntoView(page.Ctx(), "#host >>> #nonexistent")
-			if err == nil {
-				t.Error("expected error for nonexistent element")
-			}
+			assert.Error(t, err, "expected error for nonexistent element")
 		})
 	})
 }
@@ -734,19 +526,13 @@ func TestGetAllAttributesInShadowDOM(t *testing.T) {
 	withTestPage(t, server.URL, func(t *testing.T, page *PageHelper) {
 		t.Run("get all attributes", func(t *testing.T) {
 			attrs, err := GetAllAttributes(page.Ctx(), "#host >>> #inner")
-			if err != nil {
-				t.Fatalf("GetAllAttributes() error = %v", err)
-			}
-			if attrs["id"] != "inner" {
-				t.Errorf("expected id='inner', got %q", attrs["id"])
-			}
+			require.NoError(t, err)
+			assert.Equal(t, "inner", attrs["id"])
 		})
 
 		t.Run("nonexistent element returns error", func(t *testing.T) {
 			_, err := GetAllAttributes(page.Ctx(), "#host >>> #nonexistent")
-			if err == nil {
-				t.Error("expected error for nonexistent element")
-			}
+			assert.Error(t, err, "expected error for nonexistent element")
 		})
 	})
 }
@@ -759,24 +545,17 @@ func TestSetElementAttributeInShadowDOM(t *testing.T) {
 	withTestPage(t, server.URL, func(t *testing.T, page *PageHelper) {
 		t.Run("set attribute", func(t *testing.T) {
 			err := SetElementAttribute(page.Ctx(), "#host >>> #inner", "data-test", "test-value")
-			if err != nil {
-				t.Fatalf("SetElementAttribute() error = %v", err)
-			}
+			require.NoError(t, err)
 
 			attr, err := GetElementAttribute(page.Ctx(), "#host >>> #inner", "data-test")
-			if err != nil {
-				t.Fatalf("GetElementAttribute() error = %v", err)
-			}
-			if attr == nil || *attr != "test-value" {
-				t.Error("expected attribute to be set")
-			}
+			require.NoError(t, err)
+			require.NotNil(t, attr, "expected attribute to be set")
+			assert.Equal(t, "test-value", *attr)
 		})
 
 		t.Run("set attribute on nonexistent element", func(t *testing.T) {
 			err := SetElementAttribute(page.Ctx(), "#host >>> #nonexistent", "data-test", "value")
-			if err == nil {
-				t.Error("expected error for nonexistent element")
-			}
+			assert.Error(t, err, "expected error for nonexistent element")
 		})
 	})
 }
@@ -790,37 +569,23 @@ func TestRemoveElementAttributeInShadowDOM(t *testing.T) {
 		t.Run("remove attribute", func(t *testing.T) {
 
 			err := SetElementAttribute(page.Ctx(), "#host >>> #inner", "data-remove", "to-remove")
-			if err != nil {
-				t.Fatalf("SetElementAttribute() error = %v", err)
-			}
+			require.NoError(t, err)
 
 			attr, err := GetElementAttribute(page.Ctx(), "#host >>> #inner", "data-remove")
-			if err != nil {
-				t.Fatalf("GetElementAttribute() error = %v", err)
-			}
-			if attr == nil {
-				t.Fatal("expected attribute to exist before removal")
-			}
+			require.NoError(t, err)
+			require.NotNil(t, attr, "expected attribute to exist before removal")
 
 			err = RemoveElementAttribute(page.Ctx(), "#host >>> #inner", "data-remove")
-			if err != nil {
-				t.Fatalf("RemoveElementAttribute() error = %v", err)
-			}
+			require.NoError(t, err)
 
 			attr, err = GetElementAttribute(page.Ctx(), "#host >>> #inner", "data-remove")
-			if err != nil {
-				t.Fatalf("GetElementAttribute() error = %v", err)
-			}
-			if attr != nil {
-				t.Errorf("expected attribute to be removed, got %q", *attr)
-			}
+			require.NoError(t, err)
+			assert.Nil(t, attr)
 		})
 
 		t.Run("remove attribute from nonexistent element", func(t *testing.T) {
 			err := RemoveElementAttribute(page.Ctx(), "#host >>> #nonexistent", "data-test")
-			if err == nil {
-				t.Error("expected error for nonexistent element")
-			}
+			assert.Error(t, err, "expected error for nonexistent element")
 		})
 	})
 }
@@ -833,23 +598,16 @@ func TestGetElementDimensionsInShadowDOM(t *testing.T) {
 	withTestPage(t, server.URL, func(t *testing.T, page *PageHelper) {
 		t.Run("get dimensions", func(t *testing.T) {
 			dims, err := GetElementDimensions(page.Ctx(), "#host >>> #inner")
-			if err != nil {
-				t.Fatalf("GetElementDimensions() error = %v", err)
-			}
-			if dims == nil {
-				t.Fatal("expected dimensions, got nil")
-			}
+			require.NoError(t, err)
+			require.NotNil(t, dims, "expected dimensions, got nil")
 
-			if dims.Width <= 0 || dims.Height <= 0 {
-				t.Errorf("expected positive dimensions, got width=%v height=%v", dims.Width, dims.Height)
-			}
+			assert.Positive(t, dims.Width)
+			assert.Positive(t, dims.Height)
 		})
 
 		t.Run("nonexistent element returns error", func(t *testing.T) {
 			_, err := GetElementDimensions(page.Ctx(), "#host >>> #nonexistent")
-			if err == nil {
-				t.Error("expected error for nonexistent element")
-			}
+			assert.Error(t, err, "expected error for nonexistent element")
 		})
 	})
 }
@@ -862,27 +620,17 @@ func TestEvalOnElementInShadowDOM(t *testing.T) {
 	withTestPage(t, server.URL, func(t *testing.T, page *PageHelper) {
 		t.Run("eval on shadow element", func(t *testing.T) {
 			result, err := EvalOnElement(page.Ctx(), "#host >>> #inner", "function() { return this.tagName; }")
-			if err != nil {
-				t.Fatalf("EvalOnElement() error = %v", err)
-			}
+			require.NoError(t, err)
 			tagName, ok := result.(string)
-			if !ok {
-				t.Fatalf("expected string result, got %T", result)
-			}
-			if tagName != "SPAN" {
-				t.Errorf("expected 'SPAN', got %q", tagName)
-			}
+			require.True(t, ok)
+			assert.Equal(t, "SPAN", tagName)
 		})
 
 		t.Run("eval on nonexistent element returns nil", func(t *testing.T) {
 			result, err := EvalOnElement(page.Ctx(), "#host >>> #nonexistent", "function() { return this.tagName; }")
-			if err != nil {
-				t.Fatalf("EvalOnElement() error = %v", err)
-			}
+			require.NoError(t, err)
 
-			if result != nil {
-				t.Errorf("expected nil for nonexistent element, got %v", result)
-			}
+			assert.Nil(t, result)
 		})
 	})
 }
@@ -896,23 +644,15 @@ func TestFindElementsInShadowDOM(t *testing.T) {
 		t.Run("find elements", func(t *testing.T) {
 
 			nodes, err := FindElements(page.Ctx(), "#host >>> button")
-			if err != nil {
-				t.Fatalf("FindElements() error = %v", err)
-			}
+			require.NoError(t, err)
 
-			if len(nodes) < 4 {
-				t.Errorf("expected at least 4 buttons, got %d", len(nodes))
-			}
+			assert.GreaterOrEqual(t, len(nodes), 4)
 		})
 
 		t.Run("find no elements", func(t *testing.T) {
 			nodes, err := FindElements(page.Ctx(), "#host >>> .nonexistent-class")
-			if err != nil {
-				t.Fatalf("FindElements() error = %v", err)
-			}
-			if len(nodes) != 0 {
-				t.Errorf("expected 0 elements, got %d", len(nodes))
-			}
+			require.NoError(t, err)
+			assert.Len(t, nodes, 0)
 		})
 	})
 }
@@ -942,52 +682,32 @@ func TestClickContenteditableInShadowDOM(t *testing.T) {
 		t.Run("click positions cursor in contenteditable", func(t *testing.T) {
 
 			err := Click(ctx, "#host >>> #editor")
-			if err != nil {
-				t.Fatalf("Click() error = %v", err)
-			}
+			require.NoError(t, err)
 
 			time.Sleep(100 * time.Millisecond)
 
-			text, err := GetElementText(page.Ctx(), "#result")
-			if err != nil {
-				t.Fatalf("GetElementText() error = %v", err)
-			}
+			text := eventuallyElementText(t, page, "#result")
 
-			if text == "" {
-				t.Error("expected cursor position to be reported after click")
-			}
-			if !containsString(text, "cursor:") {
-				t.Errorf("expected cursor position report, got %q", text)
-			}
+			assert.NotEmpty(t, text, "expected cursor position to be reported after click")
+			assert.Contains(t, text, "cursor:")
 		})
 
 		t.Run("type after click inserts at cursor position", func(t *testing.T) {
 
 			err := Click(ctx, "#host >>> #editor")
-			if err != nil {
-				t.Fatalf("Click() error = %v", err)
-			}
+			require.NoError(t, err)
 
 			time.Sleep(100 * time.Millisecond)
 
 			err = Type(ctx, "TEST")
-			if err != nil {
-				t.Fatalf("Type() error = %v", err)
-			}
+			require.NoError(t, err)
 
 			time.Sleep(100 * time.Millisecond)
 
-			text, err := GetElementText(page.Ctx(), "#result")
-			if err != nil {
-				t.Fatalf("GetElementText() error = %v", err)
-			}
+			text := eventuallyElementText(t, page, "#result")
 
-			if !containsString(text, "content:") {
-				t.Errorf("expected content report after typing, got %q", text)
-			}
-			if !containsString(text, "TEST") {
-				t.Errorf("expected 'TEST' to be inserted, got %q", text)
-			}
+			assert.Contains(t, text, "content:")
+			assert.Contains(t, text, "TEST")
 		})
 	})
 }
@@ -1000,32 +720,20 @@ func TestHasShadowRoot(t *testing.T) {
 	withTestPage(t, server.URL, func(t *testing.T, page *PageHelper) {
 		t.Run("element with shadow root", func(t *testing.T) {
 			hasShadow, err := HasShadowRoot(page.Ctx(), "#host")
-			if err != nil {
-				t.Fatalf("HasShadowRoot() error = %v", err)
-			}
-			if !hasShadow {
-				t.Error("expected element to have shadow root")
-			}
+			require.NoError(t, err)
+			assert.True(t, hasShadow, "expected element to have shadow root")
 		})
 
 		t.Run("element without shadow root", func(t *testing.T) {
 			hasShadow, err := HasShadowRoot(page.Ctx(), "#result")
-			if err != nil {
-				t.Fatalf("HasShadowRoot() error = %v", err)
-			}
-			if hasShadow {
-				t.Error("expected element to not have shadow root")
-			}
+			require.NoError(t, err)
+			assert.False(t, hasShadow, "expected element to not have shadow root")
 		})
 
 		t.Run("nonexistent element", func(t *testing.T) {
 			hasShadow, err := HasShadowRoot(page.Ctx(), "#nonexistent")
-			if err != nil {
-				t.Fatalf("HasShadowRoot() error = %v", err)
-			}
-			if hasShadow {
-				t.Error("expected nonexistent element to not have shadow root")
-			}
+			require.NoError(t, err)
+			assert.False(t, hasShadow, "expected nonexistent element to not have shadow root")
 		})
 	})
 }
@@ -1038,33 +746,21 @@ func TestGetShadowRootHTML(t *testing.T) {
 	withTestPage(t, server.URL, func(t *testing.T, page *PageHelper) {
 		t.Run("get shadow root HTML", func(t *testing.T) {
 			html, err := GetShadowRootHTML(page.Ctx(), "#host")
-			if err != nil {
-				t.Fatalf("GetShadowRootHTML() error = %v", err)
-			}
-			if html == "" {
-				t.Error("expected non-empty HTML")
-			}
+			require.NoError(t, err)
+			assert.NotEmpty(t, html, "expected non-empty HTML")
 
-			if !containsString(html, "Shadow Content") {
-				t.Errorf("HTML should contain 'Shadow Content', got %q", html)
-			}
-			if !containsString(html, "shadow-btn") {
-				t.Errorf("HTML should contain 'shadow-btn', got %q", html)
-			}
+			assert.Contains(t, html, "Shadow Content")
+			assert.Contains(t, html, "shadow-btn")
 		})
 
 		t.Run("element without shadow root returns error", func(t *testing.T) {
 			_, err := GetShadowRootHTML(page.Ctx(), "#result")
-			if err == nil {
-				t.Error("expected error for element without shadow root")
-			}
+			assert.Error(t, err, "expected error for element without shadow root")
 		})
 
 		t.Run("nonexistent element returns error", func(t *testing.T) {
 			_, err := GetShadowRootHTML(page.Ctx(), "#nonexistent")
-			if err == nil {
-				t.Error("expected error for nonexistent element")
-			}
+			assert.Error(t, err, "expected error for nonexistent element")
 		})
 	})
 }
@@ -1075,9 +771,7 @@ func TestSetFilesInShadowDOM(t *testing.T) {
 	defer server.Close()
 
 	tmpFile, err := createTempTestFile("test-file.txt", "test content")
-	if err != nil {
-		t.Fatalf("failed to create temp file: %v", err)
-	}
+	require.NoError(t, err)
 	defer func() {
 		_ = tmpFile.Close()
 		_ = removeTempFile(tmpFile.Name())
@@ -1087,34 +781,24 @@ func TestSetFilesInShadowDOM(t *testing.T) {
 		ctx := newActionContext(page)
 
 		srcSandbox, err := safedisk.NewNoOpSandbox(filepath.Dir(tmpFile.Name()), safedisk.ModeReadOnly)
-		if err != nil {
-			t.Fatalf("creating source sandbox: %v", err)
-		}
+		require.NoError(t, err)
 		ctx.SrcSandbox = srcSandbox
 
 		t.Run("set files on file input in shadow DOM", func(t *testing.T) {
 			err := SetFiles(ctx, "#host >>> #file-input", []string{filepath.Base(tmpFile.Name())})
-			if err != nil {
-				t.Fatalf("SetFiles() error = %v", err)
-			}
+			require.NoError(t, err)
 
 			time.Sleep(200 * time.Millisecond)
 
-			fileInfo, err := GetElementText(page.Ctx(), "#host >>> #file-info")
-			if err != nil {
-				t.Fatalf("GetElementText(#file-info) error: %v", err)
-			}
+			fileInfo := eventuallyElementText(t, page, "#host >>> #file-info")
 
-			if fileInfo == "No files" || fileInfo == "" {
-				t.Errorf("expected file info to show filename, got %q", fileInfo)
-			}
+			assert.NotEmpty(t, fileInfo)
+			assert.NotEqual(t, "No files", fileInfo)
 		})
 
 		t.Run("set files on nonexistent element in shadow DOM", func(t *testing.T) {
 			err := SetFiles(ctx, "#host >>> #nonexistent", []string{filepath.Base(tmpFile.Name())})
-			if err == nil {
-				t.Error("expected error for nonexistent element")
-			}
+			assert.Error(t, err, "expected error for nonexistent element")
 		})
 	})
 }
@@ -1128,16 +812,9 @@ func TestClickInShadowDOM_OcclusionReportsFailure(t *testing.T) {
 		ctx := newActionContext(page)
 
 		err := Click(ctx, "#host >>> #covered-btn")
-		if err == nil {
-			t.Fatal("Click() on an occluded shadow element should error, got nil")
-		}
+		require.Error(t, err, "Click() on an occluded shadow element should error, got nil")
 
-		text, err := GetElementText(page.Ctx(), "#result")
-		if err != nil {
-			t.Fatalf("GetElementText() error = %v", err)
-		}
-		if text == "clicked" {
-			t.Error("occluded element should not have received the click")
-		}
+		text := eventuallyElementText(t, page, "#result")
+		assert.NotEqual(t, "clicked", text, "occluded element should not have received the click")
 	})
 }

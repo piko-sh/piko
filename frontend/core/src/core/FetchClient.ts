@@ -16,6 +16,7 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
+import {debugRequest, debugBind, debugTracer} from '../../../shared/utils/debugTrace';
 import {type HTTPOperations, browserHTTPOperations} from '@/core/BrowserAPIs';
 
 /**
@@ -137,6 +138,21 @@ export interface FetchClientDependencies {
 }
 
 /**
+ * Binds the current debug context to the progress callbacks, so work they
+ * trigger is traced to the same cause.
+ *
+ * @param options - The fetch client options.
+ * @returns A copy of the options with bound callbacks.
+ */
+function bindDebugContext(options: FetchClientOptions): FetchClientOptions {
+    return {
+        ...options,
+        onHeadersReceived: options.onHeadersReceived ? debugBind(options.onHeadersReceived) : undefined,
+        onProgress: options.onProgress ? debugBind(options.onProgress) : undefined
+    };
+}
+
+/**
  * Creates a FetchClient instance with optional dependency injection.
  *
  * @param deps - Optional dependencies for testing or customisation.
@@ -155,10 +171,15 @@ export function createFetchClient(deps: FetchClientDependencies = {}): FetchClie
          * @returns A tuple of [success, responseText].
          */
         async get(url: string, options: FetchClientOptions = {}): Promise<FetchResult> {
+            if (debugTracer()) {
+                options = bindDebugContext(options);
+            }
             try {
                 controller = new AbortController();
+                const debugHeaders = debugRequest(url, undefined);
                 const response = await http.fetch(url, {
                     method: 'GET',
+                    ...(debugHeaders ? {headers: debugHeaders} : {}),
                     credentials: 'same-origin',
                     signal: controller.signal
                 });
@@ -198,7 +219,7 @@ export function createFetchClient(deps: FetchClientDependencies = {}): FetchClie
             controller = new AbortController();
             return http.fetch(url, {
                 method: 'POST',
-                headers,
+                headers: debugRequest(url, headers),
                 body,
                 credentials: 'same-origin',
                 signal: controller.signal

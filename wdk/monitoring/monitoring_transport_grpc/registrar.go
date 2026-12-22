@@ -80,6 +80,10 @@ func registerInspectorServices(server *grpc.Server, dependencies monitoring_doma
 		pb.RegisterProviderInfoServiceServer(server, NewProviderInfoService(dependencies.ProviderInfoInspector))
 	}
 
+	if dependencies.GoScriptInspector != nil {
+		pb.RegisterGoScriptInspectorServiceServer(server, NewGoScriptInspectorService(dependencies.GoScriptInspector))
+	}
+
 	if dependencies.ProfilingController != nil {
 		pb.RegisterProfilingServiceServer(server, NewProfilingService(dependencies.ProfilingController))
 	}

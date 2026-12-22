@@ -28,9 +28,14 @@ import (
 
 	cache_provider_mock "piko.sh/piko/internal/cache/cache_adapters/provider_mock"
 	"piko.sh/piko/internal/cache/cache_domain"
+	"piko.sh/piko/internal/crypto/crypto_domain"
 	email_mock "piko.sh/piko/internal/email/email_adapters/provider_mock"
+	"piko.sh/piko/internal/image/image_domain"
+	"piko.sh/piko/internal/llm/llm_domain"
 	"piko.sh/piko/internal/midend/midend_dto"
+	"piko.sh/piko/internal/notification/notification_domain"
 	storage_mock "piko.sh/piko/internal/storage/storage_adapters/provider_mock"
+	"piko.sh/piko/internal/video/video_domain"
 )
 
 func TestValidateProviderConfiguration_NoProvidersNoDefaults(t *testing.T) {
@@ -362,4 +367,102 @@ func TestValidateProviderConfiguration_OptimisationKindsNotDuplicated(t *testing
 		assert.Contains(t, err.Error(), "missing-email")
 		assert.Equal(t, 1, strings.Count(err.Error(), "bogus_pass"), "error text must not repeat the optimisation failure: %s", err.Error())
 	})
+}
+
+func TestValidateProviderConfiguration_EachProviderKind(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		configure   func(c *Container, registered bool)
+		name        string
+		wantMissing string
+		wantUnknown string
+	}{
+		{
+			name: "cache",
+			configure: func(c *Container, registered bool) {
+				c.cacheDefaultProvider = "main"
+				if registered {
+					c.cacheProviders = map[string]cache_domain.Provider{"other": nil}
+				}
+			},
+			wantMissing: `cache default provider "main" specified but no providers registered`,
+			wantUnknown: `cache default provider "main" not found in registered providers: other`,
+		},
+		{
+			name: "crypto",
+			configure: func(c *Container, registered bool) {
+				c.cryptoDefaultProvider = "main"
+				if registered {
+					c.cryptoProviders = map[string]crypto_domain.EncryptionProvider{"other": nil}
+				}
+			},
+			wantMissing: `crypto default provider "main" specified but no providers registered`,
+			wantUnknown: `crypto default provider "main" not found in registered providers: other`,
+		},
+		{
+			name: "notification",
+			configure: func(c *Container, registered bool) {
+				c.notificationDefaultProvider = "main"
+				if registered {
+					c.notificationProviders = map[string]notification_domain.NotificationProviderPort{"other": nil}
+				}
+			},
+			wantMissing: `notification default provider "main" specified but no providers registered`,
+			wantUnknown: `notification default provider "main" not found in registered providers: other`,
+		},
+		{
+			name: "image",
+			configure: func(c *Container, registered bool) {
+				c.defaultImageTransformer = "main"
+				if registered {
+					c.imageTransformers = map[string]image_domain.TransformerPort{"other": nil}
+				}
+			},
+			wantMissing: `image default transformer "main" specified but no transformers registered`,
+			wantUnknown: `image default transformer "main" not found in registered transformers: other`,
+		},
+		{
+			name: "video",
+			configure: func(c *Container, registered bool) {
+				c.defaultVideoTranscoder = "main"
+				if registered {
+					c.videoTranscoders = map[string]video_domain.TranscoderPort{"other": nil}
+				}
+			},
+			wantMissing: `video default transcoder "main" specified but no transcoders registered`,
+			wantUnknown: `video default transcoder "main" not found in registered transcoders: other`,
+		},
+		{
+			name: "llm",
+			configure: func(c *Container, registered bool) {
+				c.llmDefaultProvider = "main"
+				if registered {
+					c.llmProviders = map[string]llm_domain.LLMProviderPort{"other": nil}
+				}
+			},
+			wantMissing: `llm default provider "main" specified but no providers registered`,
+			wantUnknown: `llm default provider "main" not found in registered providers: other`,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			missing := NewContainer()
+			tc.configure(missing, false)
+			require.ErrorContains(t, missing.ValidateProviderConfiguration(), tc.wantMissing)
+
+			unknown := NewContainer()
+			tc.configure(unknown, true)
+			require.ErrorContains(t, unknown.ValidateProviderConfiguration(), tc.wantUnknown)
+		})
+	}
+}
+
+func TestProviderNames_EmptyMap(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "(none)", providerNames(map[string]int{}))
 }

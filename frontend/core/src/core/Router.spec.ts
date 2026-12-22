@@ -26,6 +26,7 @@ import type {FormStateManager} from '@/services/FormStateManager';
 import type {A11yAnnouncer} from '@/services/A11yAnnouncer';
 import type {HookManager} from '@/services/HookManager';
 import type {WindowOperations, DOMOperations} from '@/core/BrowserAPIs';
+import {trace} from '@/pk/trace';
 import {createRuntimeVersionGate, RUNTIME_VERSION_HEADER, type RuntimeVersionGate} from '@/core/RuntimeVersion';
 
 function createMockWindowOps(overrides: Partial<WindowOperations> = {}): WindowOperations {
@@ -63,6 +64,20 @@ function createMockDOMOps(overrides: Partial<DOMOperations> = {}): DOMOperations
         parseHTML: vi.fn((html: string) => new DOMParser().parseFromString(html, 'text/html')),
         ...overrides,
     };
+}
+
+function dispatchFocusIn(windowOps: WindowOperations): void {
+    for (const [type, listener] of vi.mocked(windowOps.addEventListener).mock.calls) {
+        if (type !== 'focusin') {
+            continue;
+        }
+        const event = new Event('focusin');
+        if (typeof listener === 'function') {
+            listener(event);
+        } else {
+            listener.handleEvent(event);
+        }
+    }
 }
 
 function createMockFetchClient(overrides: Partial<FetchClient> = {}): FetchClient {
@@ -949,6 +964,65 @@ describe('Router', () => {
             expect(mainEl.removeAttribute).toHaveBeenCalledWith('tabindex');
         });
 
+        it('should keep focus that page code moved into the new content during the load', async () => {
+            const mainEl = document.createElement('main');
+            const field = document.createElement('input');
+            mainEl.appendChild(field);
+            const focusSpy = vi.fn();
+            mainEl.focus = focusSpy;
+
+            vi.mocked(domOps.querySelector).mockReturnValue(mainEl);
+            vi.mocked(domOps.getActiveElement).mockReturnValue(field);
+            vi.mocked(onPageLoad).mockImplementation(async () => {
+                dispatchFocusIn(windowOps);
+            });
+
+            await router.navigateTo('http://localhost/page');
+
+            expect(focusSpy).not.toHaveBeenCalled();
+        });
+
+        it('should keep focus when page code refocuses the element that already had focus', async () => {
+            const mainEl = document.createElement('main');
+            const field = document.createElement('input');
+            mainEl.appendChild(field);
+            const focusSpy = vi.fn();
+            mainEl.focus = focusSpy;
+
+            vi.mocked(domOps.querySelector).mockReturnValue(mainEl);
+            vi.mocked(domOps.getActiveElement).mockReturnValue(field);
+            vi.mocked(onPageLoad).mockImplementation(async () => {
+                dispatchFocusIn(windowOps);
+            });
+
+            await router.navigateTo('http://localhost/page');
+
+            expect(focusSpy).not.toHaveBeenCalled();
+        });
+
+        it('should stop watching focus once the page has loaded', async () => {
+            await router.navigateTo('http://localhost/page');
+
+            const added = vi.mocked(windowOps.addEventListener).mock.calls.find(([type]) => type === 'focusin');
+            expect(added).toBeDefined();
+            expect(windowOps.removeEventListener).toHaveBeenCalledWith('focusin', added?.[1]);
+        });
+
+        it('should focus the main content when focus stayed where it was before the load', async () => {
+            const mainEl = document.createElement('main');
+            const field = document.createElement('input');
+            mainEl.appendChild(field);
+            const focusSpy = vi.fn();
+            mainEl.focus = focusSpy;
+
+            vi.mocked(domOps.querySelector).mockReturnValue(mainEl);
+            vi.mocked(domOps.getActiveElement).mockReturnValue(field);
+
+            await router.navigateTo('http://localhost/page');
+
+            expect(focusSpy).toHaveBeenCalledWith({preventScroll: true});
+        });
+
         it('should restore original tabindex if element had one', async () => {
             const mainEl = document.createElement('main');
             const focusSpy = vi.fn();
@@ -966,8 +1040,25 @@ describe('Router', () => {
         });
     });
 
+    describe('navigation tracing', () => {
+        afterEach(() => {
+            trace.disable();
+            trace.clear();
+        });
+
+        it('should record only the path of the target, never its query or fragment', async () => {
+            vi.spyOn(console, 'log').mockImplementation(() => {});
+            trace.enable();
+
+            await router.navigateTo('http://localhost/page?token=secret#access_token=secret');
+
+            const span = trace.getEntries().find(entry => entry.name === 'route.navigation');
+            expect(span?.metadata?.detail).toBe('/page');
+        });
+    });
+
     describe('loader progress', () => {
-        it('should map onProgress into the 50–100% download half of the bar', async () => {
+        it('should map onProgress into the 50 to 100% download half of the bar', async () => {
             vi.mocked(fetchClient.get).mockImplementation(async (_url: string, options?: FetchClientOptions) => {
                 options?.onProgress?.(50, 100);
                 return [true, VALID_HTML];

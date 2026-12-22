@@ -1352,3 +1352,139 @@ func TestCompileSFC_ScriptsWithSeveralClasses(t *testing.T) {
 		})
 	}
 }
+
+// BenchComponent is the component BenchmarkCompileSFC compiles.
+var BenchComponent = []byte(`
+<script>
+class BenchComponentElement extends PPElement {
+	count = 0;
+	increment() { this.count++; }
+}
+</script>
+<template name="bench-component">
+	<div class="container">
+		<p>Count: {{ count }}</p>
+		<button @click="increment">+</button>
+	</div>
+</template>
+<style>
+.container { padding: 20px; }
+p { font-size: 16px; }
+</style>
+`)
+
+func TestCollectUsedIdentifiers_LeavesNoOriginsFromTheScanTree(t *testing.T) {
+	registry := NewRegistryContext()
+	registry.printedOrigins = map[any]int{}
+	result, err := ParseUserScript(t.Context(), "const a = 1; console.log(a);", "scan.ts")
+	require.NoError(t, err)
+
+	names, ok := collectUsedIdentifiers(result.AST, getStmtsFromAST(result.AST), registry)
+
+	require.True(t, ok)
+	assert.Contains(t, names, "console")
+	assert.Empty(t, registry.printedOrigins)
+}
+
+// TestCompileSFC_CaptureOffDoesNoOriginWork checks that a compile with source-map capture
+// off builds no origin maps, keeps no copy of the source and allocates less than a
+// capturing compile of the same component.
+func TestCompileSFC_CaptureOffDoesNoOriginWork(t *testing.T) {
+	parse := func(ctx context.Context) *sfcCompilationContext {
+		cc := &sfcCompilationContext{registry: NewRegistryContext(), scriptCode: "class A extends PPElement { n = 1; }", tagName: "pp-a"}
+		cc.className = buildClassName(cc.tagName)
+		require.NoError(t, cc.parseJavaScript(ctx))
+		return cc
+	}
+
+	off := parse(t.Context())
+	assert.Nil(t, off.registry.sourceOrigins, "no source origins without capture")
+	assert.Nil(t, off.registry.printedOrigins, "no printed origins without capture")
+	assert.False(t, (&ASTConverter{registry: off.registry}).capturingOrigins())
+
+	on := parse(compilerCaptureContext(t))
+	assert.NotNil(t, on.registry.printedOrigins, "a capturing compile records origins")
+
+	captureCtx := compilerCaptureContext(t)
+	allocsOff := testing.AllocsPerRun(5, func() {
+		_, _ = compileSFC(t.Context(), "bench-component.pkc", BenchComponent, "", nil, "")
+	})
+	allocsOn := testing.AllocsPerRun(5, func() {
+		_, _ = compileSFC(captureCtx, "bench-component.pkc", BenchComponent, "", nil, "")
+	})
+	assert.Less(t, allocsOff, allocsOn, "capture off must allocate less than capture on")
+}
+
+func TestCompileSFC_EqualityInConditionals(t *testing.T) {
+	ctx := t.Context()
+
+	testCases := []struct {
+		name        string
+		ifExpr      string
+		elseIfExpr  string
+		wantInJS    []string
+		notWantInJS []string
+	}{
+		{
+			name:       "template spelling == and !=",
+			ifExpr:     `state.mode == 'a'`,
+			elseIfExpr: `state.mode != 'b'`,
+			wantInJS:   []string{`=== "a"`, `!== "b"`},
+		},
+		{
+			name:        "loose spelling ~= and !~=",
+			ifExpr:      `state.mode ~= 'a'`,
+			elseIfExpr:  `state.mode !~= 'b'`,
+			wantInJS:    []string{`== "a"`, `!= "b"`},
+			notWantInJS: []string{`=== "a"`, `!== "b"`},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			rawSFC := []byte(`
+<script>
+const state = { mode: 'a' };
+</script>
+<template name="mode-switch">
+	<div p-if="` + tc.ifExpr + `">A</div>
+	<div p-else-if="` + tc.elseIfExpr + `">not B</div>
+	<div p-else>B</div>
+</template>
+`)
+
+			artefact, err := compileSFC(ctx, "mode-switch.pkc", rawSFC, "", nil, "")
+			require.NoError(t, err)
+			require.NotNil(t, artefact)
+
+			jsContent := artefact.Files["mode-switch.js"]
+			require.NotEmpty(t, jsContent)
+			for _, want := range tc.wantInJS {
+				assert.Contains(t, jsContent, want)
+			}
+			for _, notWant := range tc.notWantInJS {
+				assert.NotContains(t, jsContent, notWant)
+			}
+		})
+	}
+}
+
+func TestCompileSFC_ForeignEqualityIsRejected(t *testing.T) {
+	ctx := t.Context()
+
+	rawSFC := []byte(`
+<script>
+const state = { mode: 'a' };
+</script>
+<template name="mode-switch">
+	<div p-if="state.mode === 'a'">A</div>
+	<div p-else>B</div>
+</template>
+`)
+
+	// The diagnostic's wording is pinned by the parser's tests; here the
+	// template must simply fail to compile rather than emit a comparison.
+	_, err := compileSFC(ctx, "mode-switch.pkc", rawSFC, "", nil, "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "contains syntax errors")
+}

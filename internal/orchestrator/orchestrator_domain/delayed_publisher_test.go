@@ -25,6 +25,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -654,5 +655,34 @@ func TestAllocBudget_DelayedSchedule(t *testing.T) {
 	}
 	allocbudget.Assert(t, allocbudget.Budget{Allocs: 0, Runs: 200}, func() {
 		_ = publisher.Schedule(t.Context(), task)
+	})
+}
+
+func TestDelayedTaskPublisher_ScheduleLeavesADispatchedTaskAlone(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		const tasks = 64
+		clock := clockpkg.NewMockClock(time.Date(2025, 1, 1, 12, 0, 0, 0, time.UTC))
+		var dispatched atomic.Int64
+		publisher := NewDelayedTaskPublisherForTesting(clock, func(_ context.Context, _ TaskRef) error {
+			dispatched.Add(1)
+			return nil
+		})
+		publisher.Start(t.Context())
+		defer publisher.Stop()
+
+		var wg sync.WaitGroup
+		for index := range tasks {
+			wg.Go(func() {
+				task := &Task{ID: fmt.Sprintf("due-%d", index), ScheduledExecuteAt: clock.Now().Add(-time.Second)}
+				assert.NoError(t, publisher.Schedule(t.Context(), task))
+			})
+		}
+		wg.Wait()
+		synctest.Wait()
+
+		assert.Equal(t, int64(tasks), dispatched.Load(), "every due task must be dispatched exactly once")
+		assert.Zero(t, publisher.PendingCount())
 	})
 }

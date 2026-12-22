@@ -77,6 +77,8 @@ func createCollectionService(c *Container) (collection_domain.CollectionService,
 		return nil, fmt.Errorf("failed to create content sandbox: %w", err)
 	}
 
+	shutdown.Register(c.GetAppContext(), "collection-content", func(context.Context) error { return contentSandbox.Close() })
+
 	registry := driver_registry.NewMemoryRegistry()
 
 	markdownParser := c.GetMarkdownParser()

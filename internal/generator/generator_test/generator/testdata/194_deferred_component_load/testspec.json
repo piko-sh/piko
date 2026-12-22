@@ -1,0 +1,5 @@
+{
+  "description": "Tests that piko:load policies reach the page metadata as a package-level map, so html-target pages (which render without a tree) defer components too, and that a tag used eagerly anywhere stays eager.",
+  "packageName": "deferred_component_load_test",
+  "isPage": true
+}

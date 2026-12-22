@@ -201,7 +201,7 @@ func (b *interpretedDaemonBuilder) assembleBuildService() (lifecycle_domain.Buil
 		b.resolver,
 		b.c.externalComponents,
 		factory,
-		opts...,
+		append([]lifecycle_adapters.BuildServiceOption{lifecycle_adapters.WithFrameworkAssets(b.c.FrameworkAssets())}, opts...)...,
 	), nil
 }
 
@@ -546,6 +546,7 @@ func (b *interpretedDaemonBuilder) devRouterHandlers() devRouterHandlers {
 				b.c.GetEmailTemplateService(),
 				b.c.GetPdfWriterService(),
 				b.renderRegistry,
+				b.c.FrameworkAssets().GetDevWidgetHTML(),
 			)
 		}
 	}

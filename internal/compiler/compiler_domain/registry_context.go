@@ -30,6 +30,17 @@ import (
 // outside of esbuild's symbol table. Each compilation should use its own RegistryContext
 // to ensure test isolation and enable parallel execution.
 type RegistryContext struct {
+	// sourceOrigins maps each esbuild node's data to its source offset, recorded before
+	// the compiler changes the tree, so nodes the compiler makes have no entry. It is
+	// nil when source-map capture is off. Unlike the maps below it has no lock: it is
+	// only used by the goroutine that compiles the component.
+	sourceOrigins map[any]int
+
+	// printedOrigins maps each converted node to the source offset of the node it came
+	// from, or -1. It is nil when source-map capture is off, and like sourceOrigins is
+	// only used by the compiling goroutine.
+	printedOrigins map[any]int
+
 	// identifiers maps AST identifier nodes to their resolved names.
 	identifiers *identifierRegistryMap
 
@@ -75,6 +86,8 @@ type locRefRegistryMap struct {
 // bindings, and location references during compilation.
 func NewRegistryContext() *RegistryContext {
 	return &RegistryContext{
+		sourceOrigins:  nil,
+		printedOrigins: nil,
 		identifiers: &identifierRegistryMap{
 			names: make(map[*js_ast.EIdentifier]string),
 			mu:    sync.RWMutex{},

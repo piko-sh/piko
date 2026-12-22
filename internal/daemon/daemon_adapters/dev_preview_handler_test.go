@@ -46,18 +46,22 @@ import (
 )
 
 type stubEmailTemplateService struct {
-	err  error
-	html string
+	err           error
+	receivedProps any
+	html          string
+	receivedPath  string
 }
 
 func (s *stubEmailTemplateService) Render(
 	_ context.Context,
 	_ *http.Request,
-	_ string,
-	_ any,
+	templatePath string,
+	props any,
 	_ *premailer.Options,
 	_ bool,
 ) (*templater_dto.RenderedEmailContent, error) {
+	s.receivedPath = templatePath
+	s.receivedProps = props
 	if s.err != nil {
 		return nil, s.err
 	}
@@ -66,17 +70,19 @@ func (s *stubEmailTemplateService) Render(
 
 type stubPdfWriterService struct {
 	pdfwriter_domain.PdfWriterService
-	err     error
-	content []byte
+	err          error
+	receivedPath string
+	content      []byte
 }
 
 func (s *stubPdfWriterService) Render(
 	_ context.Context,
 	_ *http.Request,
-	_ string,
+	templatePath string,
 	_ any,
 	_ pdfwriter_dto.PdfConfig,
 ) (*pdfwriter_dto.PdfResult, error) {
+	s.receivedPath = templatePath
 	if s.err != nil {
 		return nil, s.err
 	}
@@ -108,7 +114,7 @@ func newPreviewRouter(t *testing.T, dependencies previewHandlerDependencies) *ch
 	}
 
 	handler := NewDevPreviewHandler(store, dependencies.runner, dependencies.renderer,
-		dependencies.emailService, dependencies.pdfService, dependencies.registry)
+		dependencies.emailService, dependencies.pdfService, dependencies.registry, daemon_frontend.GetDevWidgetHTML())
 	router := chi.NewRouter()
 	handler.Mount(router)
 	return router
@@ -146,7 +152,7 @@ func TestDevPreviewHandler_ListPreviews(t *testing.T) {
 		},
 	}
 	router := chi.NewRouter()
-	NewDevPreviewHandler(store, nil, nil, nil, nil, nil).Mount(router)
+	NewDevPreviewHandler(store, nil, nil, nil, nil, nil, "").Mount(router)
 
 	recorder := servePreview(t, router, "/_piko/dev/api/previews")
 
@@ -161,6 +167,7 @@ func TestDevPreviewHandler_ListPreviews(t *testing.T) {
 	assert.Equal(t, []string{"page", "email", "pdf"}, types, "groups follow a fixed order and unknown types are dropped")
 	assert.Equal(t, "emails/welcome.pk", body.Groups[1].Templates[0].SourcePath)
 	assert.Equal(t, []previewScenario{{Name: "new", Description: "First visit"}}, body.Groups[1].Templates[0].Scenarios)
+	assert.Empty(t, body.Groups[0].Templates[0].Scenarios)
 }
 
 func TestDevPreviewHandler_RenderPreviewScenarioLookup(t *testing.T) {
@@ -251,6 +258,26 @@ func TestDevPreviewHandler_RenderEmailPreview(t *testing.T) {
 		require.Equal(t, http.StatusOK, recorder.Code)
 		assert.True(t, strings.HasPrefix(recorder.Body.String(), "<p>Hello</p>"))
 		assert.Contains(t, recorder.Body.String(), `id="piko-copy-email"`)
+		assert.Contains(t, recorder.Body.String(), "piko-email-source")
+	})
+
+	t.Run("passes the selected scenario's template path and props to the renderer", func(t *testing.T) {
+		t.Parallel()
+
+		emailService := &stubEmailTemplateService{html: "<html><body><p>Hi</p></body></html>"}
+		router := newPreviewRouter(t, previewHandlerDependencies{
+			scenarios: map[string][]templater_dto.PreviewScenario{
+				"emails/welcome.pk": {{Name: "first", Props: "props-one"}, {Name: "second", Props: "props-two"}},
+			},
+			emailService: emailService,
+		})
+
+		recorder := servePreview(t, router, "/_piko/dev/preview/email/welcome?scenario=second")
+
+		require.Equal(t, http.StatusOK, recorder.Code)
+		assert.Equal(t, "emails/welcome.pk", emailService.receivedPath)
+		assert.Equal(t, "props-two", emailService.receivedProps)
+		assert.True(t, strings.HasSuffix(recorder.Body.String(), "</body></html>"))
 	})
 
 	t.Run("answers 503 without an email service", func(t *testing.T) {
@@ -308,17 +335,33 @@ func TestDevPreviewHandler_RenderPdfPreview(t *testing.T) {
 		assert.Contains(t, recorder.Body.String(), `src="/_piko/dev/preview/pdf/invoice/render"`)
 	})
 
-	t.Run("render returns the PDF bytes", func(t *testing.T) {
+	t.Run("wrapper page escapes the scenario in the render URL", func(t *testing.T) {
 		t.Parallel()
 
 		router := newPreviewRouter(t, previewHandlerDependencies{
+			scenarios: map[string][]templater_dto.PreviewScenario{"pdfs/invoice.pk": {{Name: "paid & due"}}},
+		})
+
+		recorder := servePreview(t, router, "/_piko/dev/preview/pdf/invoice?scenario=paid+%26+due")
+
+		require.Equal(t, http.StatusOK, recorder.Code)
+		assert.Equal(t, contentTypeHTML, recorder.Header().Get(headerContentType))
+		assert.Contains(t, recorder.Body.String(), `src="/_piko/dev/preview/pdf/invoice/render?scenario=paid+%26+due"`)
+	})
+
+	t.Run("render returns the PDF bytes", func(t *testing.T) {
+		t.Parallel()
+
+		pdfService := &stubPdfWriterService{content: []byte("%PDF-1.7")}
+		router := newPreviewRouter(t, previewHandlerDependencies{
 			scenarios:  singleScenario("pdfs/invoice.pk"),
-			pdfService: &stubPdfWriterService{content: []byte("%PDF-1.7")},
+			pdfService: pdfService,
 		})
 
 		recorder := servePreview(t, router, "/_piko/dev/preview/pdf/invoice/render")
 
 		require.Equal(t, http.StatusOK, recorder.Code)
+		assert.Equal(t, "pdfs/invoice.pk", pdfService.receivedPath)
 		assert.Equal(t, "application/pdf", recorder.Header().Get(headerContentType))
 		assert.Equal(t, "SAMEORIGIN", recorder.Header().Get("X-Frame-Options"))
 		assert.Equal(t, "%PDF-1.7", recorder.Body.String())
@@ -332,6 +375,7 @@ func TestDevPreviewHandler_RenderPdfPreview(t *testing.T) {
 		recorder := servePreview(t, router, "/_piko/dev/preview/pdf/invoice/render")
 
 		assert.Equal(t, http.StatusServiceUnavailable, recorder.Code)
+		assert.Equal(t, "SAMEORIGIN", recorder.Header().Get("X-Frame-Options"))
 	})
 
 	t.Run("render answers 500 when rendering fails", func(t *testing.T) {
@@ -447,6 +491,41 @@ func TestDevPreviewHandler_RenderComponentPreview(t *testing.T) {
 	}
 }
 
+func TestDevPreviewHandler_RenderComponentPreview_PassesScenarioPropsAndPageDefinition(t *testing.T) {
+	t.Parallel()
+
+	var receivedProps any
+	runner := &templater_domain.MockManifestRunnerPort{
+		RunPartialWithPropsFunc: func(_ context.Context, _ templater_dto.PageDefinition, _ *http.Request, props any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, string, error) {
+			receivedProps = props
+			return &ast_domain.TemplateAST{}, templater_dto.InternalMetadata{}, "", nil
+		},
+	}
+	var receivedParams templater_domain.RenderPageParams
+	renderer := &templater_domain.MockRendererPort{
+		RenderPageFunc: func(_ context.Context, params templater_domain.RenderPageParams) error {
+			receivedParams = params
+			_, err := params.Writer.Write([]byte("<div>card</div>"))
+			return err
+		},
+	}
+	router := newPreviewRouter(t, previewHandlerDependencies{
+		scenarios: map[string][]templater_dto.PreviewScenario{
+			"partials/card.pk": {{Name: "default", Props: "card-props"}},
+		},
+		runner:   runner,
+		renderer: renderer,
+	})
+
+	recorder := servePreview(t, router, "/_piko/dev/preview/partial/card")
+
+	require.Equal(t, http.StatusOK, recorder.Code)
+	assert.Equal(t, "<div>card</div>", recorder.Body.String())
+	assert.Equal(t, "card-props", receivedProps)
+	assert.True(t, receivedParams.IsFragment)
+	assert.Equal(t, "partials/card.pk", receivedParams.PageDefinition.OriginalPath)
+}
+
 func TestBuildSourcePath(t *testing.T) {
 	t.Parallel()
 
@@ -513,8 +592,6 @@ func TestAddCopyScriptHashToCSP(t *testing.T) {
 }
 
 func TestDevPreviewHandler_DevWidgetSnippet(t *testing.T) {
-	daemon_frontend.SetDevWidgetHTML("<piko-dev-widget></piko-dev-widget>")
-	t.Cleanup(func() { daemon_frontend.SetDevWidgetHTML("") })
 
 	testCases := []struct {
 		registry      render_domain.RegistryPort
@@ -544,11 +621,14 @@ func TestDevPreviewHandler_DevWidgetSnippet(t *testing.T) {
 
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
-			handler := NewDevPreviewHandler(nil, nil, nil, nil, nil, testCase.registry)
+			handler := NewDevPreviewHandler(nil, nil, nil, nil, nil, testCase.registry, "<piko-dev-widget></piko-dev-widget>")
 
 			snippet := handler.devWidgetSnippet(t.Context())
 
 			assert.True(t, strings.HasPrefix(snippet, "<piko-dev-widget></piko-dev-widget>"))
+			assert.Contains(t, snippet, daemon_frontend.CoreServeURL)
+			assert.Contains(t, snippet, daemon_frontend.ModuleDev.ImportURL())
+			assert.Equal(t, testCase.wantComponent, strings.Contains(snippet, `<script type="module" src="/_piko/widget.js"></script>`))
 			assert.Contains(t, snippet, `"`+daemon_frontend.CoreModuleImportURL()+`"`)
 			assert.Equal(t, testCase.wantComponent, strings.Contains(snippet, "/_piko/widget.js"))
 		})
@@ -574,7 +654,7 @@ func TestDevPreviewHandler_DevWidgetSnippetFollowsTheCSPToken(t *testing.T) {
 					return &render_dto.ComponentMetadata{BaseJSPath: "/_piko/widget.js"}, nil
 				},
 			}
-			handler := NewDevPreviewHandler(nil, nil, nil, nil, nil, registry)
+			handler := NewDevPreviewHandler(nil, nil, nil, nil, nil, registry, daemon_frontend.GetDevWidgetHTML())
 			ctx := daemon_dto.WithPikoRequestCtx(t.Context(), &daemon_dto.PikoRequestCtx{CSPToken: testCase.cspToken})
 
 			snippet := handler.devWidgetSnippet(ctx)
@@ -593,9 +673,8 @@ func TestDevPreviewHandler_DevWidgetSnippetFollowsTheCSPToken(t *testing.T) {
 }
 
 func TestDevPreviewHandler_DevWidgetSnippetIsEmptyOutsideDevMode(t *testing.T) {
-	t.Parallel()
 
-	handler := NewDevPreviewHandler(nil, nil, nil, nil, nil, nil)
+	handler := NewDevPreviewHandler(nil, nil, nil, nil, nil, nil, "")
 
 	assert.Empty(t, handler.devWidgetSnippet(t.Context()))
 }
@@ -669,7 +748,7 @@ func TestDevPreviewHandler_PdfPreviewStylesFollowTheCSPToken(t *testing.T) {
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
-			handler := NewDevPreviewHandler(nil, nil, nil, nil, nil, nil)
+			handler := NewDevPreviewHandler(nil, nil, nil, nil, nil, nil, daemon_frontend.GetDevWidgetHTML())
 			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/_piko/dev/preview/pdf/invoice", nil)
 			request = request.WithContext(daemon_dto.WithPikoRequestCtx(request.Context(), &daemon_dto.PikoRequestCtx{CSPToken: testCase.cspToken}))
 			recorder := httptest.NewRecorder()

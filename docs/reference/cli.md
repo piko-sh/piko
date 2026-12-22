@@ -27,8 +27,8 @@ piko [subcommand] [flags]
 | Command | Description |
 |---|---|
 | `piko new` | Creates a new Piko project through the interactive wizard. |
-| `piko generate` | Runs the project generator. Choose `all` (default), `manifest`, `assets`, `sql` or `schemas`. Only `all` and `schemas` accept [`--accept-breaking`](schemas.md#compatibility-modes). |
-| `piko build` | Generates and compiles a production binary. Set the path with `--output` or `-o` (default `bin/app`) and the generator mode with `--mode` (default `all`). Use `--no-embed` to serve `dist/` and `.piko/` from disk. See [`--accept-breaking`](schemas.md#compatibility-modes) for schema changes. |
+| `piko generate` | Runs the project generator. Choose `all` (default), `manifest`, `assets`, `sql` or `schemas`. Only `all` and `schemas` accept [`--accept-breaking`](schemas.md#compatibility-modes). When the process has `PIKO_NATIVE_AOT=1` and the generator registers `aotgen.Option()`, it also writes `dist/aot/manifest.json`. |
+| `piko build` | Generates and compiles a production binary. Set the path with `--output` or `-o` (default `bin/app`) and the generator mode with `--mode` (default `all`). Use `--no-embed` to serve `dist/` and `.piko/` from disk. See [`--accept-breaking`](schemas.md#compatibility-modes) for schema changes. With `--native-aot` (needs `--mode all`), the generator runs with `PIKO_NATIVE_AOT=1` and the build fails unless it wrote a fresh `dist/aot/manifest.json`. |
 | `piko dev` | Generates assets, then runs the development server, like `go run ./cmd/generator all && go run ./cmd/main dev`. |
 | `piko dev-i` | Generates assets, then runs the development server in interpreted mode, like `go run ./cmd/generator all && go run ./cmd/main dev-i`. It requires [interpreter registration](../how-to/interpreted-mode.md#register-the-interpreter). |
 | `piko fmt` | Formats `.pk` and `.pwk` files in the specified files or directories. Use `-w` to write (default), `-r` to recurse, `-n` for a dry run, `-l` to list files needing changes or `--check` to exit with status 1 if changes are needed. |

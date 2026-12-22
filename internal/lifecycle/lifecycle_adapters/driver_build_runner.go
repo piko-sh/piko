@@ -37,10 +37,12 @@ import (
 	"piko.sh/piko/internal/captcha/captcha_domain"
 	"piko.sh/piko/internal/component/component_dto"
 	"piko.sh/piko/internal/config"
+	"piko.sh/piko/internal/daemon/daemon_frontend"
 	"piko.sh/piko/internal/lifecycle/lifecycle_domain"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/orchestrator/orchestrator_domain"
 	"piko.sh/piko/internal/registry/registry_domain"
+	"piko.sh/piko/internal/registry/registry_dto"
 	"piko.sh/piko/internal/render/render_domain"
 	"piko.sh/piko/internal/resolver/resolver_domain"
 	"piko.sh/safedisk"
@@ -62,10 +64,6 @@ const (
 
 	// buildSeedWorkers is how many files a build seeds at once.
 	buildSeedWorkers = 2
-
-	// gcHintDrainBatchSize is the number of GC hints to pop per iteration when draining
-	// hints after a build.
-	gcHintDrainBatchSize = 100
 )
 
 var (
@@ -76,6 +74,7 @@ var (
 // buildService implements lifecycle_domain.BuilderAdapter to manage the build process
 // using configuration, registry, and orchestrator services.
 type buildService struct {
+	frameworkAssets *daemon_frontend.FrameworkAssets
 	// registryService handles storing and fetching build artefacts.
 	registryService registry_domain.RegistryService
 
@@ -214,7 +213,14 @@ func (bs *buildService) RunBuild(ctx context.Context) (*lifecycle_domain.BuildRe
 		return nil, buildWaitError(ctx, err)
 	}
 
-	bs.drainGCHints(ctx)
+	if !timedOut {
+		cleanup, cancel := context.WithDeadlineCause(ctx, startTime.Add(defaultTimeout), errBuildTimedOut)
+		bs.drainGCHints(cleanup)
+		cancel()
+		if ctx.Err() != nil {
+			return nil, buildWaitError(ctx, context.Cause(ctx))
+		}
+	}
 
 	result := bs.buildResult(ctx, startTime, startStats)
 	result.TimedOut = timedOut
@@ -634,35 +640,30 @@ func (bs *buildService) awaitSeedBarrier(ctx context.Context) error {
 	}
 }
 
-// drainGCHints synchronously pops all queued GC hints and deletes the corresponding
-// blobs. Called after the build dispatcher is idle so that blobs from replaced variants
-// are cleaned up before the build exits.
+// drainGCHints reclaims unreferenced blobs after the dispatcher becomes idle.
 func (bs *buildService) drainGCHints(ctx context.Context) {
 	ctx, l := logger_domain.From(ctx, log)
 	totalDeleted := 0
-
-	for {
-		hints, err := bs.registryService.PopGCHints(ctx, gcHintDrainBatchSize)
+	remaining := registry_dto.MaxGCItems
+	for remaining > 0 {
+		limit := min(remaining, registry_dto.DefaultGCBatchSize)
+		popped, deleted, err := registry_domain.CollectBlobHints(ctx, bs.registryService, limit)
+		totalDeleted += deleted
 		if err != nil {
-			l.Warn(ctx, "Failed to pop GC hints during build cleanup", logger_domain.Error(err))
+			if ctx.Err() == nil {
+				l.Warn(ctx, "Could not finish build cleanup", logger_domain.Error(err))
+			}
 			break
 		}
-		if len(hints) == 0 {
+		if popped < limit {
 			break
 		}
+		remaining -= popped
+	}
 
-		for _, hint := range hints {
-			store, storeErr := bs.registryService.GetBlobStore(hint.BackendID)
-			if storeErr != nil {
-				l.Warn(ctx, "Blob store not found for GC hint during build cleanup, skipping",
-					logger_domain.String("backend_id", hint.BackendID), logger_domain.Error(storeErr))
-				continue
-			}
-			if deleteErr := store.Delete(ctx, hint.StorageKey); deleteErr != nil {
-				continue
-			}
-			totalDeleted++
-		}
+	if remaining == 0 {
+		l.Internal(ctx, "Reached the build cleanup limit, leaving later hints queued",
+			logger_domain.Int("limit", registry_dto.MaxGCItems))
 	}
 
 	if totalDeleted > 0 {
@@ -797,6 +798,16 @@ func NewBuildService(
 	}
 	bs.seeder = bs.newAssetSeeder()
 	return bs
+}
+
+// WithFrameworkAssets registers generated asset integrity in the serving container.
+//
+// Takes assets (*daemon_frontend.FrameworkAssets) which receives the SRI hashes of
+// the artefacts the build seeds.
+//
+// Returns BuildServiceOption which applies the setting.
+func WithFrameworkAssets(assets *daemon_frontend.FrameworkAssets) BuildServiceOption {
+	return func(bs *buildService) { bs.frameworkAssets = assets }
 }
 
 // WithLeftoverAdoption makes a build wait for all unsettled foreground tasks in its

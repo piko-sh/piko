@@ -49,6 +49,7 @@ const (
 // previewable templates. It is only mounted when the dev widget is enabled and is not
 // accessible in production.
 type DevPreviewHandler struct {
+	widgetHTML string
 	// store provides access to manifest entries and their preview metadata.
 	store templater_domain.ManifestStoreView
 
@@ -181,8 +182,10 @@ func NewDevPreviewHandler(
 	emailService templater_domain.EmailTemplateService,
 	pdfService pdfwriter_domain.PdfWriterService,
 	registry render_domain.RegistryPort,
+	widgetHTML string,
 ) *DevPreviewHandler {
 	return &DevPreviewHandler{
+		widgetHTML:   widgetHTML,
 		store:        store,
 		runner:       runner,
 		renderer:     renderer,
@@ -495,7 +498,7 @@ func (h *DevPreviewHandler) renderComponentPreview(w http.ResponseWriter, r *htt
 // Returns string which is the combined HTML snippet for the dev widget and associated
 // module scripts.
 func (h *DevPreviewHandler) devWidgetSnippet(ctx context.Context) string {
-	widgetHTML := daemon_frontend.GetDevWidgetHTML()
+	widgetHTML := h.widgetHTML
 	if widgetHTML == "" {
 		return ""
 	}

@@ -1,0 +1,70 @@
+<!--
+  Copyright 2026 PolitePixels Limited
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+
+  This project stands against fascism, authoritarianism, and all forms of
+  oppression. We built this to empower people, not to enable those who would
+  strip others of their rights and dignity.
+-->
+
+<template name="gs-counter">
+    <div class="counter">
+        <p id="count" p-ref="count" p-class="{ negative: state.count < 0 }" p-text="state.count"></p>
+        <p id="label" p-text="state.label"></p>
+        <button id="decrement-btn" p-on:click="decrement">-</button>
+        <button id="increment-btn" p-on:click="increment">+</button>
+        <input id="name" p-on:input="rename">
+    </div>
+</template>
+
+<script lang="gs" target="wasm">
+package counter
+
+import "piko.sh/pkc"
+
+// State is what the template reads; its fields are also the component's props.
+type State struct {
+	Count int32  `json:"count"`
+	Label string `json:"label"`
+}
+
+type Counter struct {
+	ctx   pkc.Context
+	state State
+}
+
+func Create(ctx pkc.Context, initial State) *Counter {
+	return &Counter{ctx: ctx, state: initial}
+}
+
+func (c *Counter) State() State { return c.state }
+
+func (c *Counter) Connected() {
+	c.ctx.log("connected")
+}
+
+func (c *Counter) Increment() {
+	c.state.Count++
+	c.ctx.emit("changed", c.state.Label)
+}
+
+func (c *Counter) Decrement() {
+	c.state.Count--
+	c.ctx.emit("changed", c.state.Label)
+}
+
+func (c *Counter) Rename(e pkc.Event) {
+	c.state.Label = e.value
+}
+</script>

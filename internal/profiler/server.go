@@ -26,12 +26,15 @@ import (
 	"net"
 	"net/http"
 	"net/http/pprof"
+	"net/netip"
 	"os"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
 	"piko.sh/json"
+	"piko.sh/piko/debugging"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/netutil"
 	"piko.sh/piko/wdk/goroutine"
@@ -189,7 +192,7 @@ func StartServer(ctx context.Context, config Config) (*ServerHandle, error) {
 
 	server := &http.Server{
 		Addr:              listener.Addr().String(),
-		Handler:           newServerHandler(rollingTrace),
+		Handler:           protectServerHandler(newServerHandler(rollingTrace), config.BindAddress),
 		ReadTimeout:       serverReadTimeout,
 		WriteTimeout:      serverWriteTimeout,
 		IdleTimeout:       serverIdleTimeout,
@@ -342,11 +345,12 @@ func (s *ServerHandle) reportError(err error) {
 // Returns http.Handler which serves all profiler routes.
 func newServerHandler(rollingTrace *rollingTraceRecorder) http.Handler {
 	pprofMux := http.NewServeMux()
+	debugging.RegisterProfiles(pprofMux, debugging.WithPathPrefix(BasePath))
 	pprofMux.HandleFunc("/debug/pprof/", pprof.Index)
 	pprofMux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
-	pprofMux.HandleFunc("/debug/pprof/profile", pprof.Profile)
+	pprofMux.HandleFunc("/debug/pprof/profile", debugging.CoordinatedHandler("cpu", pprof.Profile))
 	pprofMux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
-	pprofMux.HandleFunc("/debug/pprof/trace", pprof.Trace)
+	pprofMux.HandleFunc("/debug/pprof/trace", debugging.CoordinatedHandler("trace", pprof.Trace))
 
 	mux := http.NewServeMux()
 	mux.HandleFunc(ProfilerStatusPath, func(w http.ResponseWriter, r *http.Request) {
@@ -368,6 +372,46 @@ func newServerHandler(rollingTrace *rollingTraceRecorder) http.Handler {
 	mux.Handle(BasePath+"/", http.StripPrefix(BasePath, pprofMux))
 
 	return mux
+}
+
+// protectServerHandler refuses state-changing requests sent by other web sites. When the
+// server is bound to a loopback address, it also refuses requests that do not name a
+// loopback host, so a web page cannot reach the server through DNS rebinding.
+//
+// Takes next (http.Handler) which serves accepted requests.
+// Takes bindAddress (string) which is the address the server listens on.
+//
+// Returns http.Handler which wraps next.
+func protectServerHandler(next http.Handler, bindAddress string) http.Handler {
+	handler := http.NewCrossOriginProtection().Handler(next)
+	if !isLoopbackHost(bindAddress) {
+		return handler
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host, _, err := net.SplitHostPort(r.Host)
+		if err != nil {
+			host = r.Host
+		}
+		if !isLoopbackHost(host) {
+			http.Error(w, "profiler requests must name a loopback host", http.StatusForbidden)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	})
+}
+
+// isLoopbackHost reports whether a host name is localhost or a loopback address.
+//
+// Takes host (string) which is the host without a port; IPv6 brackets are allowed.
+//
+// Returns bool which is true for this machine.
+func isLoopbackHost(host string) bool {
+	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	address, err := netip.ParseAddr(host)
+	return err == nil && address.Unmap().IsLoopback()
 }
 
 // writeProfilerStatus serialises the current profiler status as JSON and writes it to the

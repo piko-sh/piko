@@ -22,6 +22,7 @@ import (
 	"context"
 
 	"piko.sh/piko/internal/daemon/daemon_domain"
+	"piko.sh/piko/internal/gsclient"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/security/security_dto"
 )
@@ -55,10 +56,18 @@ func (c *Container) newRouterConfig(ctx context.Context, dev devRouterHandlers, 
 	routerConfig := NewRouterConfig(&c.serverConfig, shValues, c.GetReportingConfig())
 	routerConfig.DisableHTTPCache = disableHTTPCache
 	routerConfig.CoreRuntimeBuild = c.coreRuntimeBuild
+	routerConfig.FrameworkAssets = c.FrameworkAssets()
 	routerConfig.SitemapCacheMaxAgeSeconds = sitemapCacheMaxAge(c.seoConfigOverride)
 	routerConfig.RobotsTxtBlock = robotsTxtBlock(ctx, c.seoConfigOverride)
 	routerConfig.DevEventsBroadcaster = dev.eventsBroadcaster
 	routerConfig.DevAPIHandler = dev.apiHandler
 	routerConfig.DevPreviewHandler = dev.previewHandler
+	if store := c.GoScriptStore(ctx); store != nil {
+		handler := gsclient.NewHandler(store)
+		routerConfig.GoScriptProducts = handler
+		if c.isDevelopmentRunMode() {
+			routerConfig.GoScriptCatalogue = handler.CatalogueHandler()
+		}
+	}
 	return routerConfig
 }

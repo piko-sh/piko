@@ -81,3 +81,18 @@ func TestBuildReleaseIdentityUsesTheOverride(t *testing.T) {
 
 	assert.Equal(t, "rel-explicit", release)
 }
+
+func TestBuildReleaseIdentity_PrefersOverride(t *testing.T) {
+	release, _ := buildReleaseIdentity("release-7")
+
+	assert.Equal(t, "release-7", release)
+}
+
+func TestBuildReleaseIdentity_FallsBackWithoutOverride(t *testing.T) {
+	release, hash := buildReleaseIdentity("")
+
+	assert.NotEmpty(t, release)
+	if hash == "" {
+		assert.Equal(t, unversionedReleaseID, release)
+	}
+}

@@ -228,6 +228,7 @@ func (b *devDaemonBuilder) buildRouter(ctx context.Context) error {
 				b.c.GetEmailTemplateService(),
 				b.c.GetPdfWriterService(),
 				b.renderRegistry,
+				b.c.FrameworkAssets().GetDevWidgetHTML(),
 			)
 		}
 	}
@@ -289,7 +290,7 @@ func (b *devDaemonBuilder) buildFinalDaemonDependencies(ctx context.Context, fsW
 		return nil, fmt.Errorf("failed to start lifecycle service: %w", err)
 	}
 
-	b.c.initialTasksDone = runInitialTasksInBackground(appCtx, lifecycleService)
+	runInitialTasksInBackground(appCtx, b.c, lifecycleService)
 
 	daemonConfig := newDevelopmentDaemonConfig(&b.c.serverConfig)
 

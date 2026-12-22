@@ -21,6 +21,7 @@ package driver_markdown
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,6 +31,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/collection/collection_domain"
+	"piko.sh/piko/internal/htmllexer"
 	"piko.sh/safedisk"
 )
 
@@ -692,4 +694,59 @@ func TestResolveAnchorHref_NonDefaultLocale(t *testing.T) {
 	got, ok := resolveAnchorHref("concepts.fr.md", "get-started", "docs", analyser)
 	require.True(t, ok)
 	assert.Equal(t, "/fr/docs/get-started/concepts", got)
+}
+
+func TestRewriteRelativeURLs_ForeignContent(t *testing.T) {
+	testCases := []struct {
+		name        string
+		raw         string
+		want        string
+		wantChanged bool
+	}{
+		{
+			name:        "image after a closed svg is rewritten",
+			raw:         `<svg><text>1 < 2 isn't</text></svg><img src="one.png">`,
+			want:        `<svg><text>1 < 2 isn't</text></svg><img src="/_piko/assets/tutorials/one.png">`,
+			wantChanged: true,
+		},
+		{
+			name:        "image before an unterminated svg is still rewritten",
+			raw:         `<img src="one.png"><svg><rect/><img src="one.png">`,
+			want:        `<img src="/_piko/assets/tutorials/one.png"><svg><rect/><img src="one.png">`,
+			wantChanged: true,
+		},
+		{
+			name:        "image swallowed by an unterminated svg is left alone",
+			raw:         `<svg><!-- <img src="one.png">`,
+			want:        `<svg><!-- <img src="one.png">`,
+			wantChanged: false,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			sandbox := newSandboxForRewriter(t, map[string][]byte{
+				"tutorials/one.png": []byte("png"),
+			})
+			result, changed := rewriteRelativeURLs(t.Context(), rewriteParams{
+				Sandbox:        sandbox,
+				Registrar:      &stubAssetRegistrar{},
+				Analyser:       nil,
+				MdDirectory:    "tutorials",
+				CollectionName: "docs",
+				MdRelativePath: "tutorials/foo.md",
+			}, tc.raw)
+
+			assert.Equal(t, tc.wantChanged, changed)
+			assert.Equal(t, tc.want, result)
+		})
+	}
+}
+
+func TestRewriteState_ReportLexerStop(t *testing.T) {
+	state := &rewriteState{mdRelativePath: "tutorials/foo.md"}
+
+	for _, err := range []error{nil, io.EOF, htmllexer.ErrUnterminatedForeignContent, errors.New("other lexer error")} {
+		assert.NotPanics(t, func() { state.reportLexerStop(t.Context(), err) })
+	}
 }

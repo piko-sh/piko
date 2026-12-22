@@ -26,7 +26,7 @@ A component registers with this method on the server:
 func (s *SSRServer) RegisterLifecycle(component LifecycleComponent)
 ```
 
-`RegisterLifecycle` is a method on the server, called before `Run`:
+Defined in [`piko.go`](https://github.com/piko-sh/piko/blob/master/piko.go). Call before `Run` or `Start` (see the [SSR server API](ssr-server-api.md)):
 
 ```go
 ssr := piko.New()

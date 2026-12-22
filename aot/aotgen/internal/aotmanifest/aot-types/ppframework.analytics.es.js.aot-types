@@ -1,0 +1,12 @@
+#piko.aot-types/1
+fn 36 1 49 2 aaaaa
+rec 36 1 0 AnalyticsMode
+use 36 1 hasGA4 AnalyticsMode
+use 36 1 hasGTM AnalyticsMode
+use 36 1 debugMode AnalyticsMode
+fn 89 1 175 2 aaa
+rec 89 1 2 AnalyticsMode
+fn 177 1 190 2 aa
+rec 177 1 1 AnalyticsMode
+use 177 1 debugMode AnalyticsMode
+type AnalyticsMode hasGTM:v hasGA4:v debugMode:v

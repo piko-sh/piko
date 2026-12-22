@@ -35,15 +35,82 @@ import (
 func TestEmitEmbeddedRuntime_RejectsUnsupportedScopes(t *testing.T) {
 	t.Parallel()
 
-	err := NewContainer(WithEmbedScope(EmbedSourceOnly)).EmitEmbeddedRuntime(context.Background())
-	require.ErrorIs(t, err, ErrEmbedSourceOnlyUnimplemented)
+	testCases := []struct {
+		wantIs  error
+		name    string
+		wantErr string
+		scope   EmbedScope
+	}{
+		{name: "source only", scope: EmbedSourceOnly, wantIs: ErrEmbedSourceOnlyUnimplemented},
+		{name: "unknown scope", scope: EmbedScope(99), wantErr: "unknown embed scope 99"},
+	}
 
-	err = NewContainer(WithEmbedScope(EmbedScope(42))).EmitEmbeddedRuntime(context.Background())
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unknown embed scope 42")
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			c := NewContainer()
+			c.embedScope = tc.scope
+
+			err := c.EmitEmbeddedRuntime(t.Context())
+
+			if tc.wantIs != nil {
+				require.ErrorIs(t, err, tc.wantIs)
+				return
+			}
+			require.ErrorContains(t, err, tc.wantErr)
+		})
+	}
+}
+
+func TestEmitEmbeddedRuntime_WritesPayloadIntoDist(t *testing.T) {
+	c := newShutdownScopedContainer(t)
+	baseDir := *c.serverConfig.Paths.BaseDir
+
+	require.NoError(t, c.EmitEmbeddedRuntime(t.Context()))
+
+	assert.DirExists(t, filepath.Join(baseDir, ".piko"))
+	assert.DirExists(t, filepath.Join(baseDir, distDirName, "embed"))
+}
+
+func TestEmitEmbeddedRuntime_FailsWithoutSandboxFactory(t *testing.T) {
+	c := newShutdownScopedContainer(t)
+	factoryErr := errors.New("factory unavailable")
+	c.sandboxFactoryOnce.Do(func() {})
+	c.sandboxFactoryErr = factoryErr
+
+	err := c.EmitEmbeddedRuntime(t.Context())
+
+	require.ErrorIs(t, err, factoryErr)
+}
+
+func TestEmitEmbeddedRuntime_FailsWhenPikoDirectoryCannotBeCreated(t *testing.T) {
+	c := newShutdownScopedContainer(t)
+	baseFile := filepath.Join(t.TempDir(), "not-a-directory")
+	require.NoError(t, os.WriteFile(baseFile, nil, 0o600))
+	c.serverConfig.Paths.BaseDir = new(baseFile)
+
+	err := c.EmitEmbeddedRuntime(t.Context())
+
+	require.ErrorContains(t, err, "ensuring .piko exists")
+}
+
+func TestEmitEmbeddedRuntime_StagesSnapshotOnSecondary(t *testing.T) {
+	owner := newShutdownScopedContainer(t)
+	_, err := owner.getOtterProvider()
+	require.NoError(t, err)
+
+	secondary := newShutdownScopedContainer(t)
+	secondary.serverConfig.Paths.BaseDir = owner.serverConfig.Paths.BaseDir
+	provider, err := secondary.getOtterProvider()
+	require.NoError(t, err)
+	require.True(t, provider.IsSecondary())
+
+	require.NoError(t, secondary.EmitEmbeddedRuntime(t.Context()))
 }
 
 func TestEmitEmbeddedRuntime_PayloadBootsAProductionDaemon(t *testing.T) {
+	skipFullBuildInShortMode(t)
+
 	baseDir := newTestProject(t, map[string]string{"pages/index.pk": testProjectIndexPage})
 	builder := newResolvedContainer(t, baseDir, WithReleaseID("release-embed"))
 	require.NoError(t, BuildProject(context.Background(), GenerateModeAll, builder))

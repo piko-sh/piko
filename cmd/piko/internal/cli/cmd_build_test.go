@@ -21,14 +21,18 @@ package cli
 import (
 	"bytes"
 	"context"
+	"debug/buildinfo"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"piko.sh/piko/aot"
 )
 
 func TestEnsurePikoProject(t *testing.T) {
@@ -403,4 +407,107 @@ func TestRunGo_ReportsTheChildExitCode(t *testing.T) {
 	code = runGo(t.Context(), goInvocation{stdout: &stdout, stderr: &stderr, arguments: []string{"no-such-command"}, environment: nil})
 	assert.NotZero(t, code)
 	assert.Contains(t, stderr.String(), "`go no-such-command` failed")
+}
+
+// TestRunBuild_NativeAOTUsesTheServerRelease exercises the real Go toolchain.
+// go run omits the automatic VCS stamp even when go build records it.
+func TestRunBuild_NativeAOTUsesTheServerRelease(t *testing.T) {
+	generator, err := os.ReadFile("testdata/build-stamp/generator.go")
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, goflags string
+		repository    bool
+	}{
+		{name: "git revision", repository: true},
+		{name: "VCS disabled", goflags: "-buildvcs=false", repository: true},
+		{name: "source archive"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			t.Setenv("GOWORK", "off")
+			t.Setenv("GOENV", "off")
+			t.Setenv("GOFLAGS", tc.goflags)
+			t.Setenv(aot.EnvRequest, "0")
+			makePikoProject(t)
+			require.NoError(t, os.WriteFile("go.mod", []byte("module fixture.example/buildstamp\n\ngo 1.24\n"), 0o600))
+			require.NoError(t, os.WriteFile("cmd/generator/main.go", generator, 0o600))
+			require.NoError(t, os.WriteFile("cmd/main/main.go", []byte("package main\nfunc main() {}\n"), 0o600))
+
+			want := "unversioned"
+			if tc.repository {
+				if _, err := exec.LookPath("git"); err != nil {
+					t.Skip("Git unavailable")
+				}
+				git := func(args ...string) string {
+					t.Helper()
+					cmd := exec.CommandContext(t.Context(), "git", args...)
+					out, err := cmd.CombinedOutput()
+					require.NoError(t, err, "%s", out)
+					return strings.TrimSpace(string(out))
+				}
+				git("init", "-q")
+				git("add", ".")
+				git("-c", "user.name=Build Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
+				if tc.goflags == "" {
+					want = git("rev-parse", "HEAD")
+				}
+			}
+			var stdout, stderr bytes.Buffer
+			code := RunBuildWithIO(t.Context(), []string{"--native-aot", "-o", "server.exe"}, &stdout, &stderr)
+			require.Zero(t, code, stderr.String())
+			manifestRelease := func() string {
+				t.Helper()
+				file, err := os.Open("dist/aot/manifest.json")
+				require.NoError(t, err)
+				defer func() { require.NoError(t, file.Close()) }()
+				manifest, err := aot.Decode(file, aot.Limits{})
+				require.NoError(t, err)
+				return manifest.Build.Release
+			}
+			gotManifest := manifestRelease()
+			assert.Equal(t, want, gotManifest)
+			info, err := buildinfo.ReadFile("server.exe")
+			require.NoError(t, err)
+			got := "unversioned"
+			for _, setting := range info.Settings {
+				if setting.Key == "vcs.revision" {
+					got = setting.Value
+				}
+			}
+			assert.Equal(t, gotManifest, got)
+			if tc.repository && tc.goflags == "" {
+				t.Setenv(aot.EnvRequest, "1")
+				require.NoError(t, os.Remove("dist/aot/manifest.json"))
+				require.Zero(t, RunGenerateWithIO(t.Context(), nil, &stdout, &stderr), stderr.String())
+				assert.Equal(t, want, manifestRelease())
+			}
+		})
+	}
+}
+
+func TestRunBuild_NativeAOTMissingManifestAbortsBuild(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("GOWORK", "off")
+	makePikoProject(t)
+	require.NoError(t, os.WriteFile("go.mod", []byte("module fixture.example/missing\n\ngo 1.24\n"), 0o600))
+	require.NoError(t, os.WriteFile("cmd/generator/main.go", []byte("package main\nfunc main() {}\n"), 0o600))
+	var stdout, stderr bytes.Buffer
+	code := RunBuildWithIO(t.Context(), []string{"--native-aot"}, &stdout, &stderr)
+	require.NotZero(t, code)
+	assert.Contains(t, stderr.String(), "aotgen.Option()")
+	assert.NoFileExists(t, filepath.Join("bin", "app"))
+}
+
+func TestRunBuild_NativeAOTNeedsModeAll(t *testing.T) {
+	t.Chdir(t.TempDir())
+	makePikoProject(t)
+	var calls [][]string
+	stubGoRunner(t, &calls)
+
+	var stdout, stderr bytes.Buffer
+	code := RunBuildWithIO(t.Context(), []string{"--native-aot", "--mode", "assets"}, &stdout, &stderr)
+
+	assert.Equal(t, 1, code)
+	assert.Contains(t, stderr.String(), "--mode all")
+	assert.Empty(t, calls)
 }

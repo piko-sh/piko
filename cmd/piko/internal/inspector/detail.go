@@ -18,86 +18,35 @@
 
 package inspector
 
-// DetailRow is a single labelled key-value pair inside a DetailSection.
-//
-// IsStatus drives status-style colouring in the CLI Printer; the TUI renders every row
-// identically so the flag is ignored there.
-type DetailRow struct {
-	// Label is the dim left-hand cell shown alongside the value.
-	Label string
+import (
+	"piko.sh/piko/internal/monitoringview"
+)
 
-	// Value is the right-hand value text.
-	Value string
+// DetailRow is one label and value pair of a detail view.
+type DetailRow = monitoringview.DetailRow
 
-	// IsStatus, when true, asks the renderer to colourise Value as a resource status
-	// (Healthy / Degraded / Unhealthy).
-	IsStatus bool
-}
+// DetailSection is a group of detail rows with an optional heading.
+type DetailSection = monitoringview.DetailSection
 
-// NewDetailRow returns a plain label and value row.
+// DetailBody is the whole content of a detail view.
+type DetailBody = monitoringview.DetailBody
+
+// NewDetailRow returns a detail row with the given label and value.
 //
-// Takes label (string) which names the value.
-// Takes value (string) which is the text shown for it.
+// Takes label (string) which is the dim left-hand cell.
+// Takes value (string) which is the value shown beside it.
 //
-// Returns DetailRow which is not styled as a status.
+// Returns DetailRow which holds the label and value.
 func NewDetailRow(label, value string) DetailRow {
-	return DetailRow{
-		Label:    label,
-		Value:    value,
-		IsStatus: false,
-	}
+	return monitoringview.NewDetailRow(label, value)
 }
 
-// DetailSection groups labelled rows under an optional heading.
+// NewDetailSection returns a detail section with the given heading and rows.
 //
-// SubSections allow nested groups; the CLI Printer indents them, the TUI flattens them
-// into the panel body.
-type DetailSection struct {
-	// Heading is the optional uppercase heading rendered above the rows.
-	Heading string
-
-	// Rows are the labelled key/value pairs in the section.
-	Rows []DetailRow
-
-	// SubSections are nested sections rendered after the rows.
-	SubSections []DetailSection
-}
-
-// NewDetailSection returns a section of rows under a heading, with no sub-sections.
-//
-// Takes heading (string) which titles the section.
-// Takes rows ([]DetailRow) which are the rows it shows.
+// Takes heading (string) which is the heading, or "" for none.
+// Takes rows ([]DetailRow) which are the section's rows.
 //
 // Returns DetailSection which holds the heading and rows.
 func NewDetailSection(heading string, rows []DetailRow) DetailSection {
-	return DetailSection{
-		Heading:     heading,
-		Rows:        rows,
-		SubSections: nil,
-	}
-}
-
-// DetailBody describes a structured detail view with a title row, optional subtitle, and
-// zero or more sections. Both the CLI describe path and the TUI detail panes render this
-// same shape.
-type DetailBody struct {
-	// Title is the title shown at the top of the body.
-	Title string
-
-	// Subtitle is the dim secondary line shown below the title.
-	Subtitle string
-
-	// Sections holds the grouped rows rendered after the header.
-	Sections []DetailSection
-}
-
-// WithoutHeader returns a copy of body with Title and Subtitle blanked. Use this when
-// rendering the body inside a frame that already shows the title; without it, the frame
-// title and the body title would render side-by-side and look duplicated.
-//
-// Returns DetailBody with Title and Subtitle == "".
-func (b DetailBody) WithoutHeader() DetailBody {
-	b.Title = ""
-	b.Subtitle = ""
-	return b
+	return monitoringview.NewDetailSection(heading, rows)
 }

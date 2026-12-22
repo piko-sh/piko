@@ -627,19 +627,27 @@ func buildMonitoringServiceOpts(serviceConfig *monitoring_domain.ServiceConfig) 
 	return appendWatchdogServiceOpts(serviceOpts, serviceConfig)
 }
 
-// resolveMonitoringFactories returns the service factories from configuration or the
-// default factories if none are configured.
+// resolveMonitoringFactories returns the service factories from configuration, using the
+// default factory for any that is not configured.
 //
 // Takes serviceConfig (*monitoring_domain.ServiceConfig) which may contain custom factory
 // overrides.
 //
 // Returns monitoring_domain.ServiceFactories which contains the resolved factories.
 func resolveMonitoringFactories(serviceConfig *monitoring_domain.ServiceConfig) monitoring_domain.ServiceFactories {
-	if serviceConfig.Factories != nil {
-		return *serviceConfig.Factories
+	defaults := monitoring_adapters.DefaultServiceFactories()
+	if serviceConfig.Factories == nil {
+		return defaults
 	}
 
-	return monitoring_adapters.DefaultServiceFactories()
+	factories := *serviceConfig.Factories
+	if factories.SpanProcessorFactory == nil {
+		factories.SpanProcessorFactory = defaults.SpanProcessorFactory
+	}
+	if factories.MetricsCollectorFactory == nil {
+		factories.MetricsCollectorFactory = defaults.MetricsCollectorFactory
+	}
+	return factories
 }
 
 // appendWatchdogServiceOpts appends watchdog-related service options when watchdog

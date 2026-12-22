@@ -1221,3 +1221,44 @@ func TestWatermillTaskDispatcher_TagsOnlyTasksDispatchedInsideTheBuild(t *testin
 	assert.Equal(t, map[string]string{inside.ID: "build-1", after.ID: ""}, tags,
 		"the store records the tag only for the task dispatched inside the build")
 }
+
+// Test_watermillTaskDispatcher_DispatchDelayedAlongsideStart checks that DispatchDelayed
+// can run on other goroutines while Start runs. The default delayed publisher exists from
+// construction, so every delayed task is scheduled and none is dropped.
+func Test_watermillTaskDispatcher_DispatchDelayedAlongsideStart(t *testing.T) {
+	eventBus := newMockEventBus()
+	store := &orchestrator_domain.MockTaskStore{}
+	config := orchestrator_domain.DefaultDispatcherConfig()
+	config.RecoveryInterval = 0
+
+	dispatcher := newWatermillTaskDispatcher(config, eventBus, store)
+	require.NotNil(t, dispatcher.DelayedPublisher, "the default delayed publisher exists before Start")
+
+	ctx, cancel := context.WithCancelCause(t.Context())
+	started := make(chan error, 1)
+	go func() { started <- dispatcher.Start(ctx) }()
+
+	const tasks = 8
+	var wg sync.WaitGroup
+	for i := range tasks {
+		wg.Go(func() {
+			task := &orchestrator_domain.Task{
+				ID:               fmt.Sprintf("task-%d", i),
+				WorkflowID:       "workflow-1",
+				Executor:         "test-executor",
+				DeduplicationKey: fmt.Sprintf("dedup-%d", i),
+			}
+			assert.NoError(t, dispatcher.DispatchDelayed(t.Context(), task, dispatcher.Clock.Now().Add(time.Hour)))
+		})
+	}
+	wg.Wait()
+	assert.Equal(t, tasks, dispatcher.DelayedPublisher.PendingCount(), "every delayed task was scheduled")
+
+	cancel(errors.New("test cleanup"))
+	select {
+	case err := <-started:
+		assert.NoError(t, err)
+	case <-time.After(15 * time.Second):
+		require.FailNow(t, "Start did not return after context cancellation")
+	}
+}

@@ -21,6 +21,7 @@ package monitoring_domain
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -132,6 +133,9 @@ type Service struct {
 	// providerInfoInspector provides provider information across hexagons.
 	providerInfoInspector ProviderInfoInspector
 
+	// goscriptInspector lists the lang="gs" scripts; nil when the app has none.
+	goscriptInspector GoScriptInspector
+
 	// renderCacheStats provides render cache statistics; nil when not available.
 	renderCacheStats RenderCacheStatsProvider
 
@@ -206,7 +210,7 @@ func NewService(dependencies MonitoringDependencies, factories ServiceFactories,
 	spanProcessor := factories.SpanProcessorFactory(store)
 	metricsCollector := factories.MetricsCollectorFactory(store, config.MetricsCollectionInterval)
 	listenAddr := config.Address
-	if config.Address[0] == ':' {
+	if strings.HasPrefix(config.Address, ":") {
 		listenAddr = config.BindAddress + config.Address
 	}
 
@@ -231,6 +235,7 @@ func NewService(dependencies MonitoringDependencies, factories ServiceFactories,
 		dispatcherInspector:   nil,
 		rateLimiterInspector:  nil,
 		providerInfoInspector: nil,
+		goscriptInspector:     nil,
 		renderCacheStats:      nil,
 		profilingController:   nil,
 		watchdogInspector:     nil,
@@ -282,6 +287,18 @@ func (s *Service) SetProviderInfoInspector(inspector ProviderInfoInspector) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.providerInfoInspector = inspector
+}
+
+// SetGoScriptInspector sets the inspector of the app's lang="gs" scripts. This must be
+// called before Start() for the inspector to be available via the transport.
+//
+// Takes inspector (GoScriptInspector) which may be nil.
+//
+// Safe for concurrent use.
+func (s *Service) SetGoScriptInspector(inspector GoScriptInspector) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.goscriptInspector = inspector
 }
 
 // SetRenderCacheStatsProvider sets the render cache stats provider for reporting cache
@@ -356,6 +373,7 @@ func (s *Service) Start(ctx context.Context) error {
 		ResourceProvider:         s.resourceCollector,
 		HealthProbeService:       s.healthProbeService,
 		ProviderInfoInspector:    s.providerInfoInspector,
+		GoScriptInspector:        s.goscriptInspector,
 		RenderCacheStatsProvider: s.renderCacheStats,
 		ProfilingController:      s.profilingController,
 		WatchdogInspector:        s.watchdogInspector,

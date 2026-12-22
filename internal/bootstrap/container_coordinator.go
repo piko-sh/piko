@@ -113,7 +113,7 @@ func (c *Container) createAnnotatorFSReader(baseDir string) (annotator_domain.FS
 	if c.coordinatorFSReaderOverride != nil {
 		return c.coordinatorFSReaderOverride, nil
 	}
-	sourceSandbox, err := c.createSandbox("annotator-source", baseDir, safedisk.ModeReadOnly)
+	sourceSandbox, err := c.createServiceSandbox("annotator-source", baseDir, safedisk.ModeReadOnly)
 	if err != nil {
 		return nil, fmt.Errorf("creating annotator source sandbox: %w", err)
 	}
@@ -435,7 +435,7 @@ func (c *Container) createCoordinatorFSReader() (annotator_domain.FSReaderPort, 
 	if c.coordinatorFSReaderOverride != nil {
 		return c.coordinatorFSReaderOverride, nil
 	}
-	sourceSandbox, err := c.createSandbox("coordinator-source", deref(c.serverConfig.Paths.BaseDir, "."), safedisk.ModeReadOnly)
+	sourceSandbox, err := c.createServiceSandbox("coordinator-source", deref(c.serverConfig.Paths.BaseDir, "."), safedisk.ModeReadOnly)
 	if err != nil {
 		return nil, fmt.Errorf("creating coordinator source sandbox: %w", err)
 	}
@@ -503,7 +503,7 @@ func (c *Container) getCoordinatorOptions() []coordinator_domain.CoordinatorOpti
 
 	serverConfig := c.serverConfig
 	baseDir := deref(serverConfig.Paths.BaseDir, ".")
-	baseDirSandbox, err := c.createSandbox("coordinator-basedir", baseDir, safedisk.ModeReadOnly)
+	baseDirSandbox, err := c.createServiceSandbox("coordinator-basedir", baseDir, safedisk.ModeReadOnly)
 	if err == nil {
 		opts = append(opts, coordinator_domain.WithBaseDirSandbox(baseDirSandbox))
 	}
@@ -1065,7 +1065,7 @@ func (c *Container) createDefaultTypeInspectorManager() {
 	}
 
 	var provider inspector_domain.TypeDataProvider
-	cacheSandbox, err := c.createSandbox("type-inspector-cache", cacheDir, safedisk.ModeReadWrite)
+	cacheSandbox, err := c.createServiceSandbox("type-inspector-cache", cacheDir, safedisk.ModeReadWrite)
 	if err != nil {
 		l.Warn(ctx, "Type inspector disk cache unavailable (read-only filesystem?); continuing without it, so type inspection recomputes instead of caching",
 			logger_domain.String("cacheDir", cacheDir), logger_domain.Error(err))

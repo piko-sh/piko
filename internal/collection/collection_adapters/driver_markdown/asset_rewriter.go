@@ -20,6 +20,8 @@ package driver_markdown
 
 import (
 	"context"
+	"errors"
+	"io"
 	"path/filepath"
 	"strings"
 
@@ -220,6 +222,7 @@ func rewriteRelativeURLs(ctx context.Context, params rewriteParams, raw string) 
 func (s *rewriteState) handleToken(ctx context.Context, lexer *htmllexer.Lexer) (done, stop bool) {
 	switch lexer.Next() { //nolint:exhaustive // exhaustive case-set intentionally partial; missing entries are no-ops
 	case htmllexer.ErrorToken:
+		s.reportLexerStop(ctx, lexer.Err())
 		return true, true
 
 	case htmllexer.StartTagToken:
@@ -238,6 +241,30 @@ func (s *rewriteState) handleToken(ctx context.Context, lexer *htmllexer.Lexer) 
 		return s.handleAttribute(ctx, lexer)
 	}
 	return true, false
+}
+
+// reportLexerStop logs why the lexer stopped when it was not the plain end of the input.
+// The rewrite is best effort, so the replacements found before the stop are still
+// applied.
+//
+// Takes err (error) which is the lexer's error state at the error token.
+func (s *rewriteState) reportLexerStop(ctx context.Context, err error) {
+	if err == nil || errors.Is(err, io.EOF) {
+		return
+	}
+
+	_, l := logger_domain.From(ctx, log)
+
+	if errors.Is(err, htmllexer.ErrUnterminatedForeignContent) {
+		l.Debug(ctx, "Raw HTML has an unterminated <svg> or <math> block; rewriting stops there",
+			logger_domain.String(keyPath, s.mdRelativePath),
+			logger_domain.Error(err))
+		return
+	}
+
+	l.Debug(ctx, "Raw HTML lexer stopped with an error; rewriting stops there",
+		logger_domain.String(keyPath, s.mdRelativePath),
+		logger_domain.Error(err))
 }
 
 // handleAttribute processes an attribute token for the current tag and dispatches to the

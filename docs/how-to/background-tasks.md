@@ -164,6 +164,8 @@ The following pages cover the pieces this guide combines:
 
 - [How to register a lifecycle component](lifecycle.md) for `OnStart` and `OnStop` mechanics.
 - [Lifecycle API reference](../reference/lifecycle-api.md) for the interfaces.
+- [How to embed a Piko server in-process](embed-in-process.md) for running workers inside another Go program.
+- [SSR server API](../reference/ssr-server-api.md) for the order of `Start`, `Stop` and `Close`.
 - [Clock API reference](../reference/clock-api.md) for `Clock`, `Ticker`, and the mock used in tests.
 - [How to send notifications](notifications.md) for sending out-of-band messages from a background worker.
 - [How to write email templates](email-templates.md) for rendering the messages those workers send.

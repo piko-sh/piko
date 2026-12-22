@@ -568,25 +568,18 @@ func (c *Container) loadEmbeddedRegistryDAL() (registry_domain.MetadataStore, er
 	l.Internal(ctx, "Creating registry DAL from embedded .piko filesystem")
 
 	registryCache, err := persistence.LoadRegistryCacheFromFS(
-		c.GetAppContext(), c.embeddedPikoFS, defaultRegistryCapacity)
+		ctx, c.embeddedPikoFS, defaultRegistryCapacity)
 	if err != nil {
 		return nil, fmt.Errorf("loading registry cache from embedded fs: %w", err)
 	}
 
-	shutdown.Register(c.GetAppContext(), "EmbeddedRegistryCache", func(ctx context.Context) error {
+	shutdown.Register(ctx, "EmbeddedRegistryCache", func(ctx context.Context) error {
 		return registryCache.Close(ctx)
 	})
 
-	dal, dalErr := registry_otter.NewOtterDAL(
-		registry_otter.Config{},
-		registry_otter.WithCache(registryCache),
-	)
+	dal, dalErr := registry_otter.Restore(ctx, registryCache, 0)
 	if dalErr != nil {
 		return nil, fmt.Errorf("creating embedded registry DAL: %w", dalErr)
-	}
-
-	if rebuilder, ok := dal.(interface{ RebuildIndexes(context.Context) }); ok {
-		rebuilder.RebuildIndexes(c.GetAppContext())
 	}
 
 	c.captureRegistryInspector(dal)
@@ -1005,7 +998,7 @@ func (c *Container) createDefaultRenderRegistry() {
 	if err != nil {
 		l.Panic(ctx, "Failed to get registry service, cannot create render registry", logger_domain.Error(err))
 	}
-	c.renderRegistry = render_adapters.NewDataLoaderRegistryAdapter(registryService, &render_adapters.DataLoaderAdapterConfig{}, deref(c.serverConfig.Paths.ArtefactServePath, "/_piko/assets"))
+	c.renderRegistry = render_adapters.NewDataLoaderRegistryAdapter(registryService, &render_adapters.DataLoaderAdapterConfig{FrameworkAssets: c.FrameworkAssets()}, deref(c.serverConfig.Paths.ArtefactServePath, "/_piko/assets"))
 
 	if closer, ok := c.renderRegistry.(interface{ Close() }); ok {
 		shutdown.Register(c.GetAppContext(), "RenderRegistry", func(_ context.Context) error {

@@ -1201,6 +1201,117 @@ var RateLimiterInspectorService_ServiceDesc = grpc.ServiceDesc{
 }
 
 const (
+	GoScriptInspectorService_ListGoScriptComponents_FullMethodName = "/piko.monitoring.v1.GoScriptInspectorService/ListGoScriptComponents"
+)
+
+// GoScriptInspectorServiceClient is the client API for GoScriptInspectorService service.
+//
+// For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
+//
+// GoScriptInspectorService lists the page's lang="gs" scripts as the dev widget's
+// GoScript tab shows them (the catalogue at /_piko/dev/gs): each script's generation,
+// browser target, diagnostics of its last compile and goscript's explain remarks.
+type GoScriptInspectorServiceClient interface {
+	ListGoScriptComponents(ctx context.Context, in *ListGoScriptComponentsRequest, opts ...grpc.CallOption) (*ListGoScriptComponentsResponse, error)
+}
+
+type goScriptInspectorServiceClient struct {
+	cc grpc.ClientConnInterface
+}
+
+func NewGoScriptInspectorServiceClient(cc grpc.ClientConnInterface) GoScriptInspectorServiceClient {
+	return &goScriptInspectorServiceClient{cc}
+}
+
+func (c *goScriptInspectorServiceClient) ListGoScriptComponents(ctx context.Context, in *ListGoScriptComponentsRequest, opts ...grpc.CallOption) (*ListGoScriptComponentsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListGoScriptComponentsResponse)
+	err := c.cc.Invoke(ctx, GoScriptInspectorService_ListGoScriptComponents_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// GoScriptInspectorServiceServer is the server API for GoScriptInspectorService service.
+// All implementations must embed UnimplementedGoScriptInspectorServiceServer
+// for forward compatibility.
+//
+// GoScriptInspectorService lists the page's lang="gs" scripts as the dev widget's
+// GoScript tab shows them (the catalogue at /_piko/dev/gs): each script's generation,
+// browser target, diagnostics of its last compile and goscript's explain remarks.
+type GoScriptInspectorServiceServer interface {
+	ListGoScriptComponents(context.Context, *ListGoScriptComponentsRequest) (*ListGoScriptComponentsResponse, error)
+	mustEmbedUnimplementedGoScriptInspectorServiceServer()
+}
+
+// UnimplementedGoScriptInspectorServiceServer must be embedded to have
+// forward compatible implementations.
+//
+// NOTE: this should be embedded by value instead of pointer to avoid a nil
+// pointer dereference when methods are called.
+type UnimplementedGoScriptInspectorServiceServer struct{}
+
+func (UnimplementedGoScriptInspectorServiceServer) ListGoScriptComponents(context.Context, *ListGoScriptComponentsRequest) (*ListGoScriptComponentsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListGoScriptComponents not implemented")
+}
+func (UnimplementedGoScriptInspectorServiceServer) mustEmbedUnimplementedGoScriptInspectorServiceServer() {
+}
+func (UnimplementedGoScriptInspectorServiceServer) testEmbeddedByValue() {}
+
+// UnsafeGoScriptInspectorServiceServer may be embedded to opt out of forward compatibility for this service.
+// Use of this interface is not recommended, as added methods to GoScriptInspectorServiceServer will
+// result in compilation errors.
+type UnsafeGoScriptInspectorServiceServer interface {
+	mustEmbedUnimplementedGoScriptInspectorServiceServer()
+}
+
+func RegisterGoScriptInspectorServiceServer(s grpc.ServiceRegistrar, srv GoScriptInspectorServiceServer) {
+	// If the following call panics, it indicates UnimplementedGoScriptInspectorServiceServer was
+	// embedded by pointer and is nil.  This will cause panics if an
+	// unimplemented method is ever invoked, so we test this at initialization
+	// time to prevent it from happening at runtime later due to I/O.
+	if t, ok := srv.(interface{ testEmbeddedByValue() }); ok {
+		t.testEmbeddedByValue()
+	}
+	s.RegisterService(&GoScriptInspectorService_ServiceDesc, srv)
+}
+
+func _GoScriptInspectorService_ListGoScriptComponents_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListGoScriptComponentsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GoScriptInspectorServiceServer).ListGoScriptComponents(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GoScriptInspectorService_ListGoScriptComponents_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GoScriptInspectorServiceServer).ListGoScriptComponents(ctx, req.(*ListGoScriptComponentsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+// GoScriptInspectorService_ServiceDesc is the grpc.ServiceDesc for GoScriptInspectorService service.
+// It's only intended for direct use with grpc.RegisterService,
+// and not to be introspected or modified (even as a copy)
+var GoScriptInspectorService_ServiceDesc = grpc.ServiceDesc{
+	ServiceName: "piko.monitoring.v1.GoScriptInspectorService",
+	HandlerType: (*GoScriptInspectorServiceServer)(nil),
+	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "ListGoScriptComponents",
+			Handler:    _GoScriptInspectorService_ListGoScriptComponents_Handler,
+		},
+	},
+	Streams:  []grpc.StreamDesc{},
+	Metadata: "monitoring.proto",
+}
+
+const (
 	ProviderInfoService_ListResourceTypes_FullMethodName    = "/piko.monitoring.v1.ProviderInfoService/ListResourceTypes"
 	ProviderInfoService_ListProviders_FullMethodName        = "/piko.monitoring.v1.ProviderInfoService/ListProviders"
 	ProviderInfoService_DescribeProvider_FullMethodName     = "/piko.monitoring.v1.ProviderInfoService/DescribeProvider"

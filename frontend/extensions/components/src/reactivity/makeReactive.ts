@@ -16,6 +16,8 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
+import {debugMark} from '../../../../shared/utils/debugTrace';
+
 /** Array methods that mutate the array and should trigger reactivity. */
 const arrayMutatorMethods = ['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse'];
 
@@ -156,6 +158,7 @@ function createArrayProxy<T extends unknown[]>(
                         context.changedPropsSet.add(parentProp);
                     }
                     if (context?.scheduleRender) {
+                        debugMark('reactive.change', prop);
                         context.scheduleRender();
                     }
                     return result;
@@ -175,6 +178,7 @@ function createArrayProxy<T extends unknown[]>(
                 context.changedPropsSet.add(parentProp);
             }
             if (context?.scheduleRender) {
+                debugMark('reactive.change', typeof prop === 'string' ? prop : parentProp);
                 context.scheduleRender();
             }
             return true;
@@ -223,6 +227,7 @@ function createObjectProxy<T extends object>(
                 context.changedPropsSet.add(prop);
             }
             if (context?.scheduleRender) {
+                debugMark('reactive.change', typeof prop === 'string' ? prop : undefined);
                 context.scheduleRender();
             }
             return true;

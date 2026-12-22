@@ -23,19 +23,272 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/goleak"
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/coordinator/coordinator_domain"
 	"piko.sh/piko/internal/coordinator/coordinator_dto"
+	"piko.sh/piko/internal/daemon/daemon_dto"
 	"piko.sh/piko/internal/orchestrator/orchestrator_domain"
 	"piko.sh/piko/internal/seo/seo_dto"
+	"piko.sh/piko/internal/testutil/leakcheck"
 )
+
+// carrierObservation is what a final router saw of the per-request carrier.
+type carrierObservation struct {
+	present         bool
+	otelExtracted   bool
+	developmentMode bool
+}
+
+// observingRouter returns a final router that reports the carrier each request carries.
+func observingRouter(t *testing.T) (http.Handler, <-chan carrierObservation) {
+	t.Helper()
+
+	seen := make(chan carrierObservation, 1)
+	router := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		pctx := daemon_dto.PikoRequestCtxFromContext(r.Context())
+		if pctx == nil {
+			seen <- carrierObservation{}
+		} else {
+			seen <- carrierObservation{
+				present:         true,
+				otelExtracted:   pctx.OtelExtracted,
+				developmentMode: pctx.DevelopmentMode,
+			}
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	return router, seen
+}
+
+// idleCoordinator returns a coordinator whose subscription channel stays open and never
+// delivers, so a listener on it only exits when its context is cancelled.
+func idleCoordinator(unsubscribed *atomic.Int64) *coordinator_domain.MockCoordinatorService {
+	notifications := make(chan coordinator_domain.BuildNotification)
+	return &coordinator_domain.MockCoordinatorService{
+		SubscribeFunc: func(string) (<-chan coordinator_domain.BuildNotification, coordinator_domain.UnsubscribeFunc) {
+			return notifications, func() { unsubscribed.Add(1) }
+		},
+	}
+}
+
+func TestInProcessHandler_WrapsCarrier(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name            string
+		developmentMode bool
+	}{
+		{name: "production config", developmentMode: false},
+		{name: "development config", developmentMode: true},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			router, seen := observingRouter(t)
+			service := mustBuildDaemonService(t, &DaemonServiceDependencies{
+				FinalRouter:  router,
+				DaemonConfig: DaemonConfig{DevelopmentMode: testCase.developmentMode},
+			})
+			t.Cleanup(func() { assert.NoError(t, service.Stop(context.Background())) })
+
+			handler := service.InProcessHandler(t.Context())
+			require.NotNil(t, handler)
+
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/probe", nil))
+			wrapped := <-seen
+
+			assert.Equal(t, http.StatusNoContent, recorder.Code)
+			assert.True(t, wrapped.present, "the in-process handler must attach the carrier")
+			assert.True(t, wrapped.otelExtracted, "OtelExtracted is set only by the tracing wrapper")
+			assert.Equal(t, testCase.developmentMode, wrapped.developmentMode,
+				"DevelopmentMode must follow the daemon configuration")
+
+			service.GetHandler().ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/probe", nil))
+			raw := <-seen
+
+			assert.False(t, raw.present, "GetHandler must stay the raw router, without the carrier")
+		})
+	}
+}
+
+func TestInProcessHandler_ProdDisablesWatchMode(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name            string
+		developmentMode bool
+		wantWatchMode   bool
+	}{
+		{name: "production turns watch mode off", developmentMode: false, wantWatchMode: false},
+		{name: "development leaves watch mode on", developmentMode: true, wantWatchMode: true},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			watchMode := true
+			service := mustBuildDaemonService(t, &DaemonServiceDependencies{
+				WatchMode:    &watchMode,
+				DaemonConfig: DaemonConfig{DevelopmentMode: testCase.developmentMode},
+			})
+			t.Cleanup(func() { assert.NoError(t, service.Stop(context.Background())) })
+
+			service.InProcessHandler(t.Context())
+
+			assert.Equal(t, testCase.wantWatchMode, watchMode)
+		})
+	}
+
+	t.Run("production without a watch-mode flag", func(t *testing.T) {
+		t.Parallel()
+
+		service := mustBuildDaemonService(t, &DaemonServiceDependencies{WatchMode: nil})
+		t.Cleanup(func() { assert.NoError(t, service.Stop(context.Background())) })
+
+		assert.NotPanics(t, func() { service.InProcessHandler(t.Context()) })
+	})
+}
+
+func TestInProcessHandler_Idempotent(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name              string
+		developmentMode   bool
+		wantSubscriptions int64
+	}{
+		{name: "production", developmentMode: false, wantSubscriptions: 0},
+		{name: "development", developmentMode: true, wantSubscriptions: 1},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			var unsubscribed atomic.Int64
+			coordinator := idleCoordinator(&unsubscribed)
+			watchMode := true
+			service := mustBuildDaemonService(t, &DaemonServiceDependencies{
+				BuildEvents:  coordinator,
+				WatchMode:    &watchMode,
+				DaemonConfig: DaemonConfig{DevelopmentMode: testCase.developmentMode},
+			})
+			t.Cleanup(func() { assert.NoError(t, service.Stop(context.Background())) })
+
+			first := service.InProcessHandler(t.Context())
+			watchMode = true
+			second := service.InProcessHandler(t.Context())
+
+			assert.Same(t, first, second, "a second call must return the same handler")
+			assert.Equal(t, testCase.wantSubscriptions, coordinator.SubscribeCallCount.Load(),
+				"a second call must not subscribe again")
+			assert.True(t, watchMode, "a second call must not repeat the run-mode side effects")
+		})
+	}
+}
+
+func TestInProcessHandler_AfterStopDoesNotSubscribe(t *testing.T) {
+	t.Parallel()
+
+	var unsubscribed atomic.Int64
+	coordinator := idleCoordinator(&unsubscribed)
+	service := mustBuildDaemonService(t, &DaemonServiceDependencies{
+		BuildEvents:  coordinator,
+		DaemonConfig: DaemonConfig{DevelopmentMode: true},
+	})
+
+	require.NoError(t, service.Stop(t.Context()))
+	handler := service.InProcessHandler(t.Context())
+
+	assert.NotNil(t, handler)
+	assert.Zero(t, coordinator.SubscribeCallCount.Load(),
+		"a stopped daemon must not start a subscription nothing would end")
+}
+
+func TestInProcessHandler_KeepsAHandlerWhenPreparationPanics(t *testing.T) {
+	t.Parallel()
+
+	coordinator := &coordinator_domain.MockCoordinatorService{
+		SubscribeFunc: func(string) (<-chan coordinator_domain.BuildNotification, coordinator_domain.UnsubscribeFunc) {
+			panic("subscription failed")
+		},
+	}
+	service := mustBuildDaemonService(t, &DaemonServiceDependencies{
+		BuildEvents:  coordinator,
+		DaemonConfig: DaemonConfig{DevelopmentMode: true},
+	})
+	t.Cleanup(func() { assert.NoError(t, service.Stop(context.Background())) })
+
+	assert.Panics(t, func() { service.InProcessHandler(t.Context()) })
+
+	assert.NotNil(t, service.InProcessHandler(t.Context()),
+		"a call after a failed preparation must still get a handler")
+}
+
+// TestStop_UnsubscribesCoordinator is deliberately not parallel: it asserts that no
+// goroutine it started survives Stop, which needs no other test starting goroutines.
+func TestStop_UnsubscribesCoordinator(t *testing.T) {
+	ignoreExisting := goleak.IgnoreCurrent()
+
+	var unsubscribed atomic.Int64
+	coordinator := idleCoordinator(&unsubscribed)
+	service := mustBuildDaemonService(t, &DaemonServiceDependencies{
+		BuildEvents:  coordinator,
+		DaemonConfig: DaemonConfig{DevelopmentMode: true},
+	})
+
+	service.InProcessHandler(t.Context())
+	require.Equal(t, int64(1), coordinator.SubscribeCallCount.Load())
+
+	require.NoError(t, service.Stop(t.Context()))
+	assert.Equal(t, int64(1), unsubscribed.Load(), "Stop must unsubscribe from the coordinator")
+
+	require.NoError(t, service.Stop(t.Context()))
+	assert.Equal(t, int64(1), unsubscribed.Load(), "a second Stop must not unsubscribe again")
+
+	assert.NoError(t, leakcheck.FindLeaks(ignoreExisting),
+		"the build-notification listener must have exited, although its channel was never closed")
+}
+
+func TestStop_WithoutInProcessHandler(t *testing.T) {
+	t.Parallel()
+
+	coordinator := &coordinator_domain.MockCoordinatorService{}
+	mockServer := &MockServerAdapter{
+		ShutdownFunc: func(_ context.Context) error {
+			return nil
+		},
+	}
+	service := mustBuildDaemonService(t, &DaemonServiceDependencies{
+		BuildEvents:  coordinator,
+		Server:       mockServer,
+		DaemonConfig: DaemonConfig{DevelopmentMode: true},
+	})
+
+	require.NoError(t, service.Stop(t.Context()))
+
+	assert.Zero(t, coordinator.SubscribeCallCount.Load(), "Stop must not subscribe")
+	assert.Positive(t, mockServer.ShutdownCallCount.Load(), "Stop must still shut the server down")
+	select {
+	case <-service.stopChan:
+	default:
+		assert.Fail(t, "Stop must still close the stop channel")
+	}
+}
 
 func TestNewService_DefaultsToFallbackSignalNotifier(t *testing.T) {
 	t.Parallel()

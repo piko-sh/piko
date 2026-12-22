@@ -54,6 +54,7 @@ import (
 	"piko.sh/piko/internal/resolver/resolver_domain"
 	"piko.sh/piko/internal/shutdown"
 	"piko.sh/piko/internal/video/video_domain"
+	"piko.sh/piko/wdk/goroutine"
 	"piko.sh/safedisk"
 )
 
@@ -165,7 +166,7 @@ func (c *Container) createCapabilityWithCompiler(
 
 	var inputReader compiler_domain.InputReaderPort
 	if localDirExists {
-		sourceSandbox, sandboxErr := c.createSandbox("capability-source", componentsDir, safedisk.ModeReadOnly)
+		sourceSandbox, sandboxErr := c.createServiceSandbox("capability-source", componentsDir, safedisk.ModeReadOnly)
 		if sandboxErr != nil {
 			return nil, sandboxErr
 		}
@@ -206,7 +207,7 @@ func (c *Container) createCapabilityWithCompiler(
 // Returns compiler_domain.CSSPreProcessorPort which resolves CSS imports.
 // Returns error when sandbox creation fails.
 func (c *Container) createCSSPreProcessor(resolver resolver_domain.ResolverPort, baseDir string) (compiler_domain.CSSPreProcessorPort, error) {
-	sourceSandbox, err := c.createSandbox("compiler-css-source", baseDir, safedisk.ModeReadOnly)
+	sourceSandbox, err := c.createServiceSandbox("compiler-css-source", baseDir, safedisk.ModeReadOnly)
 	if err != nil {
 		return nil, fmt.Errorf("creating CSS pre-processor sandbox: %w", err)
 	}
@@ -402,8 +403,13 @@ func (c *Container) createOrchestratorServiceCore() (orchestrator.Service, regis
 		return nil, nil, fmt.Errorf("failed to create orchestrator service: %w", err)
 	}
 
-	compilerExecutor := orchestrator_adapters.NewCompilerExecutor(registryService, capabilityService,
-		orchestrator_adapters.WithEmptyOutputs(c.compileEmptyOutputs()))
+	executorOptions := []orchestrator_adapters.CompilerExecutorOption{
+		orchestrator_adapters.WithEmptyOutputs(c.compileEmptyOutputs()),
+	}
+	if extension := c.buildExtension; extension != nil {
+		executorOptions = append(executorOptions, orchestrator_adapters.WithCompilerExecutionContext(extension.ExecutionContext))
+	}
+	compilerExecutor := orchestrator_adapters.NewCompilerExecutor(registryService, capabilityService, executorOptions...)
 	if err := orcService.RegisterExecutor(c.GetAppContext(), orchestrator_adapters.ExecutorNameArtefactCompiler, compilerExecutor); err != nil {
 		return nil, nil, fmt.Errorf("failed to register compiler executor: %w", err)
 	}
@@ -510,8 +516,14 @@ func (c *Container) setupOrchestratorBridge(orcService orchestrator.Service, reg
 	if err != nil {
 		return nil, fmt.Errorf("getting event bus for orchestrator bridge: %w", err)
 	}
+	bridgeOptions := []orchestrator_adapters.BridgeOption{
+		orchestrator_adapters.WithBridgeEmptyOutputs(c.compileEmptyOutputs()),
+	}
+	if refresh := c.readyVariantRefresh(registryService); refresh != nil {
+		bridgeOptions = append(bridgeOptions, orchestrator_adapters.WithReadyVariantRefresh(refresh))
+	}
 	bridge := orchestrator_adapters.NewArtefactWorkflowBridge(registryService, orcService, orcService.GetTaskDispatcher(), eventBus,
-		orchestrator_adapters.WithBridgeEmptyOutputs(c.compileEmptyOutputs()))
+		bridgeOptions...)
 
 	wait, err := bridge.StartListening(c.GetAppContext(), eventBus)
 	if err != nil {
@@ -535,12 +547,30 @@ func (c *Container) compileEmptyOutputs() *orchestrator_adapters.EmptyOutputs {
 
 // startOrchestratorBackground starts the orchestrator service in the background.
 //
+// On shutdown it cancels the run context, stops the service and waits for Run to return,
+// giving up when the shutdown hook's own context ends.
+//
 // Takes orcService (orchestrator.Service) which is the orchestrator to start.
 //
 // Concurrency: safe for concurrent use; the spawned goroutine runs until shutdown.
 func (c *Container) startOrchestratorBackground(orcService orchestrator.Service) {
-	go orcService.Run(c.GetAppContext())
-	shutdown.Register(c.GetAppContext(), "Orchestrator", func(_ context.Context) error { orcService.Stop(); return nil })
+	runCtx, cancel := context.WithCancelCause(c.GetAppContext())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer goroutine.RecoverPanic(runCtx, "bootstrap.orchestratorRun")
+		orcService.Run(runCtx)
+	}()
+	shutdown.Register(c.GetAppContext(), "Orchestrator", func(ctx context.Context) error {
+		cancel(errors.New("orchestrator shutting down"))
+		orcService.Stop()
+		select {
+		case <-done:
+			return nil
+		case <-ctx.Done():
+			return fmt.Errorf("waiting for the orchestrator to stop: %w", context.Cause(ctx))
+		}
+	})
 }
 
 // ScheduleGCTasks seeds the GC task queue with the first hint processing task. The

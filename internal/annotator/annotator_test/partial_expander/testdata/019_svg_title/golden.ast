@@ -1,0 +1,19 @@
+/*
+--- BEGIN AST DUMP ---
+
+<main [ANNOTATIONS: OriginPackage: main_aaf9a2e0 OriginPath: main.pk]>
+  <svg height="16" role="img" width="16" [ANNOTATIONS: OriginPackage: main_aaf9a2e0 OriginPath: main.pk]>
+    <title [ANNOTATIONS: OriginPackage: main_aaf9a2e0 OriginPath: main.pk]>
+      "An svg's title"
+    </title>
+    <circle cx="8" cy="8" r="7" [ANNOTATIONS: OriginPackage: main_aaf9a2e0 OriginPath: main.pk] />
+  </svg>
+  <div class="card" [ANNOTATIONS: OriginPackage: partials_card_bfc4a3cf OriginPath: partials/card.pk PARTIAL InvKey: card_6529585e Package: partials_card_bfc4a3cf InvPackage: main_aaf9a2e0]>
+    <p [ANNOTATIONS: OriginPackage: partials_card_bfc4a3cf OriginPath: partials/card.pk]>
+      "Simple Card Content"
+    </p>
+  </div>
+</main>
+
+--- END AST DUMP ---
+*/

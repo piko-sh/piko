@@ -190,6 +190,13 @@ const (
 	// variantSource is the variant identifier for original source content.
 	variantSource = "source"
 
+	// variantMinified and variantTranspiledJS are the build profiles' names for the
+	// minified output and the TypeScript transpilation (lifecycle_domain's
+	// profileMinified and profileTranspiledJS); the compressed variants are made from
+	// the first that exists.
+	variantMinified     = "minified"
+	variantTranspiledJS = "transpiled_js"
+
 	// hlsVariantPrefix is the prefix added to quality names to form HLS variant IDs.
 	hlsVariantPrefix = "hls_"
 

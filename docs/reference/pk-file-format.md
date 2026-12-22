@@ -77,6 +77,10 @@ Double curly braces interpolate values from the `state` object, which holds the 
 
 The [directives reference](directives.md) lists every available directive, such as `p-if`, `p-for`, `p-on` and `p-class`.
 
+### Inline SVG and MathML
+
+You can write `<svg>` and `<math>` elements straight into the template. Text inside them, such as an SVG `<title>` or `<text>`, may contain quotes and `<` characters. Every `<svg>` and `<math>` element must have a closing tag or be self-closing (`<svg/>`). An unclosed one would swallow the rest of the file, so the compiler stops with an error that names the element and where it starts.
+
 ## Script section
 
 The `<script type="application/x-go">` section contains the page's Go server logic. The parser also accepts `type="application/go"`, `lang="go"` and `lang="golang"` as equivalent.

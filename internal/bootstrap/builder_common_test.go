@@ -31,15 +31,33 @@ import (
 	"piko.sh/piko/internal/templater/templater_domain"
 )
 
-type initialTasksLifecycle struct {
+var (
+	// errWaitAbandoned is the cause the tests give a context that ends a wait early.
+	errWaitAbandoned = errors.New("wait abandoned")
+)
+
+// panickingTasksRunner is a lifecycle service whose RunInitialTasks panics.
+type panickingTasksRunner struct {
 	lifecycle_domain.LifecycleService
-	err  error
-	done chan struct{}
 }
 
-func (l *initialTasksLifecycle) RunInitialTasks(context.Context) error {
-	defer close(l.done)
-	return l.err
+func (*panickingTasksRunner) RunInitialTasks(_ context.Context) error {
+	panic("seeding exploded")
+}
+
+// initialTasksRunner is a lifecycle service whose RunInitialTasks blocks until release is
+// closed and then returns err. Only RunInitialTasks is implemented; the embedded interface
+// is nil, so any other call fails the test loudly with a nil dereference.
+type initialTasksRunner struct {
+	lifecycle_domain.LifecycleService
+
+	err     error
+	release chan struct{}
+}
+
+func (r *initialTasksRunner) RunInitialTasks(_ context.Context) error {
+	<-r.release
+	return r.err
 }
 
 func TestNewDefaultPdfFontEntries(t *testing.T) {
@@ -81,38 +99,177 @@ func TestSetupPdfWriterService_InstallsTheService(t *testing.T) {
 func waitForInitialTasks(t *testing.T, c *Container) {
 	t.Helper()
 
-	require.NotNil(t, c.initialTasksDone)
+	require.NotNil(t, c.initialTasks)
 	select {
-	case <-c.initialTasksDone:
+	case <-c.initialTasks.done:
 	case <-t.Context().Done():
 		t.Fatal("initial tasks did not finish")
 	}
 }
 
-func TestRunInitialTasksInBackground(t *testing.T) {
+func TestRunInitialTasksInBackground_RecordsTheErrorEvenAfterShutdownBegan(t *testing.T) {
+	t.Parallel()
+
+	shuttingDown, cancel := context.WithCancelCause(t.Context())
+	cancel(errors.New("application shutting down"))
+	runner := &initialTasksRunner{err: context.Canceled, release: closedChannel()}
+	container := &Container{}
+
+	runInitialTasksInBackground(shuttingDown, container, runner)
+	waitForInitialTasks(t, container)
+
+	assert.ErrorIs(t, container.initialTasks.err, context.Canceled)
+}
+
+func TestRunInitialTasksInBackground_RecordsAPanicAsAnError(t *testing.T) {
+	t.Parallel()
+
+	container := &Container{}
+	runInitialTasksInBackground(t.Context(), container, &panickingTasksRunner{})
+	waitForInitialTasks(t, container)
+
+	err := AwaitInitialTasks(t.Context(), container)
+	require.ErrorIs(t, err, errInitialTasksPanicked, "panicked seeding must never be reported as done")
+	assert.ErrorContains(t, err, "seeding exploded", "the error carries the panic value")
+	assert.NotContains(t, err.Error(), "goroutine ", "the error must not carry a stack")
+}
+
+func TestAwaitInitialTasks(t *testing.T) {
+	t.Parallel()
+
+	taskErr := errors.New("theme seeding failed")
+
 	testCases := []struct {
-		err    error
-		name   string
-		cancel bool
+		container   *Container
+		wantErr     error
+		name        string
+		cancelFirst bool
 	}{
-		{name: "tasks succeed"},
-		{name: "tasks fail while the application runs", err: errors.New("seeding failed")},
-		{name: "tasks fail after shutdown began", err: context.Canceled, cancel: true},
+		{
+			name:      "an assembled daemon with no initial tasks (dev-i) returns nil at once",
+			container: assembledContainer(),
+		},
+		{
+			name:      "a container no daemon was assembled from is an error, not success",
+			container: &Container{},
+			wantErr:   errAwaitNoDaemon,
+		},
+		{
+			name:        "a misordered call is an error even with an ended context",
+			container:   &Container{},
+			cancelFirst: true,
+			wantErr:     errAwaitNoDaemon,
+		},
+		{
+			name:      "finished with an error returns that error",
+			container: containerWithTasks(&initialTasksState{done: closedChannel(), err: taskErr}),
+			wantErr:   taskErr,
+		},
+		{
+			name:      "finished cleanly returns nil",
+			container: containerWithTasks(&initialTasksState{done: closedChannel()}),
+		},
+		{
+			name:        "context ending first returns the context error",
+			container:   containerWithTasks(&initialTasksState{done: make(chan struct{})}),
+			cancelFirst: true,
+			wantErr:     errWaitAbandoned,
+		},
+		{
+			name:        "an ended context wins over tasks that also finished",
+			container:   containerWithTasks(&initialTasksState{done: closedChannel()}),
+			cancelFirst: true,
+			wantErr:     errWaitAbandoned,
+		},
+		{
+			name:        "an ended context is reported in dev-i too",
+			container:   assembledContainer(),
+			cancelFirst: true,
+			wantErr:     errWaitAbandoned,
+		},
+		{
+			name:      "a nil container is an error, not a panic",
+			container: nil,
+			wantErr:   errAwaitNilContainer,
+		},
 	}
 
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithCancelCause(context.Background())
-			defer cancel(errors.New("test finished"))
-			if tc.cancel {
-				cancel(errors.New("application shutting down"))
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancelCause(t.Context())
+			t.Cleanup(func() { cancel(nil) })
+			if testCase.cancelFirst {
+				cancel(errWaitAbandoned)
 			}
-			lifecycle := &initialTasksLifecycle{err: tc.err, done: make(chan struct{})}
 
-			finished := runInitialTasksInBackground(ctx, lifecycle)
+			err := AwaitInitialTasks(ctx, testCase.container)
 
-			<-lifecycle.done
-			<-finished
+			if testCase.wantErr != nil {
+				assert.ErrorIs(t, err, testCase.wantErr)
+				return
+			}
+			assert.NoError(t, err)
 		})
 	}
+}
+
+func TestRunInitialTasksInBackground_RecordsOutcome(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		taskErr error
+		name    string
+	}{
+		{name: "a clean run is recorded as nil", taskErr: nil},
+		{name: "a failed run records its error", taskErr: errors.New("asset seeding failed")},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			runner := &initialTasksRunner{err: testCase.taskErr, release: make(chan struct{})}
+			container := &Container{}
+			runInitialTasksInBackground(t.Context(), container, runner)
+			require.NotNil(t, container.initialTasks, "the state must be recorded before the goroutine starts")
+
+			cancelled, cancel := context.WithCancelCause(t.Context())
+			cancel(errWaitAbandoned)
+			assert.ErrorIs(t, AwaitInitialTasks(cancelled, container), errWaitAbandoned,
+				"while the tasks run, only the context can end the wait, and its cause is returned")
+
+			close(runner.release)
+
+			err := AwaitInitialTasks(t.Context(), container)
+			if testCase.taskErr == nil {
+				assert.NoError(t, err)
+				return
+			}
+			assert.ErrorIs(t, err, testCase.taskErr)
+		})
+	}
+}
+
+// assembledContainer returns a container a daemon was assembled from in a run mode that
+// starts no initial tasks (dev-i).
+func assembledContainer() *Container {
+	c := &Container{}
+	c.daemonAssembled = true
+	return c
+}
+
+// containerWithTasks returns a container whose initial tasks are tracked by state.
+func containerWithTasks(state *initialTasksState) *Container {
+	c := &Container{}
+	c.initialTasks = state
+	return c
+}
+
+// closedChannel returns a channel that is already closed.
+func closedChannel() chan struct{} {
+	channel := make(chan struct{})
+	close(channel)
+	return channel
 }

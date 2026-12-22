@@ -36,4 +36,9 @@ type ComponentMetadata struct {
 
 	// RequiredModules lists the module paths this component needs.
 	RequiredModules []string
+
+	// ChildTags lists the custom element tags this component's own template creates: the
+	// components a page must also load when it uses this one, because a tag used only
+	// inside another component's template appears in no page's template.
+	ChildTags []string
 }

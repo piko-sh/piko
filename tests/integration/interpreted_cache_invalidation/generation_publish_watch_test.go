@@ -163,16 +163,16 @@ func TestDevInterpretedGenerateGetsFreshServices(t *testing.T) {
 	watch := setupWatchServerWithFiles(t, nil)
 	defer watch.cleanup()
 
-	firstCoordinator, err := watch.server.Container.GetCoordinatorService()
+	firstCoordinator, err := containerOf(watch.server).GetCoordinatorService()
 	require.NoError(t, err)
-	firstAnnotator, err := watch.server.Container.GetAnnotatorService()
+	firstAnnotator, err := containerOf(watch.server).GetAnnotatorService()
 	require.NoError(t, err)
 
 	require.NoError(t, watch.server.Generate(t.Context(), piko.RunModeDevInterpreted))
 
-	secondCoordinator, err := watch.server.Container.GetCoordinatorService()
+	secondCoordinator, err := containerOf(watch.server).GetCoordinatorService()
 	require.NoError(t, err)
-	secondAnnotator, err := watch.server.Container.GetAnnotatorService()
+	secondAnnotator, err := containerOf(watch.server).GetAnnotatorService()
 	require.NoError(t, err)
 
 	assert.NotSame(t, firstCoordinator, secondCoordinator, "a second dev-i daemon gets its own coordinator")

@@ -357,6 +357,10 @@ type Providers struct {
 	// RateLimiter holds the inspector port for `piko get ratelimiter`.
 	RateLimiter []RateLimiterInspector
 
+	// GoScript holds the inspector port of the lang="gs" scripts (the dev widget's GoScript
+	// tab).
+	GoScript []GoScriptInspector
+
 	// Profiling holds the inspector port for `piko profile`.
 	Profiling []ProfilingInspector
 

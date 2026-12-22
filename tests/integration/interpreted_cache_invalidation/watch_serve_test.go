@@ -76,7 +76,7 @@ func setupWatchServerWithFiles(t *testing.T, extraFiles map[string]string) watch
 	require.NoError(t, err)
 	require.NoError(t, os.Chdir(tmpSrcDir))
 
-	server := piko.New()
+	server := newServer()
 	server.WithInterpreterProvider(interp_provider_pipit.NewProvider())
 	server.Configure(piko.PublicConfig{
 		BaseDir:        ".",

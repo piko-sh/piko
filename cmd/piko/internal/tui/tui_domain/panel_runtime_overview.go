@@ -26,6 +26,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"piko.sh/piko/cmd/piko/internal/inspector"
+	"piko.sh/piko/internal/monitoringview"
 	"piko.sh/piko/wdk/clock"
 )
 
@@ -251,6 +252,9 @@ func (*RuntimeOverviewPanel) detailBody(stats *SystemStats) inspector.DetailBody
 		inspector.NewDetailRow("GOMAXPROCS", formatInt(stats.GOMAXPROCS)),
 		inspector.NewDetailRow("GC cycles", formatUint64(uint64(stats.GC.NumGC))),
 		inspector.NewDetailRow("Last GC", formatDurationNs(stats.GC.LastPauseNs)),
+	}
+	if link := monitoringview.VisualSessionLink(); link != "" {
+		rows = append(rows, inspector.NewDetailRow("Visual session, traces & captures", link))
 	}
 	return inspector.DetailBody{
 		Title:    "Runtime overview",

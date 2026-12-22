@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fixture Piko</title>
+</head>
+<body>
+<div id="cart" partial_name="cart" data-partial-name="cart">cart</div>
+<p id="bus-out"></p>
+<script>
+  window.__pikoDebug = {
+    isAvailable: () => true,
+    getPartialInfo: (element) => ({ id: element.id, connected: true }),
+    isConnected: () => true,
+    getCleanupCount: () => 2,
+    getRegisteredCallbacks: () => ['onLoad', 'onClick'],
+    getAllConnectedPartials: () => Array.from(document.querySelectorAll('[data-partial-name]')),
+  };
+</script>
+<script type="module">
+  import { bus } from '/_piko/dist/ppframework.core.es.js';
+  bus.on('greet', (detail) => {
+    document.getElementById('bus-out').textContent = JSON.stringify(detail);
+  });
+</script>
+</body>
+</html>

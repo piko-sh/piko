@@ -648,12 +648,14 @@ func validatePrimitiveTypePackagePath(input packagePathInput, ctx validationCont
 }
 
 // isCompositeTypeWithNamedComponents checks if a type string is a composite type (map,
-// slice, or func) that contains named types rather than only basic types.
+// slice, or func, possibly behind pointers) that contains named types rather than only
+// basic types.
 //
 // Takes typeString (string) which is the type to check.
 //
 // Returns bool which is true if the type has named components.
 func isCompositeTypeWithNamedComponents(typeString string) bool {
+	typeString = strings.TrimLeft(typeString, "*")
 	if strings.HasPrefix(typeString, "map[") {
 		bracket := strings.Index(typeString, "]")
 		if bracket == -1 {

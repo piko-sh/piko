@@ -97,6 +97,9 @@ func (ast *TemplateAST) StreamNodes(ctx context.Context) <-chan *TemplateNode {
 	go func() {
 		defer close(nodeChannel)
 		ast.Walk(func(node *TemplateNode) bool {
+			if ctx.Err() != nil {
+				return false
+			}
 			select {
 			case <-ctx.Done():
 				return false
@@ -284,6 +287,9 @@ func (n *TemplateNode) StreamNodes(ctx context.Context) <-chan *TemplateNode {
 	go func() {
 		defer close(nodeChannel)
 		n.Walk(func(node *TemplateNode) bool {
+			if ctx.Err() != nil {
+				return false
+			}
 			select {
 			case <-ctx.Done():
 				return false

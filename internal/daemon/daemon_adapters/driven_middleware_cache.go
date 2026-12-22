@@ -219,6 +219,9 @@ var (
 
 // CacheMiddlewareConfig configures the cache middleware behaviour.
 type CacheMiddlewareConfig struct {
+	// FrameworkCacheKey identifies the container's rendered framework markup.
+	FrameworkCacheKey string
+
 	// MaxCacheablePageBytes limits the maximum number of bytes read from an upstream
 	// response stream when caching a page; defaults to defaultMaxCacheablePageBytes if <= 0.
 	MaxCacheablePageBytes int64
@@ -425,7 +428,7 @@ func NewCacheMiddleware(
 		requestGroup:          singleflight.Group{},
 		routeMap:              routeMap,
 		writeLimiter:          make(chan struct{}, config.CacheWriteConcurrency),
-		runtimeKey:            cacheRuntimeKey(daemon_frontend.RuntimeVersion(), config.CoreRuntimeBuild),
+		runtimeKey:            cacheRuntimeKey(daemon_frontend.RuntimeVersion(), config.CoreRuntimeBuild) + "|" + config.FrameworkCacheKey,
 		oversizedPages:        boundedmemo.New(boundedmemo.WithMaxEntries[string, time.Time](config.MaxRememberedOversizedPages)),
 		oversizedPageWarnings: sync.Map{},
 		config:                config,
@@ -1473,16 +1476,22 @@ func cacheRuntimeKey(version string, build daemon_frontend.CoreRuntimeBuild) str
 //
 // Takes r (*http.Request) which provides the URL and context for building the cache key.
 // Takes policy (CachePolicy) which provides an optional key to include in the hash.
-// Takes runtimeVersion (string) which names the bundles this server sends, or empty.
+// Takes frameworkKey (string) which names the bundles this server sends and the framework
+// asset selection its pages refer to, or empty.
 //
 // Returns string which is the formatted cache key based on the hash.
-func generateCacheArtefactID(r *http.Request, policy templater_dto.CachePolicy, runtimeVersion string) string {
+func generateCacheArtefactID(r *http.Request, policy templater_dto.CachePolicy, frameworkKey string) string {
 	hasher, ok := xxhashDigestPool.Get().(*xxhash.Digest)
 	if !ok {
 		hasher = xxhash.New()
 	}
 
 	_, _ = hasher.WriteString(r.URL.String())
+	if frameworkKey != "" {
+		_, _ = hasher.Write(nullSeparator)
+		_, _ = hasher.WriteString("framework=")
+		_, _ = hasher.WriteString(frameworkKey)
+	}
 
 	if pctx := daemon_dto.PikoRequestCtxFromContext(r.Context()); pctx != nil && pctx.Locale != "" {
 		_, _ = hasher.Write(nullSeparator)
@@ -1493,12 +1502,6 @@ func generateCacheArtefactID(r *http.Request, policy templater_dto.CachePolicy, 
 	if policy.Key != "" {
 		_, _ = hasher.Write(nullSeparator)
 		_, _ = hasher.WriteString(policy.Key)
-	}
-
-	if runtimeVersion != "" {
-		_, _ = hasher.Write(nullSeparator)
-		_, _ = hasher.WriteString("runtime=")
-		_, _ = hasher.WriteString(runtimeVersion)
 	}
 
 	sum := hasher.Sum64()

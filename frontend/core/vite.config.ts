@@ -23,6 +23,7 @@ import { READABLE_OUTPUT_OPTIONS } from './vite-readable-output.ts';
 import { visualizer } from 'rollup-plugin-visualizer';
 import etagPlugin from './vite-plugin-etag.ts';
 import sriPlugin from './vite-plugin-sri.ts';
+import sourceMapPlugin from './vite-plugin-source-map.ts';
 import { compression } from 'vite-plugin-compression2';
 import * as path from 'node:path';
 
@@ -222,6 +223,7 @@ export default defineConfig({
 
     etagPlugin(),
     sriPlugin(),
+    sourceMapPlugin(),
 
     ...(isAnalyze ? [visualizer({
       filename: 'bundle-analysis.html',

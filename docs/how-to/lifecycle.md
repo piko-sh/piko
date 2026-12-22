@@ -168,3 +168,5 @@ The `OnStop` context carries the shutdown timeout, so return its error if the wo
 - [Lifecycle API reference](../reference/lifecycle-api.md).
 - [How to add a custom health probe](health-checks.md) for contributing custom probes.
 - [Bootstrap options reference](../reference/bootstrap-options.md) for `WithShutdownDrainDelay` and other shutdown knobs.
+- [How to embed a Piko server in-process](embed-in-process.md) for starting components with `Start` instead of `Run`.
+- [SSR server API](../reference/ssr-server-api.md) for the order of `Start`, `Stop` and `Close`.

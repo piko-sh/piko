@@ -186,7 +186,7 @@ func (c *Container) buildStorageServiceOpts() []storage_domain.ServiceOption {
 	var opts []storage_domain.ServiceOption
 
 	if c.embeddedPikoFS == nil {
-		tempSandbox, err := c.createSandbox("storage-temp", filepath.Join(deref(c.serverConfig.Paths.BaseDir, "."), ".piko", "tmp"), safedisk.ModeReadWrite)
+		tempSandbox, err := c.createServiceSandbox("storage-temp", filepath.Join(deref(c.serverConfig.Paths.BaseDir, "."), ".piko", "tmp"), safedisk.ModeReadWrite)
 		if err != nil {
 			l.Warn(ctx, "Failed to create storage temp sandbox, using fallback",
 				logger_domain.Error(err))
@@ -232,9 +232,6 @@ func (*Container) startStorageDispatcher(ctx context.Context, s storage_domain.S
 	}
 	if err := s.RegisterDispatcher(ctx, dispatcher); err != nil {
 		return fmt.Errorf("failed to register and start storage dispatcher: %w", err)
-	}
-	if err := dispatcher.Start(ctx); err != nil {
-		return fmt.Errorf("failed to start storage dispatcher: %w", err)
 	}
 	return nil
 }

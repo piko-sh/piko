@@ -16,7 +16,8 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
-package config_domain
+// Package website resolves and validates project configuration for builds and servers.
+package website
 
 import (
 	"context"
@@ -38,46 +39,52 @@ import (
 )
 
 const (
-	// WebsiteConfigFileName is the file at the project root that supplies the website
+	// FileName is the file at the project root that supplies the website
 	// configuration when no programmatic configuration is given.
-	WebsiteConfigFileName = "config.json"
+	FileName = "config.json"
 
-	// DefaultWebsiteConfigMaxBytes is the default limit on the size of config.json.
-	DefaultWebsiteConfigMaxBytes int64 = 1 << 20
+	// defaultMaxBytes is the default limit on the size of config.json.
+	defaultMaxBytes int64 = 1 << 20
+
+	// maxReportedKeys bounds a single warning about unrecognised settings.
+	maxReportedKeys = 64
+
+	// maxKeyBytes bounds each complete key path in that warning.
+	maxKeyBytes = 512
 )
 
 var (
-	// ErrInvalidWebsiteConfig reports an unsafe locale code or an unknown route strategy.
-	ErrInvalidWebsiteConfig = errors.New("invalid website configuration")
+	// ErrInvalid reports invalid inputs or website settings.
+	ErrInvalid = errors.New("invalid website configuration")
 
-	// ErrWebsiteConfigTooLarge is returned when config.json is larger than its limit.
-	ErrWebsiteConfigTooLarge = errors.New("website configuration file is larger than its limit")
+	// ErrTooLarge is returned when config.json is larger than its limit.
+	ErrTooLarge = errors.New("website configuration file is larger than its limit")
 
-	// errInvalidWebsiteConfigLimit is returned for a non-positive size limit.
-	errInvalidWebsiteConfigLimit = errors.New("website configuration size limit must be positive")
+	// errInvalidLimit is returned for a non-positive size limit.
+	errInvalidLimit = errors.New("website configuration size limit must be positive")
 )
 
-// WebsiteConfigOption adjusts how ResolveWebsiteConfig reads config.json.
-type WebsiteConfigOption func(*websiteConfigOptions)
+// Option adjusts how Resolve reads config.json.
+type Option func(*options)
 
-// websiteConfigOptions controls how ResolveWebsiteConfig reads config.json.
-type websiteConfigOptions struct {
+// options controls how Resolve reads config.json.
+type options struct {
 	// maxBytes is the largest config.json accepted.
 	maxBytes int64
 }
 
-// WithWebsiteConfigMaxBytes sets the largest config.json ResolveWebsiteConfig accepts.
+// WithMaxBytes sets the largest config.json Resolve accepts.
 //
 // Takes limit (int64) which is the positive size limit in bytes.
 //
-// Returns WebsiteConfigOption which sets the limit.
-func WithWebsiteConfigMaxBytes(limit int64) WebsiteConfigOption {
-	return func(options *websiteConfigOptions) {
-		options.maxBytes = limit
+// Returns Option which sets the limit.
+func WithMaxBytes(limit int64) Option {
+	return func(settings *options) {
+		settings.maxBytes = limit
 	}
 }
 
-// ResolveWebsiteConfig validates the programmatic configuration or loads config.json.
+// Resolve validates the programmatic configuration or loads config.json.
 //
 // A programmatic configuration takes precedence over the file and its size limit. Unknown
 // JSON keys produce warnings.
@@ -86,77 +93,89 @@ func WithWebsiteConfigMaxBytes(limit int64) WebsiteConfigOption {
 // or nil when none was passed.
 // Takes projectRoot (safedisk.Sandbox) which contains config.json when programmatic is
 // nil.
-// Takes options (...WebsiteConfigOption) which adjust how config.json is read.
+// Takes modifiers (...Option) which adjust how config.json is read.
 //
 // Returns config.WebsiteConfig which holds the settings, or the zero value when neither
 // source exists.
 // Returns error when the file limit is nonpositive, reading or parsing fails, or
-// validation fails. An oversized file wraps ErrWebsiteConfigTooLarge. Invalid settings
-// wrap ErrInvalidWebsiteConfig.
-func ResolveWebsiteConfig(
+// validation fails. An oversized file wraps ErrTooLarge. Invalid settings
+// wrap ErrInvalid.
+func Resolve(
 	ctx context.Context,
 	programmatic *config.WebsiteConfig,
 	projectRoot safedisk.Sandbox,
-	options ...WebsiteConfigOption,
+	modifiers ...Option,
 ) (config.WebsiteConfig, error) {
+	if err := ctx.Err(); err != nil {
+		return config.WebsiteConfig{}, fmt.Errorf("resolving website configuration: %w", err)
+	}
 	if programmatic != nil {
-		if err := ValidateWebsiteConfig(*programmatic); err != nil {
+		if err := Validate(*programmatic); err != nil {
 			return config.WebsiteConfig{}, err
 		}
 		return *programmatic, nil
 	}
-	settings := websiteConfigOptions{maxBytes: DefaultWebsiteConfigMaxBytes}
-	for _, option := range options {
-		option(&settings)
+	if projectRoot == nil {
+		return config.WebsiteConfig{}, fmt.Errorf("%w: missing project root", ErrInvalid)
+	}
+	settings := options{maxBytes: defaultMaxBytes}
+	for _, modifier := range modifiers {
+		if modifier == nil {
+			return config.WebsiteConfig{}, fmt.Errorf("%w: missing modifier", ErrInvalid)
+		}
+		modifier(&settings)
 	}
 	if settings.maxBytes <= 0 {
-		return config.WebsiteConfig{}, fmt.Errorf("%w: %d", errInvalidWebsiteConfigLimit, settings.maxBytes)
+		return config.WebsiteConfig{}, fmt.Errorf("%w: %d", errInvalidLimit, settings.maxBytes)
 	}
-	data, _, err := projectRoot.ReadFileLimit(WebsiteConfigFileName, settings.maxBytes)
+	data, _, err := projectRoot.ReadFileLimit(FileName, settings.maxBytes)
 	if errors.Is(err, fs.ErrNotExist) {
 		return config.WebsiteConfig{}, nil
 	}
 	if errors.Is(err, safedisk.ErrFileExceedsLimit) {
-		return config.WebsiteConfig{}, fmt.Errorf("reading %s: %w (%d bytes): %w", WebsiteConfigFileName, ErrWebsiteConfigTooLarge, settings.maxBytes, err)
+		return config.WebsiteConfig{}, fmt.Errorf("reading %s: %w (%d bytes): %w", FileName, ErrTooLarge, settings.maxBytes, err)
 	}
 	if err != nil {
-		return config.WebsiteConfig{}, fmt.Errorf("reading %s: %w", WebsiteConfigFileName, err)
+		return config.WebsiteConfig{}, fmt.Errorf("reading %s: %w", FileName, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return config.WebsiteConfig{}, fmt.Errorf("reading %s: %w", FileName, err)
 	}
 	var websiteConfig config.WebsiteConfig
 	if err := json.Unmarshal(data, &websiteConfig); err != nil {
-		return config.WebsiteConfig{}, fmt.Errorf("parsing %s: %w", WebsiteConfigFileName, err)
+		return config.WebsiteConfig{}, fmt.Errorf("parsing %s: %w", FileName, err)
 	}
-	warnUnknownWebsiteConfigKeys(ctx, data)
-	if err := ValidateWebsiteConfig(websiteConfig); err != nil {
-		return config.WebsiteConfig{}, fmt.Errorf("%s: %w", WebsiteConfigFileName, err)
+	warnUnknownKeys(ctx, data)
+	if err := Validate(websiteConfig); err != nil {
+		return config.WebsiteConfig{}, fmt.Errorf("%s: %w", FileName, err)
 	}
 	return websiteConfig, nil
 }
 
-// ValidateWebsiteConfig checks locale codes before validating the i18n route strategy.
+// Validate checks locale codes before validating the i18n route strategy.
 //
 // Takes websiteConfig (config.WebsiteConfig) which is the configuration to check.
 //
-// Returns error wrapping ErrInvalidWebsiteConfig and the i18n cause, or nil when the
+// Returns error wrapping ErrInvalid and the i18n cause, or nil when the
 // configuration is valid.
-func ValidateWebsiteConfig(websiteConfig config.WebsiteConfig) error {
+func Validate(websiteConfig config.WebsiteConfig) error {
 	if err := i18n_domain.ValidateLocaleCodes(websiteConfig.I18n.Locales); err != nil {
-		return fmt.Errorf("%w: %w", ErrInvalidWebsiteConfig, err)
+		return fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
 	if err := i18n_domain.ValidateRouteStrategy(websiteConfig.I18n.Strategy); err != nil {
-		return fmt.Errorf("%w: %w", ErrInvalidWebsiteConfig, err)
+		return fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
 	return nil
 }
 
-// WebsiteConfigFingerprint identifies the configuration used to generate a manifest.
+// Fingerprint identifies the configuration used to generate a manifest.
 //
 // Takes websiteConfig (config.WebsiteConfig) which is the resolved configuration.
 //
 // Returns string which is the hexadecimal SHA-256 of the configuration's canonical JSON
 // encoding, or empty for the empty configuration.
 // Returns error when the configuration cannot be encoded.
-func WebsiteConfigFingerprint(websiteConfig config.WebsiteConfig) (string, error) {
+func Fingerprint(websiteConfig config.WebsiteConfig) (string, error) {
 	if reflect.ValueOf(websiteConfig).IsZero() {
 		return "", nil
 	}
@@ -168,12 +187,14 @@ func WebsiteConfigFingerprint(websiteConfig config.WebsiteConfig) (string, error
 	return hex.EncodeToString(digest[:]), nil
 }
 
-// warnUnknownWebsiteConfigKeys logs unrecognised keys in config.json.
+// warnUnknownKeys logs unrecognised keys in config.json.
 //
 // Takes data ([]byte) which is the content of config.json, already parsed once.
-func warnUnknownWebsiteConfigKeys(ctx context.Context, data []byte) {
+func warnUnknownKeys(ctx context.Context, data []byte) {
+	ctx, l := logger_domain.From(ctx, log)
 	var document any
 	if err := json.Unmarshal(data, &document); err != nil {
+		l.Warn(ctx, "Could not check for unrecognised website settings", logger_domain.Error(err))
 		return
 	}
 	var unknown []string
@@ -181,10 +202,12 @@ func warnUnknownWebsiteConfigKeys(ctx context.Context, data []byte) {
 	if len(unknown) == 0 {
 		return
 	}
+	if len(unknown) > maxReportedKeys {
+		l.Warn(ctx, "Too many unrecognised keys in config.json to list individually", logger_domain.Int("limit", maxReportedKeys))
+		return
+	}
 	slices.Sort(unknown)
-	_, l := logger_domain.From(ctx, log)
-	l.Warn(ctx, "config.json has keys the website configuration does not define; they are ignored",
-		logger_domain.Strings("keys", unknown))
+	l.Warn(ctx, "Ignoring unrecognised keys in config.json", logger_domain.Strings("keys", unknown))
 }
 
 // collectUnknownKeys records unknown struct fields in decoded JSON, ignoring case and
@@ -205,6 +228,13 @@ func collectUnknownKeys(value any, valueType reflect.Type, prefix string, unknow
 		}
 		fields := jsonFieldTypes(valueType)
 		for key, child := range object {
+			if len(*unknown) > maxReportedKeys {
+				return
+			}
+			if len(key) > maxKeyBytes-len(prefix) {
+				*unknown = append(*unknown, "<key longer than 512 bytes>")
+				continue
+			}
 			fieldType, known := fields[strings.ToLower(key)]
 			if !known {
 				*unknown = append(*unknown, prefix+key)
@@ -219,6 +249,9 @@ func collectUnknownKeys(value any, valueType reflect.Type, prefix string, unknow
 		}
 		itemPrefix := strings.TrimSuffix(prefix, ".")
 		for index, item := range items {
+			if len(*unknown) > maxReportedKeys {
+				return
+			}
 			collectUnknownKeys(item, valueType.Elem(), itemPrefix+"["+strconv.Itoa(index)+"].", unknown)
 		}
 	default:

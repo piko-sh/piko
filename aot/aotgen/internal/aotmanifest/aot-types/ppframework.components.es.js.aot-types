@@ -1,0 +1,226 @@
+#piko.aot-types/1
+fn 124 1 134 2 an
+fn 136 1 138 2 -
+use 136 1 active TraceRuntime
+fn 140 1 150 2 aa
+use 140 1 captureContext DebugTracer
+fn 147 10 149 4 -
+use 147 10 recordSpan DebugTracer
+fn 152 1 154 2 aa
+use 152 1 recordSpan DebugTracer
+fn 156 1 165 2 a
+use 156 1 captureContext DebugTracer
+fn 162 10 164 4 -
+use 162 10 withContext DebugTracer
+fn 167 1 169 2 aa
+use 167 1 countDOM DebugTracer
+fn 171 1 173 2 a
+use 171 1 beginDOM DebugTracer
+fn 185 1 196 2 aa
+rec 185 1 0 SnapshotWalk
+use 185 1 truncated SnapshotWalk
+fn 198 1 213 2 aan
+rec 198 1 0 SnapshotWalk
+use 198 1 truncated SnapshotWalk
+use 198 1 budget SnapshotWalk
+fn 215 1 236 2 aan
+rec 215 1 0 SnapshotWalk
+use 215 1 budget SnapshotWalk
+use 215 1 truncated SnapshotWalk
+use 215 1 seen SnapshotWalk
+fn 238 1 257 2 a
+use 238 1 truncated SnapshotWalk
+lit 238 1 0 SnapshotWalk
+lit 238 1 1 StateSnapshot
+fn 301 16 311 10 -
+use 301 16 changedPropsSet ReactiveContext
+use 301 16 scheduleRender ReactiveContext
+fn 321 5 331 6 aaa
+use 321 5 changedPropsSet ReactiveContext
+use 321 5 scheduleRender ReactiveContext
+fn 351 5 365 6 aaa
+use 351 5 changedPropsSet ReactiveContext
+use 351 5 scheduleRender ReactiveContext
+fn 534 1 543 2 ann
+fn 633 1 645 2 aaa
+use 633 1 watchProps ReplacementOptions
+use 633 1 watchedProps ReplacementEntry
+use 633 1 watchedValues ReplacementEntry
+lit 633 1 0 ReplacementEntry
+fn 652 1 664 2 aa
+rec 652 1 0 ReplacementEntry
+use 652 1 watchedProps ReplacementEntry
+use 652 1 watchedValues ReplacementEntry
+fn 695 1 712 2 aaaaaa
+use 695 1 element ReplacementEntry
+fn 780 1 804 2 aaabaaa
+fn 920 1 932 2 aaanna
+fn 1036 1 1043 2 annaa
+fn 1045 1 1048 2 annaaa
+fn 1202 1 1214 2 aab
+fn 1332 1 1335 2 aa
+use 1332 1 bound AppliedStyle
+use 1332 1 serialised AppliedStyle
+fn 1337 1 1356 2 aa
+lit 1337 1 0 AppliedStyle
+fn 1391 1 1413 2 an
+fn 1444 1 1487 2 aaaaa
+use 1444 1 dispatch ManagedListenerEntry
+use 1444 1 options ManagedListenerEntry
+use 1444 1 handler ManagedListenerEntry
+lit 1444 1 0 ManagedListenerEntry
+fn 1471 5 1483 6 a
+use 1471 5 options ManagedListenerEntry
+use 1471 5 handler ManagedListenerEntry
+fn 1550 1 1585 2 a
+rec 1550 1 0 PropTypeRegistryOptions
+use 1550 1 propTypes PropTypeRegistryOptions
+lit 1550 1 1 PropTypeRegistry
+fn 1587 1 1622 2 a
+rec 1587 1 0 StateManagerOptions
+lit 1587 1 0 StateManager
+fn 1594 5 1600 6 a
+use 1594 5 tagName StateManagerOptions
+fn 1624 1 1637 2 a
+rec 1624 1 0 FormAssociationOptions
+use 1624 1 formAssociated FormAssociationOptions
+use 1624 1 host FormAssociationOptions
+lit 1624 1 0 FormAssociation
+fn 1633 5 1635 6 -
+use 1633 5 formAssociated FormAssociationOptions
+fn 1639 1 1653 2 a
+rec 1639 1 0 BehaviourApplicatorOptions
+lit 1639 1 0 BehaviourApplicator
+fn 1657 1 1683 2 a
+rec 1657 1 0 ShadowDOMServiceOptions
+lit 1657 1 0 ShadowDOMService
+fn 1720 1 1791 2 a
+rec 1720 1 0 SlotManagerOptions
+lit 1720 1 0 SlotManager
+fn 1739 3 1749 4 aan
+fn 1787 5 1789 6 a
+use 1787 5 getSlottedElements SlotManager
+fn 1802 1 1859 2 a
+lit 1802 1 0 LifecycleManager
+fn 1911 1 1922 2 aab
+fn 1924 1 1949 2 aaab
+fn 1961 1 1978 2 aaaa
+rec 1961 1 2 AttributeSyncServiceOptions
+rec 1961 1 3 SyncState
+use 1961 1 applyingToState SyncState
+fn 1980 1 1999 2 aaaa
+rec 1980 1 2 AttributeSyncServiceOptions
+rec 1980 1 3 SyncState
+use 1980 1 applyingToState SyncState
+use 1980 1 initialising SyncState
+use 1980 1 reflectingToAttribute SyncState
+fn 2018 1 2026 2 aaba
+rec 2018 1 3 SyncState
+use 2018 1 selfAddedAttributes SyncState
+fn 2028 1 2083 2 a
+rec 2028 1 0 AttributeSyncServiceOptions
+lit 2028 1 0 SyncState
+lit 2028 1 1 AttributeSyncService
+fn 2036 5 2039 6 aa
+use 2036 5 selfAddedAttributes SyncState
+use 2036 5 propTypeRegistry AttributeSyncServiceOptions
+fn 2040 5 2042 6 a
+use 2040 5 selfAddedAttributes SyncState
+fn 2046 5 2054 6 aaa
+use 2046 5 reflectingToAttribute SyncState
+use 2046 5 getState AttributeSyncServiceOptions
+use 2046 5 initialising SyncState
+use 2046 5 propTypeRegistry AttributeSyncServiceOptions
+use 2046 5 applyAttributeToState AttributeSyncService
+fn 2055 5 2057 6 aaaa
+use 2055 5 getDefaults AttributeSyncServiceOptions
+fn 2058 5 2066 6 -
+use 2058 5 propTypeRegistry AttributeSyncServiceOptions
+use 2058 5 host AttributeSyncServiceOptions
+use 2058 5 applyAttributeToState AttributeSyncService
+fn 2067 5 2075 6 -
+use 2067 5 getState AttributeSyncServiceOptions
+use 2067 5 reflectStateToAttribute AttributeSyncService
+fn 2076 24 2076 55 -
+use 2076 24 applyingToState SyncState
+fn 2077 30 2077 67 -
+use 2077 30 reflectingToAttribute SyncState
+fn 2078 21 2078 49 -
+use 2078 21 initialising SyncState
+fn 2085 1 2101 2 a
+rec 2085 1 0 RenderContext
+use 2085 1 options RenderContext
+use 2085 1 lifecycleManager RenderSchedulerOptions
+fn 2103 1 2129 2 a
+rec 2103 1 0 RenderContext
+use 2103 1 options RenderContext
+use 2103 1 oldVDOM RenderContext
+fn 2131 1 2183 2 a
+rec 2131 1 0 RenderSchedulerOptions
+lit 2131 1 0 RenderContext
+lit 2131 1 1 RenderScheduler
+fn 2142 5 2163 6 -
+use 2142 5 componentName RenderSchedulerOptions
+use 2142 5 isInitialising RenderSchedulerOptions
+use 2142 5 isConnected RenderSchedulerOptions
+fn 2154 34 2161 10 -
+use 2154 34 isConnected RenderSchedulerOptions
+use 2154 34 lifecycleManager RenderSchedulerOptions
+fn 2176 5 2178 6 b
+fn 2209 1 2249 2 a
+lit 2209 1 0 PageState
+fn 2267 1 2295 2 a
+use 2267 1 document PageStateServiceOptions
+lit 2267 1 0 PageStateServiceOptions
+lit 2267 1 1 PageStateService
+fn 2273 5 2275 6 -
+use 2273 5 page PageState
+fn 2276 5 2293 6 aa
+use 2276 5 components PageState
+fn 2310 3 2310 33 b
+fn 2502 3 2512 4 b
+field attempts n
+field budget n
+field depth n
+field keys n
+field navigation n
+field newIndex n
+field nodes n
+field oldIndex n
+field string n
+field v n
+type DebugContext session:v navigation:v input_id:v operation:v client:v host_mono_ns:v request_id:v trace_id:v span_id:v
+type DebugTracer isEnabled:v recordSpan:v captureContext:v withContext:v mark:v countDOM:v beginDOM:v
+type TraceRuntime active:v
+type StateSnapshot schema:v state:v truncated:v limits:v getters_executed:v
+type SnapshotWalk budget:n truncated:v seen:v
+type ReactiveContext scheduleRender:v changedPropsSet:v
+type ChildComparisonResult type:v oldIndex:v newIndex:v
+type ClassStyleResult finalClass:v finalStyle:v shouldShow:v
+type PropDiffResult removals:v updates:v classStyle:@ClassStyleResult
+type ReplacementOptions watchProps:v
+type ReplacementEntry element:v watchedProps:v watchedValues:v
+type AppliedStyle bound:v serialised:v
+type ManagedListenerEntry handler:v options:v dispatch:v
+type PropTypeRegistry get:v getPropertyNames:v deriveObservedAttributes:v getDefaultValue:v shouldReflect:v propertyToAttributeName:v attributeToPropertyName:v
+type PropTypeRegistryOptions propTypes:v
+type StateManager getState:v setState:v getContext:v setContext:v hasState:v getChangedProps:v clearChangedProps:v recordChange:v
+type StateManagerOptions tagName:v
+type FormAssociation getInternals:v isFormAssociated:v
+type FormAssociationOptions host:v formAssociated:v
+type BehaviourApplicator applyBehaviours:v
+type BehaviourApplicatorOptions host:v enabledBehaviours:v getBehaviour:v
+type ShadowDOMService ensureShadowRoot:v getShadowRoot:v hasShadowRoot:v
+type ShadowDOMServiceOptions host:v componentCSS:v mode:v delegatesFocus:v
+type SlotManager getSlottedElements:v attachSlotListener:v hasSlotContent:v flushPendingListeners:v
+type SlotManagerOptions getShadowRoot:v tagName:v
+type LifecycleManager onConnected:v onDisconnected:v onBeforeRender:v onAfterRender:v onUpdated:v onCleanup:v executeConnected:v executeDisconnected:v executeBeforeRender:v executeAfterRender:v executeUpdated:v executeCleanups:v resetConnectedState:v hasConnectedOnce:v
+type AttributeSyncService applyAttributeToState:v isSelfAddedAttribute:v reflectStateToAttribute:v handleAttributeChanged:v translateAttributeValue:v syncAllAttributesToState:v reflectAllStateToAttributes:v isApplyingToState:v isReflectingToAttribute:v isInitialising:v setInitialising:v
+type AttributeSyncServiceOptions host:v propTypeRegistry:v getState:v getDefaults:v
+type SyncState applyingToState:v reflectingToAttribute:v initialising:v selfAddedAttributes:v
+type RenderScheduler scheduleRender:v render:v getOldVDOM:v isScheduled:v hasRendered:v setPendingAfterInit:v hasPendingAfterInit:v
+type RenderSchedulerOptions getShadowRoot:v isConnected:v isInitialising:v renderVDOM:v refs:v lifecycleManager:v stateManager:v attributeSyncService:v onRenderComplete:v componentName:v
+type RenderContext oldVDOM:v options:@RenderSchedulerOptions
+type PageState v:n page:v components:v
+type PageStateServiceOptions document:v
+type PageStateService read:v getPageState:v applyComponentState:v

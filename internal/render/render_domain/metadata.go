@@ -21,6 +21,7 @@ package render_domain
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -182,8 +183,8 @@ func (ro *RenderOrchestrator) CollectMetadata(
 
 	ro.preloadAssetsAndComponentsForTags(
 		ctx, metadata.CustomTags, tempRenderCtx)
-	addStandardLinkHeaders(tempRenderCtx, ro.coreRuntimeBuild)
-	addComponentsExtensionLinkHeader(tempRenderCtx, ro.coreRuntimeBuild)
+	addStandardLinkHeaders(tempRenderCtx, ro.frameworkAssets, ro.coreRuntimeBuild)
+	addComponentsExtensionLinkHeader(tempRenderCtx, ro.frameworkAssets, ro.coreRuntimeBuild)
 	addJSLinkHeaders(metadata.JSScriptMetas, tempRenderCtx)
 
 	if siteConfig != nil {
@@ -326,55 +327,193 @@ func (ro *RenderOrchestrator) ensureComponentMetadata(ctx context.Context, custo
 	rctx.componentMetadata = results
 }
 
-// buildPreloadLogic generates HTML for preloading component scripts, reading from
-// rctx.componentMetadata which must be populated by ensureComponentMetadata before this
-// call.
+// maxNestedComponentDepth bounds how many levels of component templates a page's
+// component list follows.
+const maxNestedComponentDepth = 8
+
+// expandNestedComponents adds to a page's components those used only inside other
+// components' templates (ComponentMetadata.ChildTags), which no page template names, so
+// their modules load with the page. A child takes its parent's load policy: a child of a
+// deferred component is deferred the same way (written to the deferred manifest, where the
+// application's loader finds it), and a child of any eager component is eager. A tag the
+// page names itself keeps the page's policy. Metadata for the children is fetched into
+// rctx, and neither argument is changed.
 //
-// Takes componentTypes ([]string) which lists the component tags to process.
-// Takes noPreloadsGlobally (bool) which disables all preloading when true.
-// Takes rctx (*renderContext) which provides pooled buffers for HTML generation.
+// Takes tags ([]string) which are the page's component tags.
+// Takes deferred (map[string]string) which are the page's deferred tag policies.
+// Takes rctx (*renderContext) which holds the component metadata.
 //
-// Returns preloadHTML (string) which contains link rel="modulepreload" tags.
-// Returns scriptHTML (string) which contains script tags for eager loading.
-func (*RenderOrchestrator) buildPreloadLogic(
-	componentTypes []string,
-	noPreloadsGlobally bool,
+// Returns []string which are the page's tags and the nested ones.
+// Returns map[string]string which are the deferred policies, children included.
+func (ro *RenderOrchestrator) expandNestedComponents(
+	ctx context.Context,
+	tags []string,
+	deferred map[string]string,
 	rctx *renderContext,
-) (preloadHTML string, scriptHTML string) {
-	if noPreloadsGlobally || len(componentTypes) == 0 {
-		return "", ""
+) ([]string, map[string]string) {
+	if ro.registry == nil || rctx.componentMetadata == nil || len(tags) == 0 {
+		return tags, deferred
+	}
+	listed := make(map[string]struct{}, len(tags))
+	for _, tag := range tags {
+		listed[tag] = struct{}{}
+	}
+	var (
+		outTags     []string
+		outDeferred map[string]string
+		nested      map[string]struct{}
+	)
+	own := func() {
+		if outTags != nil {
+			return
+		}
+		outTags = append(make([]string, 0, len(tags)+4), tags...)
+		outDeferred = make(map[string]string, len(deferred)+4)
+		maps.Copy(outDeferred, deferred)
+		nested = map[string]struct{}{}
+	}
+	policy := func(tag string) string {
+		if outDeferred != nil {
+			return outDeferred[tag]
+		}
+		return deferred[tag]
+	}
+	frontier := tags
+	for depth := 0; depth < maxNestedComponentDepth && len(frontier) > 0; depth++ {
+		var next []string
+		found := map[string]string{}
+		var order []string
+		for _, parent := range frontier {
+			meta := rctx.componentMetadata[parent]
+			if meta == nil {
+				continue
+			}
+			parentPolicy := policy(parent)
+			for _, child := range meta.ChildTags {
+				if _, ok := listed[child]; ok {
+					// A nested child an eager parent also uses loads eagerly.
+					if _, isNested := nested[child]; isNested && parentPolicy == "" && policy(child) != "" {
+						delete(outDeferred, child)
+						next = append(next, child)
+					}
+					continue
+				}
+				was, seen := found[child]
+				if !seen {
+					order = append(order, child)
+				}
+				if !seen || (was != "" && parentPolicy == "") {
+					found[child] = parentPolicy
+				}
+			}
+		}
+		ro.fetchMissingComponentMetadata(ctx, order, rctx)
+		for _, child := range order {
+			listed[child] = struct{}{}
+			if rctx.componentMetadata[child] == nil {
+				// No component has the tag (a plain custom element).
+				continue
+			}
+			own()
+			nested[child] = struct{}{}
+			outTags = append(outTags, child)
+			if p := found[child]; p != "" {
+				outDeferred[child] = p
+			}
+			next = append(next, child)
+		}
+		frontier = next
+	}
+	if outTags == nil {
+		return tags, deferred
+	}
+	return outTags, outDeferred
+}
+
+// fetchMissingComponentMetadata adds the metadata of tags rctx does not hold yet.
+//
+// Takes tags ([]string) which are the tags to look up.
+// Takes rctx (*renderContext) which receives the metadata.
+func (ro *RenderOrchestrator) fetchMissingComponentMetadata(ctx context.Context, tags []string, rctx *renderContext) {
+	var missing []string
+	for _, tag := range tags {
+		if _, ok := rctx.componentMetadata[tag]; !ok {
+			missing = append(missing, tag)
+		}
+	}
+	if len(missing) == 0 {
+		return
+	}
+	results, err := ro.registry.BulkGetComponentMetadata(ctx, missing)
+	if err != nil {
+		_, l := logger_domain.From(ctx, log)
+		l.Warn(ctx, "Error bulk-fetching nested component metadata", logger_domain.Error(err))
+		return
+	}
+	merged := make(map[string]*render_dto.ComponentMetadata, len(rctx.componentMetadata)+len(results))
+	maps.Copy(merged, rctx.componentMetadata)
+	for _, tag := range missing {
+		// A tag with no component is remembered as nil, so it is not asked for again.
+		merged[tag] = results[tag]
+	}
+	rctx.componentMetadata = merged
+}
+
+// buildPageAssets resolves module tags once. Fragment navigation needs the same
+// scripts and deferred modules as a document load, but can skip the preload links.
+func (ro *RenderOrchestrator) buildPageAssets(
+	componentTypes []string,
+	deferred map[string]string,
+	fragment bool,
+	rctx *renderContext,
+) (pageShellAssets, error) {
+	if len(componentTypes) == 0 || rctx.componentMetadata == nil {
+		return pageShellAssets{}, nil
 	}
 
-	if rctx.componentMetadata == nil {
-		return "", ""
+	sortedCompTags := slices.Clone(componentTypes)
+	slices.Sort(sortedCompTags)
+	var assets pageShellAssets
+	var preloadBuf *[]byte
+	if !fragment {
+		preloadBuf = rctx.getBuffer()
 	}
-
-	sortedCompTags := make([]string, 0, len(componentTypes))
-	sortedCompTags = append(sortedCompTags, componentTypes...)
-	slices.SortFunc(sortedCompTags, strings.Compare)
-
-	preloadBuf := rctx.getBuffer()
 	scriptBuf := rctx.getBuffer()
 
 	var candidateModules []string
+	var deferredEntries map[string]deferredComponent
+	if len(deferred) > 0 {
+		deferredEntries = make(map[string]deferredComponent)
+	}
 
 	for _, compTag := range sortedCompTags {
 		meta, ok := rctx.componentMetadata[compTag]
 		if !ok || meta == nil || meta.BaseJSPath == "" {
 			continue
 		}
-		appendPreloadTags(preloadBuf, scriptBuf, meta.BaseJSPath, meta.SRIHash)
-		candidateModules = append(candidateModules, meta.RequiredModules...)
+		if policy, isDeferred := deferred[compTag]; isDeferred {
+			deferredEntries[compTag] = deferredComponent{
+				JS: meta.BaseJSPath, Integrity: meta.SRIHash, Load: policy,
+			}
+			continue
+		}
+		appendModuleScriptTag(scriptBuf, meta.BaseJSPath, meta.SRIHash)
+		if !fragment {
+			appendModulePreloadTag(preloadBuf, meta.BaseJSPath, meta.SRIHash)
+			candidateModules = append(candidateModules, meta.RequiredModules...)
+		}
 	}
 
-	for _, module := range uniqueUnpreloadedModules(candidateModules, sortedCompTags, rctx) {
-		appendModulePreloadTag(preloadBuf, module)
+	if !fragment {
+		for _, module := range uniqueUnpreloadedModules(candidateModules, sortedCompTags, rctx) {
+			appendModulePreloadTag(preloadBuf, ro.frameworkAssets.PageURL(module), ro.frameworkAssets.PageIntegrity(module))
+		}
+		assets.preloadHTML = rctx.freezeToString(preloadBuf)
 	}
-
-	preloadHTML = rctx.freezeToString(preloadBuf)
-	scriptHTML = rctx.freezeToString(scriptBuf)
-
-	return preloadHTML, scriptHTML
+	assets.scriptHTML = rctx.freezeToString(scriptBuf)
+	var err error
+	assets.deferredHTML, err = deferredManifestHTML(deferredEntries)
+	return assets, err
 }
 
 // buildSvgSpriteSheet generates an SVG sprite sheet from required symbols. Results are
@@ -468,11 +607,12 @@ func formatComponentNotFoundError(componentTag string) string {
 // context. These headers tell the browser to fetch key assets early.
 //
 // Takes rctx (*renderContext) which receives the link headers.
+// Takes assets (*daemon_frontend.FrameworkAssets) which selects the URL scheme.
 // Takes build (daemon_frontend.CoreRuntimeBuild) which is the core runtime build the
 // server sends, whose URL the page loads.
-func addStandardLinkHeaders(rctx *renderContext, build daemon_frontend.CoreRuntimeBuild) {
+func addStandardLinkHeaders(rctx *renderContext, assets *daemon_frontend.FrameworkAssets, build daemon_frontend.CoreRuntimeBuild) {
 	rctx.addLinkHeaderIfUnique(render_dto.LinkHeader{
-		URL:         getCoreJSURL(build),
+		URL:         getCoreJSURL(assets, build),
 		Rel:         "preload",
 		As:          preloadAsScript,
 		Type:        "",
@@ -493,14 +633,15 @@ func addStandardLinkHeaders(rctx *renderContext, build daemon_frontend.CoreRunti
 //
 // Takes rctx (*renderContext) which provides the component metadata and receives the link
 // header.
+// Takes assets (*daemon_frontend.FrameworkAssets) which selects the URL scheme.
 // Takes build (daemon_frontend.CoreRuntimeBuild) which is the build the server sends,
 // whose components URL the page loads.
-func addComponentsExtensionLinkHeader(rctx *renderContext, build daemon_frontend.CoreRuntimeBuild) {
+func addComponentsExtensionLinkHeader(rctx *renderContext, assets *daemon_frontend.FrameworkAssets, build daemon_frontend.CoreRuntimeBuild) {
 	if rctx.componentMetadata == nil {
 		return
 	}
 	rctx.addLinkHeaderIfUnique(render_dto.LinkHeader{
-		URL:         getComponentsJSURL(build),
+		URL:         getComponentsJSURL(assets, build),
 		Rel:         "modulepreload",
 		As:          preloadAsScript,
 		Type:        "",
@@ -587,37 +728,11 @@ func determineFontAssetType(url string) (asType, fontType string) {
 	return "style", ""
 }
 
-// appendPreloadTags appends modulepreload and script tags for a JavaScript file to byte
-// buffers, with optional SRI integrity attributes.
-//
-// Takes preload (*[]byte) which receives the modulepreload link tag.
-// Takes script (*[]byte) which receives the script module tag.
-// Takes jsFile (string) which is the path to the JavaScript file.
-// Takes sriHash (string) which is the SRI integrity hash, or empty to omit.
-//
-// Uses escapeIfNeeded to avoid memory use when the path has no special characters. Uses
-// the []byte append pattern for zero-copy freeze support.
-func appendPreloadTags(preload, script *[]byte, jsFile, sriHash string) {
-	escaped := ast_domain.EscapeStaticHTML(jsFile)
-
-	*preload = append(*preload, `<link rel="modulepreload" href="`...)
-	*preload = append(*preload, escaped...)
-	*preload = append(*preload, `"`...)
-	if sriHash != "" {
-		*preload = append(*preload, ` integrity="`...)
-		*preload = append(*preload, sriHash...)
-		*preload = append(*preload, `" crossorigin="anonymous"`...)
-	}
-	*preload = append(*preload, `>`...)
-
+// appendModuleScriptTag writes an eager module entry point with its integrity metadata.
+func appendModuleScriptTag(script *[]byte, jsFile, sriHash string) {
 	*script = append(*script, `<script type="module" src="`...)
-	*script = append(*script, escaped...)
-	*script = append(*script, `"`...)
-	if sriHash != "" {
-		*script = append(*script, ` integrity="`...)
-		*script = append(*script, sriHash...)
-		*script = append(*script, `" crossorigin="anonymous"`...)
-	}
+	*script = append(*script, ast_domain.EscapeStaticHTML(jsFile)...)
+	appendScriptAttributes(script, sriHash)
 	*script = append(*script, `></script>`...)
 }
 
@@ -657,10 +772,27 @@ func uniqueUnpreloadedModules(modules, sortedCompTags []string, rctx *renderCont
 //
 // Takes preload (*[]byte) which receives the modulepreload link tag.
 // Takes moduleURL (string) which is the served URL of the module.
-func appendModulePreloadTag(preload *[]byte, moduleURL string) {
+// Takes integrity (string) which is the SRI hash of the module, or empty to omit it.
+func appendModulePreloadTag(preload *[]byte, moduleURL, integrity string) {
 	*preload = append(*preload, `<link rel="modulepreload" href="`...)
 	*preload = append(*preload, ast_domain.EscapeStaticHTML(moduleURL)...)
-	*preload = append(*preload, `">`...)
+	appendScriptAttributes(preload, integrity)
+	*preload = append(*preload, '>')
+}
+
+// appendScriptAttributes closes the URL attribute and adds the integrity attributes.
+//
+// The CSP token is added when the page writes the markup, so it is not written here.
+//
+// Takes buf (*[]byte) which receives the attributes.
+// Takes integrity (string) which is the SRI hash, or empty to omit it.
+func appendScriptAttributes(buf *[]byte, integrity string) {
+	*buf = append(*buf, '"')
+	if integrity != "" {
+		*buf = append(*buf, ` integrity="`...)
+		*buf = append(*buf, ast_domain.EscapeStaticHTML(integrity)...)
+		*buf = append(*buf, `" crossorigin="anonymous"`...)
+	}
 }
 
 // getSvgIDSlice retrieves a string slice from the pool.

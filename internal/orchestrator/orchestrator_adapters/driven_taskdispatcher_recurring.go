@@ -22,6 +22,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"piko.sh/piko/internal/logger/logger_domain"
@@ -36,9 +39,112 @@ const (
 	// terminalRetention is how long completed and failed tasks are kept.
 	terminalRetention = 24 * time.Hour
 
-	// maintenanceBatch caps the tasks purged and the leases removed in one pass.
+	// maintenanceBatch caps the tasks purged in one store call and the leases removed in
+	// one pass.
 	maintenanceBatch = 1000
+
+	// maxPurgeBatches caps the purge batches one maintenance pass runs, bounding the pass
+	// while still clearing a backlog the size of the default store capacity.
+	maxPurgeBatches = 100
 )
+
+var (
+	// errMaintenanceTimeout is the cancellation cause recorded when a maintenance pass runs
+	// out of time.
+	errMaintenanceTimeout = errors.New("store maintenance pass exceeded its timeout")
+)
+
+// startupSweepState tracks the startup sweep and the new tasks it must skip.
+type startupSweepState struct {
+	// remembered holds the IDs of new tasks due in the second of Start that were
+	// dispatched while the startup sweep runs. That sweep skips them: they are already
+	// published, and because stored times are kept to the second, one dispatched just
+	// after Start can look due by then.
+	remembered idSet
+
+	// boundary is the first stored time after the second of Start, in Unix nanoseconds.
+	// New tasks due before it are remembered while the startup sweep runs.
+	boundary atomic.Int64
+
+	// running is true from Start until the startup sweep finishes.
+	running atomic.Bool
+
+	// overflowed is set when more tasks were due in the second of Start than remembered
+	// may hold.
+	overflowed atomic.Bool
+}
+
+// idSet is a set of task IDs that is safe for concurrent use.
+//
+// A Go map with string keys does not allocate when an ID is added once the map has grown,
+// and deleting an ID keeps its buckets, so tracking a dispatch costs no allocation in the
+// steady state. A sync.Map would box every key.
+type idSet struct {
+	// ids holds the members; guarded by mu. It is nil until the first add.
+	ids map[string]struct{}
+
+	// mu guards ids.
+	mu sync.Mutex
+}
+
+// add puts an ID in the set.
+//
+// Takes id (string) which identifies the task.
+func (s *idSet) add(id string) {
+	s.mu.Lock()
+	if s.ids == nil {
+		s.ids = make(map[string]struct{})
+	}
+	s.ids[id] = struct{}{}
+	s.mu.Unlock()
+}
+
+// addWithin puts an ID in the set unless the set already holds limit members.
+//
+// Takes id (string) which identifies the task.
+// Takes limit (int) which is the most members the set may hold.
+//
+// Returns bool which is false when the set was full and the ID was not added.
+func (s *idSet) addWithin(id string, limit int) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.ids) >= limit {
+		return false
+	}
+	if s.ids == nil {
+		s.ids = make(map[string]struct{})
+	}
+	s.ids[id] = struct{}{}
+	return true
+}
+
+// remove takes an ID out of the set.
+//
+// Takes id (string) which identifies the task.
+func (s *idSet) remove(id string) {
+	s.mu.Lock()
+	delete(s.ids, id)
+	s.mu.Unlock()
+}
+
+// contains reports whether an ID is in the set.
+//
+// Takes id (string) which identifies the task.
+//
+// Returns bool which is true when the ID is a member.
+func (s *idSet) contains(id string) bool {
+	s.mu.Lock()
+	_, ok := s.ids[id]
+	s.mu.Unlock()
+	return ok
+}
+
+// release empties the set and frees its memory.
+func (s *idSet) release() {
+	s.mu.Lock()
+	s.ids = nil
+	s.mu.Unlock()
+}
 
 // RegisterRecurring seeds a recurring task chain when no run is active and restores
 // missing runs on subsequent sweeps.
@@ -107,8 +213,13 @@ func (d *watermillTaskDispatcher) keepRecurringAlive(ctx context.Context) {
 	}
 }
 
-// maintainStore purges completed and failed tasks past their retention and removes lapsed
-// node leases, at most once per maintenanceInterval.
+// maintainStore removes lapsed node leases and purges completed and failed tasks past
+// their retention, at most once per maintenanceInterval.
+//
+// The pass has its own time budget, separate from the sweep's, so a large backlog cannot
+// starve the sweep. The purge repeats while batches come back full, until the budget or
+// maxPurgeBatches runs out, so a backlog clears in one pass; a short-lived process, which
+// only runs the pass at start, would otherwise remove one batch per run.
 func (d *watermillTaskDispatcher) maintainStore(ctx context.Context) {
 	if d.TaskStore == nil {
 		return
@@ -121,17 +232,30 @@ func (d *watermillTaskDispatcher) maintainStore(ctx context.Context) {
 	if !d.lastMaintenance.CompareAndSwap(last, now.UnixNano()) {
 		return
 	}
+	timeout := d.Config.EffectiveMaintenancePassTimeout()
+	ctx, cancel := context.WithTimeoutCause(ctx, timeout, errMaintenanceTimeout)
+	defer cancel()
 	ctx, l := logger_domain.From(ctx, log)
 
-	purged, err := d.TaskStore.PurgeTerminal(ctx, now.Add(-terminalRetention), maintenanceBatch)
+	d.removeExpiredNodes(ctx, now)
+
+	purged, err := d.purgeTerminal(ctx, now.Add(-terminalRetention), now.Add(timeout))
 	switch {
 	case errors.Is(err, orchestrator_domain.ErrStoreUnsupported):
 	case err != nil:
-		l.Warn(ctx, "Failed to purge old tasks", logger_domain.Error(err))
+		l.Warn(ctx, "Purging old tasks stopped early; the next pass carries on",
+			logger_domain.Int(attributeKeyCount, purged), logger_domain.Error(err))
 	case purged > 0:
 		l.Internal(ctx, "Purged completed and failed tasks past their retention", logger_domain.Int(attributeKeyCount, purged))
 	}
+}
 
+// removeExpiredNodes deregisters node leases that lapsed before now, at most
+// maintenanceBatch per pass.
+//
+// Takes now (time.Time) which is when the maintenance pass started.
+func (d *watermillTaskDispatcher) removeExpiredNodes(ctx context.Context, now time.Time) {
+	ctx, l := logger_domain.From(ctx, log)
 	expired, err := d.TaskStore.ListExpiredNodes(ctx, now, maintenanceBatch)
 	if err != nil {
 		if !errors.Is(err, orchestrator_domain.ErrStoreUnsupported) {
@@ -140,47 +264,67 @@ func (d *watermillTaskDispatcher) maintainStore(ctx context.Context) {
 		return
 	}
 	for _, instance := range expired {
+		if ctx.Err() != nil {
+			l.Warn(ctx, "Stopped removing expired node leases", logger_domain.Error(context.Cause(ctx)))
+			return
+		}
 		if err := d.TaskStore.DeregisterNode(ctx, instance); err != nil {
 			l.Warn(ctx, "Failed to remove an expired node lease", logger_domain.String("instance", instance), logger_domain.Error(err))
 		}
 	}
 }
 
+// purgeTerminal deletes completed and failed tasks last written before a cutoff, one
+// batch per store call so other writes interleave, until a batch comes back short, the
+// context ends, the budget runs out, or maxPurgeBatches have run.
+//
+// A store may bound how many tasks one call looks at and return a short batch before it
+// reaches the cutoff. The next pass then carries on from where the store stopped.
+//
+// Takes before (time.Time) which is the cutoff.
+// Takes budgetEnd (time.Time) which is when, by the dispatcher clock, no further batch
+// may start.
+//
+// Returns int which is the number of tasks deleted.
+// Returns error when the context ends, the budget runs out, or a batch fails; the tasks
+// deleted before then are still counted.
+func (d *watermillTaskDispatcher) purgeTerminal(ctx context.Context, before, budgetEnd time.Time) (int, error) {
+	total := 0
+	for range maxPurgeBatches {
+		if ctx.Err() != nil {
+			return total, fmt.Errorf("purging old tasks stopped after deleting %d: %w", total, context.Cause(ctx))
+		}
+		if !d.Clock.Now().Before(budgetEnd) {
+			return total, fmt.Errorf("purging old tasks stopped after deleting %d: %w", total, errMaintenanceTimeout)
+		}
+		purged, err := d.TaskStore.PurgeTerminal(ctx, before, maintenanceBatch)
+		total += purged
+		if err != nil {
+			return total, fmt.Errorf("purging old tasks stopped after deleting %d: %w", total, err)
+		}
+		if purged < maintenanceBatch {
+			break
+		}
+	}
+	return total, nil
+}
+
 // runSweepLoop republishes due tasks at startup and on each sweep interval.
 //
-// Startup skips references already held by this dispatcher. Later sweeps require two idle
-// intervals, except for local tasks written before this process started.
+// Startup skips references already held by this dispatcher and new tasks it dispatched
+// since Start. Later sweeps require two idle intervals, except for local tasks written
+// before this process started. Every sweep skips new tasks this dispatcher is still
+// dispatching.
 //
 // Takes heldAtStart (map[string]struct{}) which holds the IDs of the references held at
 // start.
-func (d *watermillTaskDispatcher) runSweepLoop(heldAtStart map[string]struct{}) {
+// Takes startedAt (time.Time) which is when Start ran. The startup sweep covers only tasks
+// due by then, so tasks dispatched after Start are never published twice, even when this
+// goroutine starts late.
+func (d *watermillTaskDispatcher) runSweepLoop(heldAtStart map[string]struct{}, startedAt time.Time) {
 	defer goroutine.RecoverPanic(d.runCtx, "orchestrator.watermillTaskDispatcher.runSweepLoop")
 
-	startedAt := d.Clock.Now()
-	pass := d.sweepOnce(orchestrator_domain.SweepRequest{
-		Through:          startedAt,
-		LastActiveBefore: time.Time{},
-		DeadBefore:       time.Time{},
-		Redispatch:       nil,
-		Exclude: func(id string) bool {
-			_, held := heldAtStart[id]
-			return held
-		},
-		After:  orchestrator_domain.SweepCursor{},
-		Budget: 0,
-	})
-	for pass.filled() && d.waitForRoom() {
-		pass = d.sweepOnce(orchestrator_domain.SweepRequest{
-			Through:          startedAt,
-			LastActiveBefore: time.Time{},
-			DeadBefore:       time.Time{},
-			Redispatch:       nil,
-			Exclude:          nil,
-			After:            pass.next,
-			Budget:           0,
-		})
-	}
-	d.startupSwept.Store(true)
+	d.runStartupSweep(heldAtStart, startedAt)
 
 	interval := d.Config.EffectiveSweepInterval()
 	if interval < 0 {
@@ -201,13 +345,145 @@ func (d *watermillTaskDispatcher) runSweepLoop(heldAtStart map[string]struct{}) 
 				LastActiveBefore: d.Clock.Now().Add(-2*interval - storedTimePrecision),
 				DeadBefore:       deadBefore,
 				Redispatch:       nil,
-				Exclude:          nil,
+				Exclude:          d.isDispatching,
 				After:            orchestrator_domain.SweepCursor{},
 				Budget:           0,
 			})
 		case <-d.runCtx.Done():
 			return
 		}
+	}
+}
+
+// runStartupSweep republishes the tasks left due when Start ran, a page at a time while
+// the pool has room.
+//
+// The end of the sweep is deferred, so a panic in a pass still clears the startup state
+// before the panic is recovered.
+//
+// Takes heldAtStart (map[string]struct{}) which holds the IDs of the references held at
+// start.
+// Takes startedAt (time.Time) which is when Start ran.
+func (d *watermillTaskDispatcher) runStartupSweep(heldAtStart map[string]struct{}, startedAt time.Time) {
+	defer d.finishStartupSweep()
+
+	pass := d.sweepOnce(d.startupSweepRequest(heldAtStart, startedAt, orchestrator_domain.SweepCursor{}))
+	for pass.filled() && d.waitForRoom() {
+		pass = d.sweepOnce(d.startupSweepRequest(nil, startedAt, pass.next))
+	}
+}
+
+// beginStartupSweep marks the startup sweep as running and returns when Start ran.
+//
+// Until the start time is known every new dispatch is remembered, so none slips past the
+// sweep.
+//
+// Returns time.Time which is when Start ran.
+func (d *watermillTaskDispatcher) beginStartupSweep() time.Time {
+	d.startupSweep.boundary.Store(math.MaxInt64)
+	d.startupSweep.running.Store(true)
+	startedAt := d.Clock.Now()
+	d.startupSweep.boundary.Store(startupSweepBoundaryOf(startedAt).UnixNano())
+	return startedAt
+}
+
+// finishStartupSweep marks the startup sweep as over and forgets the tasks dispatched
+// while it ran.
+//
+// It runs on every exit from the startup sweep, including a panic, so the set of
+// remembered tasks never outlives the sweep.
+func (d *watermillTaskDispatcher) finishStartupSweep() {
+	d.startupSweep.running.Store(false)
+	d.startupSweep.remembered.release()
+	d.startupSwept.Store(true)
+	if d.startupSweep.overflowed.Load() {
+		ctx, l := logger_domain.From(d.runCtx, log)
+		l.Warn(ctx, "More new tasks were due at start than the startup sweep could remember; some may have been published twice",
+			logger_domain.Int("limit", d.Config.EffectiveMaxStartupSweepTracked()))
+	}
+}
+
+// trackNewDispatch marks a new task as being dispatched, so sweeps leave it alone.
+//
+// While the startup sweep runs, a task due before the end of the stored second of Start is
+// also remembered until the sweep ends, because the sweep reads every task due by Start
+// and stored times cannot tell such a task apart from one written before Start. Tasks due
+// later are never read by the startup sweep and are not remembered. At most
+// DispatcherConfig.MaxStartupSweepTracked tasks are remembered; beyond that the startup
+// sweep may publish a task twice, which is safe because claims are fenced by attempt.
+//
+// Takes task (*orchestrator_domain.Task) which is the task being dispatched.
+//
+// Returns bool which is true when the task was marked and untrackDispatch must be called
+// once the dispatch returns.
+func (d *watermillTaskDispatcher) trackNewDispatch(task *orchestrator_domain.Task) bool {
+	if task.Persisted() {
+		return false
+	}
+	d.dispatching.add(task.ID)
+	if d.startupSweep.running.Load() && task.ExecuteAt.UnixNano() < d.startupSweep.boundary.Load() {
+		if !d.startupSweep.remembered.addWithin(task.ID, d.Config.EffectiveMaxStartupSweepTracked()) {
+			d.startupSweep.overflowed.Store(true)
+		}
+		if !d.startupSweep.running.Load() {
+			d.startupSweep.remembered.remove(task.ID)
+		}
+	}
+	return true
+}
+
+// untrackDispatch clears the mark set by trackNewDispatch once the dispatch returns.
+//
+// Takes id (string) which identifies the task.
+func (d *watermillTaskDispatcher) untrackDispatch(id string) {
+	d.dispatching.remove(id)
+}
+
+// isDispatching reports whether a new task is being stored and published by this
+// dispatcher right now, so a sweep must leave it alone.
+//
+// Takes id (string) which identifies the task.
+//
+// Returns bool which is true while the task's dispatch is in progress.
+func (d *watermillTaskDispatcher) isDispatching(id string) bool {
+	return d.dispatching.contains(id)
+}
+
+// skipInStartupSweep reports whether the startup sweep must leave a task alone because
+// this dispatcher is dispatching it now or dispatched it since Start.
+//
+// Takes id (string) which identifies the task.
+//
+// Returns bool which is true when the startup sweep must skip the task.
+func (d *watermillTaskDispatcher) skipInStartupSweep(id string) bool {
+	return d.isDispatching(id) || d.startupSweep.remembered.contains(id)
+}
+
+// startupSweepRequest builds one pass of the startup sweep.
+//
+// Takes heldAtStart (map[string]struct{}) which holds the IDs of references held at start;
+// nil after the first pass.
+// Takes startedAt (time.Time) which is when Start ran; only tasks due by then are swept.
+// Takes after (orchestrator_domain.SweepCursor) which is where the previous pass stopped.
+//
+// Returns orchestrator_domain.SweepRequest which skips held tasks and tasks dispatched
+// since Start.
+func (d *watermillTaskDispatcher) startupSweepRequest(
+	heldAtStart map[string]struct{},
+	startedAt time.Time,
+	after orchestrator_domain.SweepCursor,
+) orchestrator_domain.SweepRequest {
+	return orchestrator_domain.SweepRequest{
+		Through:          startedAt,
+		LastActiveBefore: time.Time{},
+		DeadBefore:       time.Time{},
+		Redispatch:       nil,
+		Exclude: func(id string) bool {
+			_, held := heldAtStart[id]
+			return held || d.skipInStartupSweep(id)
+		},
+		After:  after,
+		Budget: 0,
 	}
 }
 
@@ -231,13 +507,25 @@ func (p sweepPass) filled() bool {
 	return p.budget > 0 && p.swept >= p.budget
 }
 
-// sweepOnce runs a lost-message sweep unless held tasks are being published.
+// sweepOnce runs a lost-message sweep, then store maintenance with its own budget.
 //
-// Takes request (orchestrator_domain.SweepRequest) which selects the tasks; sweepOnce
+// Takes request (orchestrator_domain.SweepRequest) which selects the tasks; the sweep
+// sets how they are published and how many.
+//
+// Returns sweepPass which reports what the sweep published and where it stopped.
+func (d *watermillTaskDispatcher) sweepOnce(request orchestrator_domain.SweepRequest) sweepPass {
+	pass := d.republishLost(request)
+	d.maintainStore(d.runCtx)
+	return pass
+}
+
+// republishLost runs a lost-message sweep unless held tasks are being published.
+//
+// Takes request (orchestrator_domain.SweepRequest) which selects the tasks; republishLost
 // sets how they are published and how many.
 //
 // Returns sweepPass which reports what the pass published and where it stopped.
-func (d *watermillTaskDispatcher) sweepOnce(request orchestrator_domain.SweepRequest) sweepPass {
+func (d *watermillTaskDispatcher) republishLost(request orchestrator_domain.SweepRequest) sweepPass {
 	ctx, cancel := context.WithTimeoutCause(d.runCtx, sweepPassTimeout, errSweepTimeout)
 	defer cancel()
 	ctx, l := logger_domain.From(ctx, log)
@@ -246,7 +534,6 @@ func (d *watermillTaskDispatcher) sweepOnce(request orchestrator_domain.SweepReq
 		l.Internal(ctx, "Wrote settled tasks whose earlier write failed", logger_domain.Int(attributeKeyCount, settled))
 	}
 	d.keepRecurringAlive(ctx)
-	d.maintainStore(ctx)
 	if d.heldCount() > 0 || d.localOverflow.size() > 0 {
 		return sweepPass{next: request.After, swept: 0, budget: 0}
 	}
@@ -254,7 +541,6 @@ func (d *watermillTaskDispatcher) sweepOnce(request orchestrator_domain.SweepReq
 	budget := sweepBudget
 	switch {
 	case d.localTransport:
-
 		budget = min(budget, d.pool.Free()+d.Config.EffectiveOverflowLimit())
 	case d.capacity != nil:
 		budget = min(budget, d.capacity.FreeCapacity())
@@ -360,4 +646,16 @@ func (d *watermillTaskDispatcher) redispatchRecovered(ctx context.Context, retry
 	if scheduled > 0 {
 		l.Internal(ctx, "Scheduled recovered tasks for dispatch", logger_domain.Int(attributeKeyCount, scheduled))
 	}
+}
+
+// startupSweepBoundaryOf returns the first stored time after the second in which Start ran.
+//
+// A task due at or after it is not read by the startup sweep, whatever precision the
+// store keeps times to.
+//
+// Takes startedAt (time.Time) which is when Start ran.
+//
+// Returns time.Time which is the start of the next stored second.
+func startupSweepBoundaryOf(startedAt time.Time) time.Time {
+	return startedAt.Truncate(storedTimePrecision).Add(storedTimePrecision)
 }

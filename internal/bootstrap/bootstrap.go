@@ -200,6 +200,7 @@ func Daemon(ctx context.Context, runMode string, container *Container, dependenc
 	if err := container.verifyReleaseHasNoConflict(ctx); err != nil {
 		return nil, err
 	}
+	container.daemonAssembled = true
 
 	l.Notice(ctx, "Daemon successfully bootstrapped and ready to run.")
 	return daemon, nil

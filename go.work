@@ -4,6 +4,7 @@ use (
 	.
 	./cmd/generate_dal
 	./cmd/piko
+	./gs
 	./cmd/pikopls
 	./cmd/stdlib-generator
 	./cmd/wasm
@@ -17,6 +18,7 @@ use (
 	./tests/integration/db_seagull_sqlite
 	./tests/integration/e2e_browser
 	./tests/integration/email
+	./tests/integration/inprocess_start
 	./tests/integration/interpreted_cache_invalidation
 	./tests/integration/interpreted_runner
 	./tests/integration/layouter
@@ -171,6 +173,7 @@ replace (
 	piko.sh/piko/cmd/pikopls v0.0.0 => ./cmd/pikopls
 	piko.sh/piko/cmd/stdlib-generator v0.0.0 => ./cmd/stdlib-generator
 	piko.sh/piko/cmd/wasm v0.0.0 => ./cmd/wasm
+	piko.sh/piko/gs v0.0.0 => ./gs
 	piko.sh/piko/tests/benchmarks/orchestrator v0.0.0 => ./tests/benchmarks/orchestrator
 	piko.sh/piko/tests/benchmarks/registry v0.0.0 => ./tests/benchmarks/registry
 	piko.sh/piko/tests/integration/asset_pipeline v0.0.0 => ./tests/integration/asset_pipeline
@@ -180,6 +183,7 @@ replace (
 	piko.sh/piko/tests/integration/compiler_browser v0.0.0 => ./tests/integration/compiler_browser
 	piko.sh/piko/tests/integration/e2e_browser v0.0.0 => ./tests/integration/e2e_browser
 	piko.sh/piko/tests/integration/email v0.0.0 => ./tests/integration/email
+	piko.sh/piko/tests/integration/inprocess_start v0.0.0 => ./tests/integration/inprocess_start
 	piko.sh/piko/tests/integration/interpreted_runner v0.0.0 => ./tests/integration/interpreted_runner
 	piko.sh/piko/tests/integration/layouter v0.0.0 => ./tests/integration/layouter
 	piko.sh/piko/tests/integration/llm v0.0.0 => ./tests/integration/llm

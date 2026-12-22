@@ -349,3 +349,54 @@ type FastValueCodec[V any] interface {
 	// buffer's lifetime.
 	DecodeValueFrom(data []byte) (V, error)
 }
+
+// AppendKeyCodec extends KeyCodec with appending a key's encoding to a caller's buffer,
+// saving the allocation EncodeKey makes for each key.
+//
+// This is an optional interface, used when the codec has no FastKeyCodec; the bytes
+// AppendKey appends must equal those EncodeKey returns.
+type AppendKeyCodec[K comparable] interface {
+	KeyCodec[K]
+
+	// AppendKey appends the encoding of a key.
+	//
+	// Takes buffer ([]byte) which is the encoding so far.
+	// Takes key (K) which is the key to encode.
+	//
+	// Returns []byte which is the extended buffer.
+	// Returns error when encoding fails.
+	AppendKey(buffer []byte, key K) ([]byte, error)
+}
+
+// AppendValueCodec extends ValueCodec with appending a value's encoding to a caller's
+// buffer, saving the allocation EncodeValue makes for each value.
+//
+// This is an optional interface, used when the codec has no FastValueCodec; the bytes
+// AppendValue appends must equal those EncodeValue returns.
+type AppendValueCodec[V any] interface {
+	ValueCodec[V]
+
+	// AppendValue appends the encoding of a value.
+	//
+	// Takes buffer ([]byte) which is the encoding so far.
+	// Takes value (V) which is the value to encode.
+	//
+	// Returns []byte which is the extended buffer.
+	// Returns error when encoding fails.
+	AppendValue(buffer []byte, value V) ([]byte, error)
+}
+
+// SizeHintValueCodec extends ValueCodec with an estimate of a value's encoded size, so a
+// writer can take a buffer large enough for the value before encoding it.
+//
+// This is an optional interface; the hint only sizes buffers and need not be exact.
+type SizeHintValueCodec[V any] interface {
+	ValueCodec[V]
+
+	// SizeHint returns the usual encoded size of a value.
+	//
+	// Takes value (V) which is the value to be encoded.
+	//
+	// Returns int which is the estimated size in bytes.
+	SizeHint(value V) int
+}

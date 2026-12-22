@@ -24,7 +24,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -57,6 +56,10 @@ var (
 	// errDownloadTimeout is the cause when a download does not finish within its timeout.
 	errDownloadTimeout = errors.New("download did not finish within its timeout")
 
+	// errDownloadCancelled reports that the browser cancelled a download before it
+	// completed.
+	errDownloadCancelled = errors.New("download was cancelled")
+
 	// ErrUnsafeDownloadPath indicates the suggested filename was rejected because it
 	// contained path separators, parent traversal segments, or escaped the download
 	// directory.
@@ -87,13 +90,117 @@ type DownloadInfo struct {
 	TotalBytes int64
 }
 
+// downloadOutcome is the single result a download listener reports.
+type downloadOutcome struct {
+	// info holds the completed download, or nil when err is set.
+	info *DownloadInfo
+
+	// err holds why the download did not complete.
+	err error
+}
+
+// singleDownloadListener follows the first download that starts after it is set up, and
+// reports its outcome once.
+type singleDownloadListener struct {
+	// outcomeCh receives the single result.
+	outcomeCh chan downloadOutcome
+
+	// started holds the download being followed; nil until one begins.
+	started *DownloadInfo
+
+	// downloadDir is the directory the browser saves downloads in.
+	downloadDir string
+
+	// mu guards started and done.
+	mu sync.Mutex
+
+	// done is true once the outcome has been reported.
+	done bool
+}
+
+// handleEvent processes one browser event.
+//
+// Takes ev (any) which is the browser event.
+//
+// Safe for concurrent use.
+func (l *singleDownloadListener) handleEvent(ev any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	if l.done {
+		return
+	}
+
+	switch event := ev.(type) {
+	case *browser.EventDownloadWillBegin:
+		l.handleBegin(event)
+	case *browser.EventDownloadProgress:
+		l.handleProgress(event)
+	}
+}
+
+// handleBegin starts following the first download. Callers must hold mu.
+//
+// Takes event (*browser.EventDownloadWillBegin) which describes the new download.
+func (l *singleDownloadListener) handleBegin(event *browser.EventDownloadWillBegin) {
+	if l.started != nil {
+		return
+	}
+	path, err := savedDownloadPath(l.downloadDir, event.GUID)
+	if err != nil {
+		l.report(downloadOutcome{info: nil, err: err})
+		return
+	}
+	l.started = &DownloadInfo{
+		GUID:              event.GUID,
+		URL:               event.URL,
+		SuggestedFilename: event.SuggestedFilename,
+		Path:              path,
+		State:             string(browser.DownloadProgressStateInProgress),
+		ReceivedBytes:     0,
+		TotalBytes:        0,
+	}
+}
+
+// handleProgress records progress on the followed download and reports it once it has
+// completed or was cancelled. Callers must hold mu.
+//
+// Takes event (*browser.EventDownloadProgress) which describes the progress.
+func (l *singleDownloadListener) handleProgress(event *browser.EventDownloadProgress) {
+	if l.started == nil || event.GUID != l.started.GUID {
+		return
+	}
+	l.started.ReceivedBytes = int64(event.ReceivedBytes)
+	l.started.TotalBytes = int64(event.TotalBytes)
+	l.started.State = string(event.State)
+
+	switch event.State {
+	case browser.DownloadProgressStateCompleted:
+		l.report(downloadOutcome{info: new(*l.started), err: nil})
+	case browser.DownloadProgressStateCanceled:
+		l.report(downloadOutcome{info: nil, err: fmt.Errorf("download %s: %w", event.GUID, errDownloadCancelled)})
+	default:
+	}
+}
+
+// report sends the outcome once. Callers must hold mu.
+//
+// Takes outcome (downloadOutcome) which is the result to send.
+func (l *singleDownloadListener) report(outcome downloadOutcome) {
+	l.done = true
+	select {
+	case l.outcomeCh <- outcome:
+	default:
+	}
+}
+
 // DownloadTracker monitors file downloads and manages their progress.
 type DownloadTracker struct {
 	// downloads maps download GUIDs to their tracking information.
 	downloads map[string]*DownloadInfo
 
-	// downloadCh receives download info when a download completes.
-	downloadCh chan *DownloadInfo
+	// downloadCh receives the outcome of each download that completes or is cancelled.
+	downloadCh chan downloadOutcome
 
 	// stopChan signals the event listener to stop processing.
 	stopChan chan struct{}
@@ -132,7 +239,7 @@ type DownloadTrackerOption func(*DownloadTracker)
 func NewDownloadTracker(downloadDir string, opts ...DownloadTrackerOption) *DownloadTracker {
 	dt := &DownloadTracker{
 		downloads:      make(map[string]*DownloadInfo),
-		downloadCh:     make(chan *DownloadInfo, downloadChannelBufferSize),
+		downloadCh:     make(chan downloadOutcome, downloadChannelBufferSize),
 		stopChan:       make(chan struct{}),
 		downloadDir:    downloadDir,
 		mu:             sync.RWMutex{},
@@ -226,26 +333,38 @@ func (dt *DownloadTracker) Disable(ctx *ActionContext) error {
 
 // WaitForDownload waits for a download to complete within the timeout.
 //
+// The browser saves each download under its GUID, so Path is the download directory
+// joined with the GUID, not the suggested filename.
+//
 // Takes timeout (time.Duration) which specifies the maximum time to wait for a download
 // to complete.
 //
 // Returns *DownloadInfo which contains details about the completed download.
-// Returns error when the timeout is reached before a download completes, or when the
-// suggested filename escapes the download directory and a safe replacement could not be
-// derived.
+// Returns error when the timeout is reached before a download completes (wrapping
+// errDownloadTimeout), when the download is cancelled (wrapping errDownloadCancelled), or
+// when the GUID would escape the download directory.
 func (dt *DownloadTracker) WaitForDownload(timeout time.Duration) (*DownloadInfo, error) {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+
 	select {
-	case info := <-dt.downloadCh:
-		if dt.downloadDir != "" && info.SuggestedFilename != "" {
-			path, err := safeDownloadPath(dt.downloadDir, info.SuggestedFilename)
+	case outcome := <-dt.downloadCh:
+		if outcome.err != nil {
+			return nil, outcome.err
+		}
+		info := outcome.info
+		if dt.downloadDir != "" {
+			path, err := savedDownloadPath(dt.downloadDir, info.GUID)
 			if err != nil {
 				return nil, err
 			}
+			dt.mu.Lock()
 			info.Path = path
+			dt.mu.Unlock()
 		}
 		return info, nil
-	case <-time.After(timeout):
-		return nil, errors.New("timeout waiting for download")
+	case <-timer.C:
+		return nil, fmt.Errorf("waiting %s for a download: %w", timeout, errDownloadTimeout)
 	}
 }
 
@@ -544,11 +663,27 @@ func (dt *DownloadTracker) handleDownloadProgress(e *browser.EventDownloadProgre
 	info.TotalBytes = int64(e.TotalBytes)
 	info.State = string(e.State)
 
-	if e.State == browser.DownloadProgressStateCompleted && !dt.stopped {
-		select {
-		case dt.downloadCh <- info:
-		default:
-		}
+	if dt.stopped {
+		return
+	}
+	switch e.State {
+	case browser.DownloadProgressStateCompleted:
+		dt.sendOutcome(downloadOutcome{info: info, err: nil})
+	case browser.DownloadProgressStateCanceled:
+		dt.sendOutcome(downloadOutcome{info: nil, err: fmt.Errorf("download %s: %w", e.GUID, errDownloadCancelled)})
+	default:
+	}
+}
+
+// sendOutcome passes a finished download to WaitForDownload without blocking the
+// browser's event loop; an outcome is dropped when the channel is full. Callers must
+// hold mu.
+//
+// Takes outcome (downloadOutcome) which is the finished download.
+func (dt *DownloadTracker) sendOutcome(outcome downloadOutcome) {
+	select {
+	case dt.downloadCh <- outcome:
+	default:
 	}
 }
 
@@ -625,14 +760,15 @@ func WaitForDownload(ctx *ActionContext, downloadDir string, timeout time.Durati
 		return nil, err
 	}
 
-	downloadCh := make(chan *DownloadInfo, 1)
-	setupDownloadListener(ctx, downloadDir, downloadCh)
+	outcomeCh := make(chan downloadOutcome, 1)
+	stopListening := setupDownloadListener(ctx, downloadDir, outcomeCh)
+	defer stopListening()
 
 	if err := trigger(); err != nil {
 		return nil, fmt.Errorf("triggering download: %w", err)
 	}
 
-	return waitForDownloadCompletion(ctx.Ctx, downloadCh, timeout)
+	return waitForDownloadCompletion(ctx.Ctx, outcomeCh, timeout)
 }
 
 // CancelDownload cancels an in-progress download.
@@ -753,82 +889,62 @@ func setDownloadBehaviorForDir(ctx *ActionContext, downloadDir string) error {
 	return nil
 }
 
-// setupDownloadListener sets up a listener for download events.
+// setupDownloadListener listens for the first download that starts after it is set up,
+// and reports it once the browser says it has completed or was cancelled.
 //
 // Takes ctx (*ActionContext) which provides the browser context to listen on.
 // Takes downloadDir (string) which specifies the directory for downloaded files.
-// Takes downloadCh (chan *DownloadInfo) which receives download information when a
-// download begins.
-func setupDownloadListener(ctx *ActionContext, downloadDir string, downloadCh chan *DownloadInfo) {
-	chromedp.ListenTarget(ctx.Ctx, func(ev any) {
-		if e, ok := ev.(*browser.EventDownloadWillBegin); ok {
-			path, err := safeDownloadPath(downloadDir, e.SuggestedFilename)
-			if err != nil {
-				return
-			}
-			info := &DownloadInfo{
-				GUID:              e.GUID,
-				URL:               e.URL,
-				SuggestedFilename: e.SuggestedFilename,
-				Path:              path,
-				State:             "inProgress",
-				ReceivedBytes:     0,
-				TotalBytes:        0,
-			}
-			select {
-			case downloadCh <- info:
-			default:
-			}
-		}
-	})
+// Takes outcomeCh (chan downloadOutcome) which receives the single result.
+//
+// Returns func() which removes the listener; call it once the wait is over.
+func setupDownloadListener(ctx *ActionContext, downloadDir string, outcomeCh chan downloadOutcome) func() {
+	listener := &singleDownloadListener{
+		outcomeCh:   outcomeCh,
+		started:     nil,
+		downloadDir: downloadDir,
+		mu:          sync.Mutex{},
+		done:        false,
+	}
+	listenCtx, stopListening := context.WithCancelCause(ctx.Ctx)
+	chromedp.ListenTarget(listenCtx, listener.handleEvent)
+	return func() { stopListening(errListenerStopped) }
 }
 
-// waitForDownloadCompletion waits for a download to complete and verifies the file
-// exists.
+// waitForDownloadCompletion waits for the listener to report the download's outcome.
 //
-// Takes downloadCh (chan *DownloadInfo) which receives download information.
-// Takes timeout (time.Duration) which bounds the whole wait, from the trigger to the file
-// appearing on disk.
+// Takes outcomeCh (chan downloadOutcome) which receives the result.
+// Takes timeout (time.Duration) which bounds the whole wait, from the trigger to the
+// browser reporting the download complete.
 //
 // Returns *DownloadInfo which contains details of the completed download.
-// Returns error when ctx ends, the download does not start or finish in time, or the file
-// does not exist.
-func waitForDownloadCompletion(ctx context.Context, downloadCh chan *DownloadInfo, timeout time.Duration) (*DownloadInfo, error) {
+// Returns error when the download is cancelled, its GUID is unsafe, it does not finish in
+// time (wrapping errDownloadTimeout), or ctx ends (wrapping errTabContextEnded).
+func waitForDownloadCompletion(ctx context.Context, outcomeCh chan downloadOutcome, timeout time.Duration) (*DownloadInfo, error) {
 	waitCtx, cancel := context.WithTimeoutCause(ctx, timeout, errDownloadTimeout)
 	defer cancel()
 
 	select {
-	case info := <-downloadCh:
-		return waitForFileExists(waitCtx, info)
+	case outcome := <-outcomeCh:
+		return outcome.info, outcome.err
 	case <-waitCtx.Done():
-		return nil, fmt.Errorf("waiting for the download to start: %w", context.Cause(waitCtx))
+		if endedErr := tabContextEndedError(ctx); endedErr != nil {
+			return nil, fmt.Errorf("waiting for the download to complete: %w", endedErr)
+		}
+		return nil, fmt.Errorf("waiting for the download to complete after %v: %w", timeout, context.Cause(waitCtx))
 	}
 }
 
-// waitForFileExists polls until the downloaded file exists on disk.
+// savedDownloadPath returns where the browser saves a download in downloadDir. The
+// browser names the file after the download's GUID.
 //
-// Takes info (*DownloadInfo) which contains the path to check.
+// Takes downloadDir (string) which is the directory configured for downloads.
+// Takes guid (string) which is the browser's identifier for the download.
 //
-// Returns *DownloadInfo which has its state set to completed when found.
-// Returns error when ctx ends before the file appears.
-func waitForFileExists(ctx context.Context, info *DownloadInfo) (*DownloadInfo, error) {
-	settle := time.NewTimer(downloadStartDelay)
-	defer settle.Stop()
-	select {
-	case <-ctx.Done():
-		return nil, fmt.Errorf("waiting for download %s: %w", info.Path, context.Cause(ctx))
-	case <-settle.C:
+// Returns string which is the path of the saved file.
+// Returns error which wraps ErrUnsafeDownloadPath when the GUID is not a plain file name.
+func savedDownloadPath(downloadDir, guid string) (string, error) {
+	if sanitiseSuggestedFilename(guid) != guid {
+		return "", fmt.Errorf("download GUID %q is not a plain file name: %w", guid, ErrUnsafeDownloadPath)
 	}
-
-	ticker := time.NewTicker(DefaultPollingInterval)
-	defer ticker.Stop()
-	for {
-		if _, err := os.Stat(info.Path); err == nil {
-			info.State = "completed"
-			return info, nil
-		}
-		if err := waitForTick(ctx, ticker); err != nil {
-			return nil, fmt.Errorf("download file not found: %s: %w", info.Path, err)
-		}
-	}
+	return safeDownloadPath(downloadDir, guid)
 }

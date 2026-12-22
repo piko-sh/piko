@@ -75,6 +75,14 @@ test-go: ## Run all Go tests
 test-integration: ## Run all Go tests including integration
 	@$(HACK_DIR)/test/test.sh integration
 
+.PHONY: linkguard
+linkguard: ## Check what a web-only server links and costs at start-up (tests/linkguard)
+	@cd tests/linkguard && GOWORK=off go test -count=1 ./...
+
+.PHONY: linkguard-update
+linkguard-update: ## Rewrite tests/linkguard/budget.json for the Go toolchain in use
+	@cd tests/linkguard && GOWORK=off go test -count=1 -run TestWebOnly_StartupBudget ./... -update
+
 .PHONY: test-frontend
 test-frontend: ## Run frontend/core vitest tests
 	@$(HACK_DIR)/test/test.sh frontend

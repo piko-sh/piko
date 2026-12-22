@@ -205,6 +205,13 @@ type InternalMetadata struct {
 	// tree, used for client-side hydration.
 	CustomTags []string `json:"customTags,omitempty"`
 
+	// DeferredComponents maps each custom element tag the page loads on demand to its
+	// piko:load policy ("idle" or "manual"). The generator computes it from the template,
+	// so html-target pages, which render without a tree, still defer. Nil when nothing is
+	// deferred or the metadata predates the field; the renderer then reads the policies
+	// from the page's tree.
+	DeferredComponents map[string]string `json:"deferredComponents,omitempty"`
+
 	// SupportedLocales lists the locales this component supports.
 	SupportedLocales []string `json:"supportedLocales,omitempty"`
 

@@ -1,0 +1,8 @@
+{
+  "description": "Runs an action the harness does not know",
+  "requestURL": "/index.html",
+  "browserSteps": [
+    {"action": "noSuchAction", "selector": "#heading"},
+    {"action": "click", "selector": "#enabled-button"}
+  ]
+}

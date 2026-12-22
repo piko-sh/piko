@@ -86,10 +86,7 @@ func TestDragAndDropHTML5(t *testing.T) {
 				t.Fatalf("DragAndDropHTML5() error = %v", err)
 			}
 
-			text, err := GetElementText(page.Ctx(), "#result")
-			if err != nil {
-				t.Fatalf("GetElementText() error = %v", err)
-			}
+			text := eventuallyElementText(t, page, "#result")
 
 			if text == "" {
 				t.Log("Drop result empty - drag/drop events may not have fired")

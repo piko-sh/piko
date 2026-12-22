@@ -109,10 +109,7 @@ func TestGetElementText(t *testing.T) {
 	defer server.Close()
 
 	withTestPage(t, server.URL, func(t *testing.T, page *PageHelper) {
-		text, err := GetElementText(page.Ctx(), "#target")
-		if err != nil {
-			t.Fatalf("GetElementText() error = %v", err)
-		}
+		text := eventuallyElementText(t, page, "#target")
 		text = strings.TrimSpace(text)
 		if text != "Content Text" {
 			t.Errorf("text = %q, want %q", text, "Content Text")
@@ -173,10 +170,7 @@ func TestGetElementValue(t *testing.T) {
 	defer server.Close()
 
 	withTestPage(t, server.URL, func(t *testing.T, page *PageHelper) {
-		value, err := GetElementValue(page.Ctx(), "#enabled-input")
-		if err != nil {
-			t.Fatalf("GetElementValue() error = %v", err)
-		}
+		value := eventuallyElementValue(t, page, "#enabled-input")
 		if value != "enabled" {
 			t.Errorf("value = %q, want %q", value, "enabled")
 		}

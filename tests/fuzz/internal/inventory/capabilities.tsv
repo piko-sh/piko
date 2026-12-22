@@ -329,6 +329,7 @@ package-target	vector-search	package or fixture execution
 package-target	wasm	package or fixture execution
 pk-file-format	Client-side scripts	syntax, formatter and pages
 pk-file-format	File structure	syntax, formatter and pages
+pk-file-format	Inline SVG and MathML	syntax, formatter and pages
 pk-file-format	Interpolation	syntax, formatter and pages
 pk-file-format	Optional functions	syntax, formatter and pages
 pk-file-format	Package declaration	syntax, formatter and pages
@@ -353,6 +354,7 @@ suite	compiler_browser	integration fixture comparison
 suite	db_seagull_sqlite	integration fixture comparison
 suite	e2e_browser	integration fixture comparison
 suite	email	integration fixture comparison
+suite	inprocess_start	integration fixture comparison
 suite	interpreted_cache_invalidation	integration fixture comparison
 suite	interpreted_runner	integration fixture comparison
 suite	layouter	integration fixture comparison

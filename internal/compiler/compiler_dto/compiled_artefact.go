@@ -18,6 +18,8 @@
 
 package compiler_dto
 
+import "piko.sh/piko/internal/clientscript"
+
 const (
 	// DiagnosticSeverityError marks a diagnostic that means the compiled output must not be
 	// used.
@@ -52,6 +54,10 @@ type CompiledArtefact struct {
 	// Diagnostics carries issues surfaced during compilation. A diagnostic with
 	// DiagnosticSeverityError severity means the output must not be used.
 	Diagnostics []CompilationDiagnostic
+
+	// ClientScriptProduct describes the compiled product of a client script written in a
+	// language other than TypeScript or JavaScript (lang="gs"); nil otherwise.
+	ClientScriptProduct *clientscript.Product
 }
 
 // CompilationDiagnostic is a compile-time issue reported alongside the compiled output.

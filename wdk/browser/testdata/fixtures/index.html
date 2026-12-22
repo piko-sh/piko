@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Fixture Home</title>
+</head>
+<body>
+<h1 id="heading" class="title main" style="color: rgb(255, 0, 0)" data-role="banner">Hello fixture</h1>
+<p id="hidden" style="display: none">secret</p>
+<ul id="list"><li>one</li><li>two</li><li>three</li></ul>
+<form id="form" action="/second.html" method="get">
+  <input id="name" name="name" value="">
+  <input id="agree" name="agree" type="checkbox">
+  <input id="newsletter" name="newsletter" type="checkbox">
+  <input id="upload" name="upload" type="file">
+  <button id="enabled-button" type="button" onclick="this.textContent = 'clicked'">Click me</button>
+  <button id="disabled-button" type="button" disabled>Nope</button>
+</form>
+<div id="double" ondblclick="this.textContent = 'double'">double</div>
+<div id="context" oncontextmenu="event.preventDefault(); this.textContent = 'context'">context</div>
+<div id="hover" onmouseover="this.textContent = 'hovered'">hover</div>
+<div id="editable" contenteditable="true"><span id="child">abc</span>def</div>
+<textarea id="text">hello world</textarea>
+<p id="keys"></p>
+<div id="scroller" style="height: 50px; overflow: auto"><div style="height: 500px">tall</div></div>
+<div id="drag-source" draggable="true" style="width: 60px; height: 60px; background: #ccc">drag</div>
+<div id="drop-target" style="width: 120px; height: 120px; background: #eee">drop</div>
+<p id="drop-result"></p>
+<a id="to-second" href="/second.html">second</a>
+<script>
+  document.getElementById('text').addEventListener('keydown', (event) => {
+    document.getElementById('keys').textContent += event.key + ';';
+  });
+  const target = document.getElementById('drop-target');
+  target.addEventListener('dragover', (event) => event.preventDefault());
+  target.addEventListener('drop', (event) => {
+    event.preventDefault();
+    document.getElementById('drop-result').textContent = 'dropped';
+  });
+</script>
+</body>
+</html>

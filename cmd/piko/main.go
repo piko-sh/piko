@@ -151,7 +151,8 @@ func printUsageCommands() {
                 Modes: all (default), manifest, assets, sql, schemas
                 --accept-breaking accepts a schema change that breaks its snapshot (all, schemas)
   build         Generate then compile a self-contained production binary (--no-embed for file-based,
-                --accept-breaking to accept a breaking schema change)
+                --accept-breaking to accept a breaking schema change, --native-aot to check the
+                native AOT manifest)
   dev           Generate then run the dev server
   dev-i         Generate then run the dev server in interpreted mode
   fmt           Format Piko template (.pk) and Periwinkle schema (.pwk) files

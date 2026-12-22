@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"strconv"
 
 	"{{ .ModuleName }}/internal"
 	"piko.sh/piko"
@@ -30,6 +31,20 @@ func main() {
 	var extras []internal.Option
 	if Version != "" {
 		extras = append(extras, piko.WithReleaseID(Version))
+	}
+
+	// piko reads no configuration settings from the environment, so the port the
+	// e2e harness (piko.sh/piko/wdk/browser) assigns through PIKO_PORT is applied
+	// here; otherwise the server listens on 8080 and the harness waits on a port
+	// nothing opens. Automatic next-port selection is turned off so that, in
+	// prod, a taken port fails loudly instead of silently moving the server.
+	if portValue := os.Getenv("PIKO_PORT"); portValue != "" {
+		port, err := strconv.Atoi(portValue)
+		if err != nil || port <= 0 || port > 65535 {
+			fmt.Fprintf(os.Stderr, "piko: PIKO_PORT=%q is not a port number\n", portValue)
+			os.Exit(2)
+		}
+		extras = append(extras, piko.WithPort(port), piko.WithAutoNextPort(false))
 	}
 
 	ssr := internal.NewServer(command, extras...)

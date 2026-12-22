@@ -1,9 +1,11 @@
-window.__pikoEventPromise = new Promise((resolve, reject) => {
-    const timeoutId = setTimeout(() => reject(new Error('timeout waiting for event: ' + {{jsStr .EventName}})), {{.TimeoutMS}});
-    import('/_piko/dist/ppframework.core.es.js').then(({ bus }) => {
+(async () => {
+    const { bus } = await import('/_piko/dist/ppframework.core.es.js');
+    window.__pikoEventPromise = new Promise((resolve, reject) => {
+        const timeoutId = setTimeout(() => reject(new Error('timeout waiting for event: ' + {{jsStr .EventName}})), {{.TimeoutMS}});
         bus.once({{jsStr .EventName}}, (detail) => {
             clearTimeout(timeoutId);
-            resolve(detail);
+            resolve(detail === undefined ? null : detail);
         });
     });
-});
+    window.__pikoEventPromise.catch(() => {});
+})()

@@ -228,3 +228,13 @@ func TestPublishRuntimeServices(t *testing.T) {
 		})
 	}
 }
+
+func useGlobalContainer(t *testing.T, c *Container) {
+	t.Helper()
+
+	previous := globalContainer.Load()
+	globalContainer.Store(c)
+	t.Cleanup(func() {
+		globalContainer.Store(previous)
+	})
+}

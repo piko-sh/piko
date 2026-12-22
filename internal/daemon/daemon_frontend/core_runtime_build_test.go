@@ -65,8 +65,8 @@ func TestCoreRuntimeBuild_CoreModuleSRIHashNamesTheServedFile(t *testing.T) {
 	SetSRIHash("built/ppframework.core.es.js", "sha384-unminified")
 	SetSRIHash("built/ppframework.core.min.es.js", "sha384-minified")
 
-	assert.Equal(t, "sha384-unminified", CoreRuntimeBuildDevelopment.CoreModuleSRIHash())
-	assert.Equal(t, "sha384-minified", CoreRuntimeBuildProduction.CoreModuleSRIHash())
+	assert.Equal(t, "sha384-unminified", defaultAssets.CoreModuleSRIHash(CoreRuntimeBuildDevelopment))
+	assert.Equal(t, "sha384-minified", defaultAssets.CoreModuleSRIHash(CoreRuntimeBuildProduction))
 }
 
 func TestCoreRuntimeBuild_RuntimeVersionIsOwnedByEachBuild(t *testing.T) {
@@ -122,8 +122,8 @@ func TestCoreRuntimeBuild_ModuleSRIHashNamesTheServedFile(t *testing.T) {
 	SetSRIHash("built/ppframework.components.es.js", "sha384-unminified")
 	SetSRIHash("built/ppframework.components.min.es.js", "sha384-minified")
 
-	assert.Equal(t, "sha384-unminified", CoreRuntimeBuildDevelopment.ModuleSRIHash("ppframework.components.es.js"))
-	assert.Equal(t, "sha384-minified", CoreRuntimeBuildProduction.ModuleSRIHash("ppframework.components.es.js"))
+	assert.Equal(t, "sha384-unminified", defaultAssets.ModuleSRIHash(CoreRuntimeBuildDevelopment, "ppframework.components.es.js"))
+	assert.Equal(t, "sha384-minified", defaultAssets.ModuleSRIHash(CoreRuntimeBuildProduction, "ppframework.components.es.js"))
 }
 
 func TestHasBuildVariants(t *testing.T) {

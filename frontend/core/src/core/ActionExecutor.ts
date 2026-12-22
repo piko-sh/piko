@@ -16,6 +16,7 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
+import {debugSpan, debugRequest, debugContext, debugRun, debugBind} from '../../../shared/utils/debugTrace';
 import {
     isActionDescriptor,
     createActionError,
@@ -708,6 +709,7 @@ async function executeServerAction(
     options?: ExecuteOptions
 ): Promise<unknown> {
     const {controller, timeoutId} = createRequestAbortController(options);
+    const actionSpan = debugSpan('action.request', actionName);
 
     try {
         return await sendWithCaptchaToken(actionName, args, controller.signal, async (preparedArgs) => {
@@ -719,7 +721,7 @@ async function executeServerAction(
 
             const response = await fetch(url, {
                 method,
-                headers,
+                headers: debugRequest(url, headers),
                 credentials: 'same-origin',
                 body,
                 signal: controller.signal
@@ -734,6 +736,7 @@ async function executeServerAction(
         }
         throw error;
     } finally {
+        actionSpan?.();
         if (timeoutId) {
             clearTimeout(timeoutId);
         }
@@ -964,6 +967,7 @@ async function handleActionSuccess(
     form: HTMLFormElement | null,
     actionStartTime: number
 ): Promise<void> {
+    const context = debugContext();
     if (!descriptor.shouldSuppressHelpers && response._helpers && response._helpers.length > 0) {
         await executeHelpers(response._helpers, element, event);
     }
@@ -982,7 +986,7 @@ async function handleActionSuccess(
         timestamp: Date.now()
     });
 
-    await invokeSuccessCallback(descriptor, response, element, event);
+    await debugRun(context, () => invokeSuccessCallback(descriptor, response, element, event));
 }
 
 /**
@@ -1032,6 +1036,7 @@ async function handleActionFailure(
     form: HTMLFormElement | null,
     actionStartTime: number
 ): Promise<boolean> {
+    const context = debugContext();
     const actionError = error as ActionError;
 
     const errorCode = typeof actionError.data === 'string' ? actionError.data : undefined;
@@ -1062,7 +1067,7 @@ async function handleActionFailure(
         timestamp: Date.now()
     });
 
-    invokeErrorHandlers(actionError, descriptor, error);
+    debugRun(context, () => invokeErrorHandlers(actionError, descriptor, error));
 
     return false;
 }
@@ -1079,6 +1084,7 @@ async function executeAction(
     element: HTMLElement,
     event?: Event
 ): Promise<void> {
+    const context = debugContext();
     const actionStartTime = Date.now();
     const form = element.closest('form') as HTMLFormElement | null;
 
@@ -1100,15 +1106,16 @@ async function executeAction(
 
     try {
         const response = await executeServerRequest(descriptor, element);
-        await handleActionSuccess(descriptor, response, element, event, form, actionStartTime);
+        await debugRun(context, () => handleActionSuccess(descriptor, response, element, event, form, actionStartTime));
     } catch (error) {
-        const recovered = await handleActionFailure(descriptor, error, element, event, form, actionStartTime);
+        const recovered = await debugRun(context, () => handleActionFailure(descriptor, error, element, event, form, actionStartTime));
         if (recovered) { return; }
         throw error;
     } finally {
-        if (descriptor.onComplete) {
+        const onComplete = descriptor.onComplete;
+        if (onComplete) {
             try {
-                descriptor.onComplete();
+                debugRun(context, () => onComplete.call(descriptor));
             } catch (error) {
                 console.error('[ActionExecutor] onComplete callback failed:', error);
             }
@@ -1428,6 +1435,8 @@ async function readSSEResponse(
 async function executeServerActionSSEInternal(params: SSEInternalParams): Promise<unknown> {
     const {actionName, args, method, actionToken, ephemeralToken, onProgress, options, lastEventId, onEventId} = params;
 
+    const progress = debugBind(onProgress);
+    const eventID = onEventId ? debugBind(onEventId) : undefined;
     const headers = buildSSEHeaders(actionToken, ephemeralToken, lastEventId);
     const {controller, timeoutId} = createRequestAbortController(options);
 
@@ -1437,7 +1446,7 @@ async function executeServerActionSSEInternal(params: SSEInternalParams): Promis
             const {url, body} = buildSSERequest(actionName, preparedArgs, method, actionToken, ephemeralToken);
             const response = await fetch(url, {
                 method,
-                headers,
+                headers: debugRequest(url, headers),
                 credentials: 'same-origin',
                 body,
                 signal: controller.signal

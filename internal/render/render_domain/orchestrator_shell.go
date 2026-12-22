@@ -71,6 +71,9 @@ type pageShellAssets struct {
 	// preloadHTML holds per-page component modulepreload tags.
 	preloadHTML string
 
+	// deferredHTML contains the JSON module manifest for both navigation paths.
+	deferredHTML string
+
 	// scriptHTML holds per-page component module script tags.
 	scriptHTML string
 }
@@ -117,7 +120,7 @@ type shellPrebake struct {
 func (ro *RenderOrchestrator) getShellPrebake() *shellPrebake {
 	var built *shellPrebake
 	for range maxShellPrebakeAttempts {
-		generation := getFrontendAssetsGeneration()
+		generation := getFrontendAssetsGeneration(ro.frameworkAssets)
 		cached := ro.shellCache.Load()
 		if cached != nil &&
 			cached.generation >= generation &&
@@ -125,8 +128,8 @@ func (ro *RenderOrchestrator) getShellPrebake() *shellPrebake {
 			return cached
 		}
 
-		built = buildShellPrebake(ro.coreRuntimeBuild, generation)
-		if getFrontendAssetsGeneration() != generation {
+		built = buildShellPrebake(ro.frameworkAssets, ro.coreRuntimeBuild, generation)
+		if getFrontendAssetsGeneration(ro.frameworkAssets) != generation {
 			continue
 		}
 		if ro.shellCache.CompareAndSwap(cached, built) {
@@ -147,8 +150,7 @@ func (ro *RenderOrchestrator) getShellPrebake() *shellPrebake {
 // Takes destination ([]byte) which contains the existing output bytes.
 // Takes renderCtx (*renderContext) which holds the request's render state.
 // Takes options (RenderASTOptions) which supplies the page rendering options.
-// Takes prebake (*shellPrebake) which supplies the static shell fragments for this build.
-// Takes preloadHTML (string) which contains the preload markup.
+// Takes assets (pageShellAssets) which holds the static shell and page modules.
 // Takes cspAttr ([]byte) which contains the formatted CSP attribute.
 //
 // Returns []byte which contains the prefix and appended markup.
@@ -157,8 +159,7 @@ func (ro *RenderOrchestrator) appendFullPageHeader(
 	destination []byte,
 	renderCtx *renderContext,
 	options RenderASTOptions,
-	prebake *shellPrebake,
-	preloadHTML string,
+	assets pageShellAssets,
 	cspAttr []byte,
 ) []byte {
 	meta := options.Metadata
@@ -196,9 +197,10 @@ func (ro *RenderOrchestrator) appendFullPageHeader(
 		destination = append(destination, fonts...)
 	}
 
-	destination = prebake.headRuntimePrePreload.appendTo(destination, cspAttr)
-	destination = appendWithCSPToken(destination, preloadHTML, cspAttr)
-	destination = append(destination, prebake.headThemeCSS...)
+	destination = assets.prebake.headRuntimePrePreload.appendTo(destination, cspAttr)
+	destination = appendWithCSPToken(destination, assets.preloadHTML, cspAttr)
+	destination = append(destination, assets.deferredHTML...)
+	destination = append(destination, assets.prebake.headThemeCSS...)
 
 	if options.Styling != "" {
 		destination = append(destination, `<style pk-page`...)
@@ -266,6 +268,7 @@ func (ro *RenderOrchestrator) appendFragmentHeader(
 	destination []byte,
 	renderCtx *renderContext,
 	options RenderASTOptions,
+	deferredHTML string,
 ) []byte {
 	meta := options.Metadata
 	destination = append(destination, `<head>`...)
@@ -279,6 +282,7 @@ func (ro *RenderOrchestrator) appendFragmentHeader(
 	destination = appendCommonHeadMeta(destination, meta)
 	destination = appendSocialAndStructuredHeadMeta(ctx, destination, meta, nil)
 	destination = ro.appendCSRFAndViewTransitionsMeta(destination, renderCtx)
+	destination = append(destination, deferredHTML...)
 
 	if options.Styling != "" {
 		destination = append(destination, `<style pk-page>`...)
@@ -357,19 +361,34 @@ func (ro *RenderOrchestrator) appendCSRFAndViewTransitionsMeta(
 // buildShellPrebake builds an immutable snapshot of static head and footer fragments for
 // the given runtime build and frontend assets generation.
 //
+// Content-addressed pages also carry the import map that points each framework bundle's
+// stable specifier at its immutable URL, ahead of every module that may import one.
+//
+// Takes assets (*daemon_frontend.FrameworkAssets) which holds the server's framework asset
+// selection, SRI hashes and cached module HTML.
 // Takes build (daemon_frontend.CoreRuntimeBuild) which supplies the build metadata.
 // Takes generation (uint64) which identifies the build generation.
 //
 // Returns *shellPrebake which holds the static fragments for this generation.
-func buildShellPrebake(build daemon_frontend.CoreRuntimeBuild, generation uint64) *shellPrebake {
-	coreJSURL := getCoreJSURL(build)
-	coreJSSRIHash := getCoreJSSRIHash(build)
-	actionsJSSRIHash := getActionsJSSRIHash()
-	themeCSSSRIHash := getThemeCSSSRIHash()
+func buildShellPrebake(
+	assets *daemon_frontend.FrameworkAssets,
+	build daemon_frontend.CoreRuntimeBuild,
+	generation uint64,
+) *shellPrebake {
+	coreJSURL := getCoreJSURL(assets, build)
+	coreJSSRIHash := getCoreJSSRIHash(assets, build)
+	actionsJSSRIHash := getActionsJSSRIHash(assets)
+	themeCSSSRIHash := getThemeCSSSRIHash(assets)
 	runtimeRecoveryURL := getRuntimeRecoveryURL()
-	devWidgetHTML := getDevWidgetHTML()
+	devWidgetHTML := getDevWidgetHTML(assets)
 
 	var headChunks []cspSplitBytes
+	if importMap := getImportMap(assets); importMap != "" {
+		headChunks = append(headChunks, buildSingleSlotCSPBytes(
+			`<script type="importmap"`,
+			`>`+importMap+`</script>`,
+		))
+	}
 	if runtimeRecoveryURL != "" {
 		headChunks = append(headChunks, buildSingleSlotCSPBytes(
 			`<script defer src="`+runtimeRecoveryURL+attrQuote,
@@ -380,7 +399,7 @@ func buildShellPrebake(build daemon_frontend.CoreRuntimeBuild, generation uint64
 		`<link rel="modulepreload" href="`+coreJSURL+attrQuote,
 		formatSRISuffix(coreJSSRIHash)+`>`,
 	))
-	if modulePreload := getModulePreloadHTML(); modulePreload != "" {
+	if modulePreload := getModulePreloadHTML(assets); modulePreload != "" {
 		headChunks = append(headChunks, splitMarkupForCSP(modulePreload))
 	}
 
@@ -394,7 +413,7 @@ func buildShellPrebake(build daemon_frontend.CoreRuntimeBuild, generation uint64
 			formatSRISuffix(actionsJSSRIHash)+`></script>`,
 		),
 	}
-	if moduleConfig := getModuleConfigHTML(); moduleConfig != "" {
+	if moduleConfig := getModuleConfigHTML(assets); moduleConfig != "" {
 		footerPreChunks = append(footerPreChunks, splitMarkupForCSP(moduleConfig))
 	}
 
@@ -411,7 +430,7 @@ func buildShellPrebake(build daemon_frontend.CoreRuntimeBuild, generation uint64
 	return &shellPrebake{
 		headRuntimePrePreload:  joinCSPSplitBytes(headChunks...),
 		footerRuntimePreScript: joinCSPSplitBytes(footerPreChunks...),
-		footerModuleScript:     splitMarkupForCSP(getModuleScriptHTML()),
+		footerModuleScript:     splitMarkupForCSP(getModuleScriptHTML(assets)),
 		headThemeCSS:           headThemeCSS,
 		footerClosing:          footerClosing,
 		generation:             generation,

@@ -1,4 +1,6 @@
 (async () => {
-    const { partial } = await import('/_piko/dist/ppframework.core.es.js');
-    await partial({{jsStr .PartialName}}).reload({{jsRaw .DataJSON}});
+    const { piko } = await import('/_piko/dist/ppframework.core.es.js');
+    const handle = piko.partial({{jsStr .PartialName}});
+    if (!handle || !handle.element) throw new Error('partial not found: ' + {{jsStr .PartialName}});
+    await handle.reload({{jsRaw .DataJSON}});
 })()

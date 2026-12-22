@@ -91,6 +91,12 @@ type MonitoringService interface {
 	// Takes inspector (ProviderInfoInspector) which may be nil.
 	SetProviderInfoInspector(inspector ProviderInfoInspector)
 
+	// SetGoScriptInspector sets the inspector of the page's lang="gs" scripts. Must be called
+	// before Start() for the inspector to be available via the transport.
+	//
+	// Takes inspector (GoScriptInspector) which may be nil.
+	SetGoScriptInspector(inspector GoScriptInspector)
+
 	// SetRenderCacheStatsProvider sets the render cache stats provider. Must be called
 	// before Start() for cache statistics to be included in the system stats response.
 	//
@@ -227,6 +233,10 @@ type MonitoringDependencies struct {
 	// ProviderInfoInspector provides read-only access to provider information across hexagon
 	// services. May be nil if no services implement ResourceDescriptor.
 	ProviderInfoInspector ProviderInfoInspector
+
+	// GoScriptInspector lists the lang="gs" scripts and their last compile. May be nil when
+	// the app has no GoScript product store.
+	GoScriptInspector GoScriptInspector
 
 	// RenderCacheStatsProvider provides render cache statistics. May be nil if the render
 	// registry is not available.
@@ -560,4 +570,56 @@ type ProfilingStatus struct {
 	// call. This allows the transport layer to inform the caller that the session was
 	// extended rather than freshly started.
 	AlreadyEnabled bool
+}
+
+// GoScriptInspector lists the app's lang="gs" scripts as the GoScript catalogue holds them
+// (the dev widget's GoScript tab, /_piko/dev/gs): read-only.
+type GoScriptInspector interface {
+	// ListGoScriptComponents returns every script, sorted by source path.
+	//
+	// Returns []GoScriptComponent which is the (possibly empty) list.
+	// Returns error when the catalogue cannot be read.
+	ListGoScriptComponents(ctx context.Context) ([]GoScriptComponent, error)
+}
+
+// GoScriptComponent is one lang="gs" script's last compile.
+type GoScriptComponent struct {
+	// Updated is when the script was last compiled.
+	Updated time.Time
+
+	// Source names the host file.
+	Source string
+
+	// Tag is the custom element name; empty for a page.
+	Tag string
+
+	// Kind is "component" or "page".
+	Kind string
+
+	// Generation is the product's content address; empty when the script failed.
+	Generation string
+
+	// Target is the browser target (js or wasm-browser).
+	Target string
+
+	// Package is the goscript package path.
+	Package string
+
+	// Entry is the module the page imports.
+	Entry string
+
+	// Integrity is the SRI hash of the entry module.
+	Integrity string
+
+	// NativeModule is the store path of the wasm-native module of a native build.
+	NativeModule string
+
+	// Diagnostics lists the problems of the last compile.
+	Diagnostics []string
+
+	// Explain holds goscript's explain remarks, when the app asked for them.
+	Explain []string
+
+	// UsesWasm reports whether the page loads WebAssembly for the script.
+	UsesWasm bool
 }

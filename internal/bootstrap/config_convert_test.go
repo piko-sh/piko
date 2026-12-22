@@ -232,6 +232,8 @@ func TestNewSecurityHeadersValues(t *testing.T) {
 			StrictTransportSecurity:   new("max-age=63072000"),
 			CrossOriginOpenerPolicy:   new("same-origin-allow-popups"),
 			CrossOriginResourcePolicy: new("cross-origin"),
+			CrossOriginEmbedderPolicy: new("require-corp"),
+			CrossOriginEmbedderPolicyPaths: []string{"/editor"},
 			PermissionsPolicy:         new("camera=()"),
 			Enabled:                   new(false),
 			StripServerHeader:         new(false),
@@ -247,6 +249,8 @@ func TestNewSecurityHeadersValues(t *testing.T) {
 		assert.Equal(t, "max-age=63072000", sv.StrictTransportSecurity)
 		assert.Equal(t, "same-origin-allow-popups", sv.CrossOriginOpenerPolicy)
 		assert.Equal(t, "cross-origin", sv.CrossOriginResourcePolicy)
+		assert.Equal(t, "require-corp", sv.CrossOriginEmbedderPolicy)
+		assert.Equal(t, []string{"/editor"}, sv.CrossOriginEmbedderPolicyPaths)
 		assert.Equal(t, "camera=()", sv.PermissionsPolicy)
 		assert.False(t, sv.Enabled)
 		assert.False(t, sv.StripServerHeader)
@@ -259,6 +263,7 @@ func TestNewSecurityHeadersValues(t *testing.T) {
 		sv := NewSecurityHeadersValues(headersConfig)
 
 		assert.Equal(t, "DENY", sv.XFrameOptions)
+		assert.Empty(t, sv.CrossOriginEmbedderPolicy, "COEP is off by default")
 		assert.True(t, sv.Enabled)
 		assert.True(t, sv.StripServerHeader)
 		assert.True(t, sv.StripPoweredByHeader)

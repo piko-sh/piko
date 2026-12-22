@@ -59,7 +59,7 @@ func applyModeToContainer(container *bootstrap.Container, runMode string) {
 	}
 	if container.IsDevWidgetEnabled() {
 		container.AddExternalComponents(components.Dev()...)
-		daemon_frontend.SetDevWidgetHTML("<piko-dev-widget></piko-dev-widget>")
+		container.FrameworkAssets().SetDevWidgetHTML("<piko-dev-widget></piko-dev-widget>")
 	}
 }
 

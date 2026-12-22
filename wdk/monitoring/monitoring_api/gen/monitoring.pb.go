@@ -4163,6 +4163,226 @@ func (x *GetRateLimiterStatusResponse) GetTotalErrors() int64 {
 	return 0
 }
 
+type ListGoScriptComponentsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListGoScriptComponentsRequest) Reset() {
+	*x = ListGoScriptComponentsRequest{}
+	mi := &file_monitoring_proto_msgTypes[63]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListGoScriptComponentsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListGoScriptComponentsRequest) ProtoMessage() {}
+
+func (x *ListGoScriptComponentsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_monitoring_proto_msgTypes[63]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListGoScriptComponentsRequest.ProtoReflect.Descriptor instead.
+func (*ListGoScriptComponentsRequest) Descriptor() ([]byte, []int) {
+	return file_monitoring_proto_rawDescGZIP(), []int{63}
+}
+
+type GoScriptComponent struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Source        string                 `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`
+	Tag           string                 `protobuf:"bytes,2,opt,name=tag,proto3" json:"tag,omitempty"`
+	Kind          string                 `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
+	Generation    string                 `protobuf:"bytes,4,opt,name=generation,proto3" json:"generation,omitempty"`
+	Target        string                 `protobuf:"bytes,5,opt,name=target,proto3" json:"target,omitempty"`
+	Package       string                 `protobuf:"bytes,6,opt,name=package,proto3" json:"package,omitempty"`
+	Entry         string                 `protobuf:"bytes,7,opt,name=entry,proto3" json:"entry,omitempty"`
+	NativeModule  string                 `protobuf:"bytes,8,opt,name=native_module,json=nativeModule,proto3" json:"native_module,omitempty"`
+	Diagnostics   []string               `protobuf:"bytes,9,rep,name=diagnostics,proto3" json:"diagnostics,omitempty"`
+	Explain       []string               `protobuf:"bytes,10,rep,name=explain,proto3" json:"explain,omitempty"`
+	UsesWasm      bool                   `protobuf:"varint,11,opt,name=uses_wasm,json=usesWasm,proto3" json:"uses_wasm,omitempty"`
+	UpdatedUnixMs int64                  `protobuf:"varint,12,opt,name=updated_unix_ms,json=updatedUnixMs,proto3" json:"updated_unix_ms,omitempty"`
+	Integrity     string                 `protobuf:"bytes,13,opt,name=integrity,proto3" json:"integrity,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GoScriptComponent) Reset() {
+	*x = GoScriptComponent{}
+	mi := &file_monitoring_proto_msgTypes[64]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GoScriptComponent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GoScriptComponent) ProtoMessage() {}
+
+func (x *GoScriptComponent) ProtoReflect() protoreflect.Message {
+	mi := &file_monitoring_proto_msgTypes[64]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GoScriptComponent.ProtoReflect.Descriptor instead.
+func (*GoScriptComponent) Descriptor() ([]byte, []int) {
+	return file_monitoring_proto_rawDescGZIP(), []int{64}
+}
+
+func (x *GoScriptComponent) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *GoScriptComponent) GetTag() string {
+	if x != nil {
+		return x.Tag
+	}
+	return ""
+}
+
+func (x *GoScriptComponent) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *GoScriptComponent) GetGeneration() string {
+	if x != nil {
+		return x.Generation
+	}
+	return ""
+}
+
+func (x *GoScriptComponent) GetTarget() string {
+	if x != nil {
+		return x.Target
+	}
+	return ""
+}
+
+func (x *GoScriptComponent) GetPackage() string {
+	if x != nil {
+		return x.Package
+	}
+	return ""
+}
+
+func (x *GoScriptComponent) GetEntry() string {
+	if x != nil {
+		return x.Entry
+	}
+	return ""
+}
+
+func (x *GoScriptComponent) GetNativeModule() string {
+	if x != nil {
+		return x.NativeModule
+	}
+	return ""
+}
+
+func (x *GoScriptComponent) GetDiagnostics() []string {
+	if x != nil {
+		return x.Diagnostics
+	}
+	return nil
+}
+
+func (x *GoScriptComponent) GetExplain() []string {
+	if x != nil {
+		return x.Explain
+	}
+	return nil
+}
+
+func (x *GoScriptComponent) GetUsesWasm() bool {
+	if x != nil {
+		return x.UsesWasm
+	}
+	return false
+}
+
+func (x *GoScriptComponent) GetUpdatedUnixMs() int64 {
+	if x != nil {
+		return x.UpdatedUnixMs
+	}
+	return 0
+}
+
+func (x *GoScriptComponent) GetIntegrity() string {
+	if x != nil {
+		return x.Integrity
+	}
+	return ""
+}
+
+type ListGoScriptComponentsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Components    []*GoScriptComponent   `protobuf:"bytes,1,rep,name=components,proto3" json:"components,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListGoScriptComponentsResponse) Reset() {
+	*x = ListGoScriptComponentsResponse{}
+	mi := &file_monitoring_proto_msgTypes[65]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListGoScriptComponentsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListGoScriptComponentsResponse) ProtoMessage() {}
+
+func (x *ListGoScriptComponentsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_monitoring_proto_msgTypes[65]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListGoScriptComponentsResponse.ProtoReflect.Descriptor instead.
+func (*ListGoScriptComponentsResponse) Descriptor() ([]byte, []int) {
+	return file_monitoring_proto_rawDescGZIP(), []int{65}
+}
+
+func (x *ListGoScriptComponentsResponse) GetComponents() []*GoScriptComponent {
+	if x != nil {
+		return x.Components
+	}
+	return nil
+}
+
 type ListResourceTypesRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -4171,7 +4391,7 @@ type ListResourceTypesRequest struct {
 
 func (x *ListResourceTypesRequest) Reset() {
 	*x = ListResourceTypesRequest{}
-	mi := &file_monitoring_proto_msgTypes[63]
+	mi := &file_monitoring_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4183,7 +4403,7 @@ func (x *ListResourceTypesRequest) String() string {
 func (*ListResourceTypesRequest) ProtoMessage() {}
 
 func (x *ListResourceTypesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[63]
+	mi := &file_monitoring_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4196,7 +4416,7 @@ func (x *ListResourceTypesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListResourceTypesRequest.ProtoReflect.Descriptor instead.
 func (*ListResourceTypesRequest) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{63}
+	return file_monitoring_proto_rawDescGZIP(), []int{66}
 }
 
 type ListResourceTypesResponse struct {
@@ -4208,7 +4428,7 @@ type ListResourceTypesResponse struct {
 
 func (x *ListResourceTypesResponse) Reset() {
 	*x = ListResourceTypesResponse{}
-	mi := &file_monitoring_proto_msgTypes[64]
+	mi := &file_monitoring_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4220,7 +4440,7 @@ func (x *ListResourceTypesResponse) String() string {
 func (*ListResourceTypesResponse) ProtoMessage() {}
 
 func (x *ListResourceTypesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[64]
+	mi := &file_monitoring_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4233,7 +4453,7 @@ func (x *ListResourceTypesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListResourceTypesResponse.ProtoReflect.Descriptor instead.
 func (*ListResourceTypesResponse) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{64}
+	return file_monitoring_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *ListResourceTypesResponse) GetResourceTypes() []string {
@@ -4252,7 +4472,7 @@ type ListProvidersRequest struct {
 
 func (x *ListProvidersRequest) Reset() {
 	*x = ListProvidersRequest{}
-	mi := &file_monitoring_proto_msgTypes[65]
+	mi := &file_monitoring_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4264,7 +4484,7 @@ func (x *ListProvidersRequest) String() string {
 func (*ListProvidersRequest) ProtoMessage() {}
 
 func (x *ListProvidersRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[65]
+	mi := &file_monitoring_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4277,7 +4497,7 @@ func (x *ListProvidersRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListProvidersRequest.ProtoReflect.Descriptor instead.
 func (*ListProvidersRequest) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{65}
+	return file_monitoring_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *ListProvidersRequest) GetResourceType() string {
@@ -4297,7 +4517,7 @@ type ListProvidersResponse struct {
 
 func (x *ListProvidersResponse) Reset() {
 	*x = ListProvidersResponse{}
-	mi := &file_monitoring_proto_msgTypes[66]
+	mi := &file_monitoring_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4309,7 +4529,7 @@ func (x *ListProvidersResponse) String() string {
 func (*ListProvidersResponse) ProtoMessage() {}
 
 func (x *ListProvidersResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[66]
+	mi := &file_monitoring_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4322,7 +4542,7 @@ func (x *ListProvidersResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListProvidersResponse.ProtoReflect.Descriptor instead.
 func (*ListProvidersResponse) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{66}
+	return file_monitoring_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *ListProvidersResponse) GetColumns() []*ProviderColumn {
@@ -4350,7 +4570,7 @@ type ProviderColumn struct {
 
 func (x *ProviderColumn) Reset() {
 	*x = ProviderColumn{}
-	mi := &file_monitoring_proto_msgTypes[67]
+	mi := &file_monitoring_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4362,7 +4582,7 @@ func (x *ProviderColumn) String() string {
 func (*ProviderColumn) ProtoMessage() {}
 
 func (x *ProviderColumn) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[67]
+	mi := &file_monitoring_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4375,7 +4595,7 @@ func (x *ProviderColumn) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProviderColumn.ProtoReflect.Descriptor instead.
 func (*ProviderColumn) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{67}
+	return file_monitoring_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *ProviderColumn) GetHeader() string {
@@ -4410,7 +4630,7 @@ type ProviderRow struct {
 
 func (x *ProviderRow) Reset() {
 	*x = ProviderRow{}
-	mi := &file_monitoring_proto_msgTypes[68]
+	mi := &file_monitoring_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4422,7 +4642,7 @@ func (x *ProviderRow) String() string {
 func (*ProviderRow) ProtoMessage() {}
 
 func (x *ProviderRow) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[68]
+	mi := &file_monitoring_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4435,7 +4655,7 @@ func (x *ProviderRow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProviderRow.ProtoReflect.Descriptor instead.
 func (*ProviderRow) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{68}
+	return file_monitoring_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *ProviderRow) GetName() string {
@@ -4469,7 +4689,7 @@ type DescribeProviderRequest struct {
 
 func (x *DescribeProviderRequest) Reset() {
 	*x = DescribeProviderRequest{}
-	mi := &file_monitoring_proto_msgTypes[69]
+	mi := &file_monitoring_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4481,7 +4701,7 @@ func (x *DescribeProviderRequest) String() string {
 func (*DescribeProviderRequest) ProtoMessage() {}
 
 func (x *DescribeProviderRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[69]
+	mi := &file_monitoring_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4494,7 +4714,7 @@ func (x *DescribeProviderRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DescribeProviderRequest.ProtoReflect.Descriptor instead.
 func (*DescribeProviderRequest) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{69}
+	return file_monitoring_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *DescribeProviderRequest) GetResourceType() string {
@@ -4521,7 +4741,7 @@ type DescribeProviderResponse struct {
 
 func (x *DescribeProviderResponse) Reset() {
 	*x = DescribeProviderResponse{}
-	mi := &file_monitoring_proto_msgTypes[70]
+	mi := &file_monitoring_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4533,7 +4753,7 @@ func (x *DescribeProviderResponse) String() string {
 func (*DescribeProviderResponse) ProtoMessage() {}
 
 func (x *DescribeProviderResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[70]
+	mi := &file_monitoring_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4546,7 +4766,7 @@ func (x *DescribeProviderResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DescribeProviderResponse.ProtoReflect.Descriptor instead.
 func (*DescribeProviderResponse) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{70}
+	return file_monitoring_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *DescribeProviderResponse) GetName() string {
@@ -4573,7 +4793,7 @@ type ProviderInfoSection struct {
 
 func (x *ProviderInfoSection) Reset() {
 	*x = ProviderInfoSection{}
-	mi := &file_monitoring_proto_msgTypes[71]
+	mi := &file_monitoring_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4585,7 +4805,7 @@ func (x *ProviderInfoSection) String() string {
 func (*ProviderInfoSection) ProtoMessage() {}
 
 func (x *ProviderInfoSection) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[71]
+	mi := &file_monitoring_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4598,7 +4818,7 @@ func (x *ProviderInfoSection) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProviderInfoSection.ProtoReflect.Descriptor instead.
 func (*ProviderInfoSection) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{71}
+	return file_monitoring_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *ProviderInfoSection) GetTitle() string {
@@ -4625,7 +4845,7 @@ type ProviderInfoEntry struct {
 
 func (x *ProviderInfoEntry) Reset() {
 	*x = ProviderInfoEntry{}
-	mi := &file_monitoring_proto_msgTypes[72]
+	mi := &file_monitoring_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4637,7 +4857,7 @@ func (x *ProviderInfoEntry) String() string {
 func (*ProviderInfoEntry) ProtoMessage() {}
 
 func (x *ProviderInfoEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[72]
+	mi := &file_monitoring_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4650,7 +4870,7 @@ func (x *ProviderInfoEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProviderInfoEntry.ProtoReflect.Descriptor instead.
 func (*ProviderInfoEntry) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{72}
+	return file_monitoring_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *ProviderInfoEntry) GetKey() string {
@@ -4677,7 +4897,7 @@ type ListSubResourcesRequest struct {
 
 func (x *ListSubResourcesRequest) Reset() {
 	*x = ListSubResourcesRequest{}
-	mi := &file_monitoring_proto_msgTypes[73]
+	mi := &file_monitoring_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4689,7 +4909,7 @@ func (x *ListSubResourcesRequest) String() string {
 func (*ListSubResourcesRequest) ProtoMessage() {}
 
 func (x *ListSubResourcesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[73]
+	mi := &file_monitoring_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4702,7 +4922,7 @@ func (x *ListSubResourcesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSubResourcesRequest.ProtoReflect.Descriptor instead.
 func (*ListSubResourcesRequest) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{73}
+	return file_monitoring_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *ListSubResourcesRequest) GetResourceType() string {
@@ -4730,7 +4950,7 @@ type ListSubResourcesResponse struct {
 
 func (x *ListSubResourcesResponse) Reset() {
 	*x = ListSubResourcesResponse{}
-	mi := &file_monitoring_proto_msgTypes[74]
+	mi := &file_monitoring_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4742,7 +4962,7 @@ func (x *ListSubResourcesResponse) String() string {
 func (*ListSubResourcesResponse) ProtoMessage() {}
 
 func (x *ListSubResourcesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[74]
+	mi := &file_monitoring_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4755,7 +4975,7 @@ func (x *ListSubResourcesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSubResourcesResponse.ProtoReflect.Descriptor instead.
 func (*ListSubResourcesResponse) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{74}
+	return file_monitoring_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *ListSubResourcesResponse) GetColumns() []*ProviderColumn {
@@ -4788,7 +5008,7 @@ type DescribeResourceTypeRequest struct {
 
 func (x *DescribeResourceTypeRequest) Reset() {
 	*x = DescribeResourceTypeRequest{}
-	mi := &file_monitoring_proto_msgTypes[75]
+	mi := &file_monitoring_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4800,7 +5020,7 @@ func (x *DescribeResourceTypeRequest) String() string {
 func (*DescribeResourceTypeRequest) ProtoMessage() {}
 
 func (x *DescribeResourceTypeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[75]
+	mi := &file_monitoring_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4813,7 +5033,7 @@ func (x *DescribeResourceTypeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DescribeResourceTypeRequest.ProtoReflect.Descriptor instead.
 func (*DescribeResourceTypeRequest) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{75}
+	return file_monitoring_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *DescribeResourceTypeRequest) GetResourceType() string {
@@ -4835,7 +5055,7 @@ type EnableProfilingRequest struct {
 
 func (x *EnableProfilingRequest) Reset() {
 	*x = EnableProfilingRequest{}
-	mi := &file_monitoring_proto_msgTypes[76]
+	mi := &file_monitoring_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4847,7 +5067,7 @@ func (x *EnableProfilingRequest) String() string {
 func (*EnableProfilingRequest) ProtoMessage() {}
 
 func (x *EnableProfilingRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[76]
+	mi := &file_monitoring_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4860,7 +5080,7 @@ func (x *EnableProfilingRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnableProfilingRequest.ProtoReflect.Descriptor instead.
 func (*EnableProfilingRequest) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{76}
+	return file_monitoring_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *EnableProfilingRequest) GetDurationMs() int64 {
@@ -4906,7 +5126,7 @@ type EnableProfilingResponse struct {
 
 func (x *EnableProfilingResponse) Reset() {
 	*x = EnableProfilingResponse{}
-	mi := &file_monitoring_proto_msgTypes[77]
+	mi := &file_monitoring_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4918,7 +5138,7 @@ func (x *EnableProfilingResponse) String() string {
 func (*EnableProfilingResponse) ProtoMessage() {}
 
 func (x *EnableProfilingResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[77]
+	mi := &file_monitoring_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4931,7 +5151,7 @@ func (x *EnableProfilingResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnableProfilingResponse.ProtoReflect.Descriptor instead.
 func (*EnableProfilingResponse) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{77}
+	return file_monitoring_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *EnableProfilingResponse) GetAlreadyEnabled() bool {
@@ -4991,7 +5211,7 @@ type DisableProfilingRequest struct {
 
 func (x *DisableProfilingRequest) Reset() {
 	*x = DisableProfilingRequest{}
-	mi := &file_monitoring_proto_msgTypes[78]
+	mi := &file_monitoring_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5003,7 +5223,7 @@ func (x *DisableProfilingRequest) String() string {
 func (*DisableProfilingRequest) ProtoMessage() {}
 
 func (x *DisableProfilingRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[78]
+	mi := &file_monitoring_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5016,7 +5236,7 @@ func (x *DisableProfilingRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DisableProfilingRequest.ProtoReflect.Descriptor instead.
 func (*DisableProfilingRequest) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{78}
+	return file_monitoring_proto_rawDescGZIP(), []int{81}
 }
 
 type DisableProfilingResponse struct {
@@ -5028,7 +5248,7 @@ type DisableProfilingResponse struct {
 
 func (x *DisableProfilingResponse) Reset() {
 	*x = DisableProfilingResponse{}
-	mi := &file_monitoring_proto_msgTypes[79]
+	mi := &file_monitoring_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5040,7 +5260,7 @@ func (x *DisableProfilingResponse) String() string {
 func (*DisableProfilingResponse) ProtoMessage() {}
 
 func (x *DisableProfilingResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[79]
+	mi := &file_monitoring_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5053,7 +5273,7 @@ func (x *DisableProfilingResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DisableProfilingResponse.ProtoReflect.Descriptor instead.
 func (*DisableProfilingResponse) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{79}
+	return file_monitoring_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *DisableProfilingResponse) GetWasEnabled() bool {
@@ -5071,7 +5291,7 @@ type GetProfilingStatusRequest struct {
 
 func (x *GetProfilingStatusRequest) Reset() {
 	*x = GetProfilingStatusRequest{}
-	mi := &file_monitoring_proto_msgTypes[80]
+	mi := &file_monitoring_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5083,7 +5303,7 @@ func (x *GetProfilingStatusRequest) String() string {
 func (*GetProfilingStatusRequest) ProtoMessage() {}
 
 func (x *GetProfilingStatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[80]
+	mi := &file_monitoring_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5096,7 +5316,7 @@ func (x *GetProfilingStatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetProfilingStatusRequest.ProtoReflect.Descriptor instead.
 func (*GetProfilingStatusRequest) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{80}
+	return file_monitoring_proto_rawDescGZIP(), []int{83}
 }
 
 type GetProfilingStatusResponse struct {
@@ -5116,7 +5336,7 @@ type GetProfilingStatusResponse struct {
 
 func (x *GetProfilingStatusResponse) Reset() {
 	*x = GetProfilingStatusResponse{}
-	mi := &file_monitoring_proto_msgTypes[81]
+	mi := &file_monitoring_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5128,7 +5348,7 @@ func (x *GetProfilingStatusResponse) String() string {
 func (*GetProfilingStatusResponse) ProtoMessage() {}
 
 func (x *GetProfilingStatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[81]
+	mi := &file_monitoring_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5141,7 +5361,7 @@ func (x *GetProfilingStatusResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetProfilingStatusResponse.ProtoReflect.Descriptor instead.
 func (*GetProfilingStatusResponse) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{81}
+	return file_monitoring_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *GetProfilingStatusResponse) GetEnabled() bool {
@@ -5217,7 +5437,7 @@ type CaptureProfileRequest struct {
 
 func (x *CaptureProfileRequest) Reset() {
 	*x = CaptureProfileRequest{}
-	mi := &file_monitoring_proto_msgTypes[82]
+	mi := &file_monitoring_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5229,7 +5449,7 @@ func (x *CaptureProfileRequest) String() string {
 func (*CaptureProfileRequest) ProtoMessage() {}
 
 func (x *CaptureProfileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[82]
+	mi := &file_monitoring_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5242,7 +5462,7 @@ func (x *CaptureProfileRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CaptureProfileRequest.ProtoReflect.Descriptor instead.
 func (*CaptureProfileRequest) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{82}
+	return file_monitoring_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *CaptureProfileRequest) GetProfileType() string {
@@ -5270,7 +5490,7 @@ type CaptureProfileChunk struct {
 
 func (x *CaptureProfileChunk) Reset() {
 	*x = CaptureProfileChunk{}
-	mi := &file_monitoring_proto_msgTypes[83]
+	mi := &file_monitoring_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5282,7 +5502,7 @@ func (x *CaptureProfileChunk) String() string {
 func (*CaptureProfileChunk) ProtoMessage() {}
 
 func (x *CaptureProfileChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[83]
+	mi := &file_monitoring_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5295,7 +5515,7 @@ func (x *CaptureProfileChunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CaptureProfileChunk.ProtoReflect.Descriptor instead.
 func (*CaptureProfileChunk) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{83}
+	return file_monitoring_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *CaptureProfileChunk) GetData() []byte {
@@ -5327,7 +5547,7 @@ type ListProfilesRequest struct {
 
 func (x *ListProfilesRequest) Reset() {
 	*x = ListProfilesRequest{}
-	mi := &file_monitoring_proto_msgTypes[84]
+	mi := &file_monitoring_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5339,7 +5559,7 @@ func (x *ListProfilesRequest) String() string {
 func (*ListProfilesRequest) ProtoMessage() {}
 
 func (x *ListProfilesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[84]
+	mi := &file_monitoring_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5352,7 +5572,7 @@ func (x *ListProfilesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListProfilesRequest.ProtoReflect.Descriptor instead.
 func (*ListProfilesRequest) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{84}
+	return file_monitoring_proto_rawDescGZIP(), []int{87}
 }
 
 type ListProfilesResponse struct {
@@ -5364,7 +5584,7 @@ type ListProfilesResponse struct {
 
 func (x *ListProfilesResponse) Reset() {
 	*x = ListProfilesResponse{}
-	mi := &file_monitoring_proto_msgTypes[85]
+	mi := &file_monitoring_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5376,7 +5596,7 @@ func (x *ListProfilesResponse) String() string {
 func (*ListProfilesResponse) ProtoMessage() {}
 
 func (x *ListProfilesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[85]
+	mi := &file_monitoring_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5389,7 +5609,7 @@ func (x *ListProfilesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListProfilesResponse.ProtoReflect.Descriptor instead.
 func (*ListProfilesResponse) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{85}
+	return file_monitoring_proto_rawDescGZIP(), []int{88}
 }
 
 func (x *ListProfilesResponse) GetProfiles() []*WatchdogProfileEntry {
@@ -5412,7 +5632,7 @@ type WatchdogProfileEntry struct {
 
 func (x *WatchdogProfileEntry) Reset() {
 	*x = WatchdogProfileEntry{}
-	mi := &file_monitoring_proto_msgTypes[86]
+	mi := &file_monitoring_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5424,7 +5644,7 @@ func (x *WatchdogProfileEntry) String() string {
 func (*WatchdogProfileEntry) ProtoMessage() {}
 
 func (x *WatchdogProfileEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[86]
+	mi := &file_monitoring_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5437,7 +5657,7 @@ func (x *WatchdogProfileEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchdogProfileEntry.ProtoReflect.Descriptor instead.
 func (*WatchdogProfileEntry) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{86}
+	return file_monitoring_proto_rawDescGZIP(), []int{89}
 }
 
 func (x *WatchdogProfileEntry) GetFilename() string {
@@ -5484,7 +5704,7 @@ type DownloadProfileRequest struct {
 
 func (x *DownloadProfileRequest) Reset() {
 	*x = DownloadProfileRequest{}
-	mi := &file_monitoring_proto_msgTypes[87]
+	mi := &file_monitoring_proto_msgTypes[90]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5496,7 +5716,7 @@ func (x *DownloadProfileRequest) String() string {
 func (*DownloadProfileRequest) ProtoMessage() {}
 
 func (x *DownloadProfileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[87]
+	mi := &file_monitoring_proto_msgTypes[90]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5509,7 +5729,7 @@ func (x *DownloadProfileRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DownloadProfileRequest.ProtoReflect.Descriptor instead.
 func (*DownloadProfileRequest) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{87}
+	return file_monitoring_proto_rawDescGZIP(), []int{90}
 }
 
 func (x *DownloadProfileRequest) GetFilename() string {
@@ -5529,7 +5749,7 @@ type DownloadProfileChunk struct {
 
 func (x *DownloadProfileChunk) Reset() {
 	*x = DownloadProfileChunk{}
-	mi := &file_monitoring_proto_msgTypes[88]
+	mi := &file_monitoring_proto_msgTypes[91]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5541,7 +5761,7 @@ func (x *DownloadProfileChunk) String() string {
 func (*DownloadProfileChunk) ProtoMessage() {}
 
 func (x *DownloadProfileChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[88]
+	mi := &file_monitoring_proto_msgTypes[91]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5554,7 +5774,7 @@ func (x *DownloadProfileChunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DownloadProfileChunk.ProtoReflect.Descriptor instead.
 func (*DownloadProfileChunk) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{88}
+	return file_monitoring_proto_rawDescGZIP(), []int{91}
 }
 
 func (x *DownloadProfileChunk) GetData() []byte {
@@ -5580,7 +5800,7 @@ type DownloadSidecarRequest struct {
 
 func (x *DownloadSidecarRequest) Reset() {
 	*x = DownloadSidecarRequest{}
-	mi := &file_monitoring_proto_msgTypes[89]
+	mi := &file_monitoring_proto_msgTypes[92]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5592,7 +5812,7 @@ func (x *DownloadSidecarRequest) String() string {
 func (*DownloadSidecarRequest) ProtoMessage() {}
 
 func (x *DownloadSidecarRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[89]
+	mi := &file_monitoring_proto_msgTypes[92]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5605,7 +5825,7 @@ func (x *DownloadSidecarRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DownloadSidecarRequest.ProtoReflect.Descriptor instead.
 func (*DownloadSidecarRequest) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{89}
+	return file_monitoring_proto_rawDescGZIP(), []int{92}
 }
 
 func (x *DownloadSidecarRequest) GetProfileFilename() string {
@@ -5625,7 +5845,7 @@ type DownloadSidecarResponse struct {
 
 func (x *DownloadSidecarResponse) Reset() {
 	*x = DownloadSidecarResponse{}
-	mi := &file_monitoring_proto_msgTypes[90]
+	mi := &file_monitoring_proto_msgTypes[93]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5637,7 +5857,7 @@ func (x *DownloadSidecarResponse) String() string {
 func (*DownloadSidecarResponse) ProtoMessage() {}
 
 func (x *DownloadSidecarResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[90]
+	mi := &file_monitoring_proto_msgTypes[93]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5650,7 +5870,7 @@ func (x *DownloadSidecarResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DownloadSidecarResponse.ProtoReflect.Descriptor instead.
 func (*DownloadSidecarResponse) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{90}
+	return file_monitoring_proto_rawDescGZIP(), []int{93}
 }
 
 func (x *DownloadSidecarResponse) GetData() []byte {
@@ -5676,7 +5896,7 @@ type PruneProfilesRequest struct {
 
 func (x *PruneProfilesRequest) Reset() {
 	*x = PruneProfilesRequest{}
-	mi := &file_monitoring_proto_msgTypes[91]
+	mi := &file_monitoring_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5688,7 +5908,7 @@ func (x *PruneProfilesRequest) String() string {
 func (*PruneProfilesRequest) ProtoMessage() {}
 
 func (x *PruneProfilesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[91]
+	mi := &file_monitoring_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5701,7 +5921,7 @@ func (x *PruneProfilesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PruneProfilesRequest.ProtoReflect.Descriptor instead.
 func (*PruneProfilesRequest) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{91}
+	return file_monitoring_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *PruneProfilesRequest) GetProfileType() string {
@@ -5720,7 +5940,7 @@ type PruneProfilesResponse struct {
 
 func (x *PruneProfilesResponse) Reset() {
 	*x = PruneProfilesResponse{}
-	mi := &file_monitoring_proto_msgTypes[92]
+	mi := &file_monitoring_proto_msgTypes[95]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5732,7 +5952,7 @@ func (x *PruneProfilesResponse) String() string {
 func (*PruneProfilesResponse) ProtoMessage() {}
 
 func (x *PruneProfilesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[92]
+	mi := &file_monitoring_proto_msgTypes[95]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5745,7 +5965,7 @@ func (x *PruneProfilesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PruneProfilesResponse.ProtoReflect.Descriptor instead.
 func (*PruneProfilesResponse) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{92}
+	return file_monitoring_proto_rawDescGZIP(), []int{95}
 }
 
 func (x *PruneProfilesResponse) GetDeletedCount() int32 {
@@ -5763,7 +5983,7 @@ type GetWatchdogStatusRequest struct {
 
 func (x *GetWatchdogStatusRequest) Reset() {
 	*x = GetWatchdogStatusRequest{}
-	mi := &file_monitoring_proto_msgTypes[93]
+	mi := &file_monitoring_proto_msgTypes[96]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5775,7 +5995,7 @@ func (x *GetWatchdogStatusRequest) String() string {
 func (*GetWatchdogStatusRequest) ProtoMessage() {}
 
 func (x *GetWatchdogStatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[93]
+	mi := &file_monitoring_proto_msgTypes[96]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5788,7 +6008,7 @@ func (x *GetWatchdogStatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetWatchdogStatusRequest.ProtoReflect.Descriptor instead.
 func (*GetWatchdogStatusRequest) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{93}
+	return file_monitoring_proto_rawDescGZIP(), []int{96}
 }
 
 type GetWatchdogStatusResponse struct {
@@ -5829,7 +6049,7 @@ type GetWatchdogStatusResponse struct {
 
 func (x *GetWatchdogStatusResponse) Reset() {
 	*x = GetWatchdogStatusResponse{}
-	mi := &file_monitoring_proto_msgTypes[94]
+	mi := &file_monitoring_proto_msgTypes[97]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5841,7 +6061,7 @@ func (x *GetWatchdogStatusResponse) String() string {
 func (*GetWatchdogStatusResponse) ProtoMessage() {}
 
 func (x *GetWatchdogStatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[94]
+	mi := &file_monitoring_proto_msgTypes[97]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5854,7 +6074,7 @@ func (x *GetWatchdogStatusResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetWatchdogStatusResponse.ProtoReflect.Descriptor instead.
 func (*GetWatchdogStatusResponse) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{94}
+	return file_monitoring_proto_rawDescGZIP(), []int{97}
 }
 
 func (x *GetWatchdogStatusResponse) GetEnabled() bool {
@@ -6075,7 +6295,7 @@ type RunContentionDiagnosticRequest struct {
 
 func (x *RunContentionDiagnosticRequest) Reset() {
 	*x = RunContentionDiagnosticRequest{}
-	mi := &file_monitoring_proto_msgTypes[95]
+	mi := &file_monitoring_proto_msgTypes[98]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6087,7 +6307,7 @@ func (x *RunContentionDiagnosticRequest) String() string {
 func (*RunContentionDiagnosticRequest) ProtoMessage() {}
 
 func (x *RunContentionDiagnosticRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[95]
+	mi := &file_monitoring_proto_msgTypes[98]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6100,7 +6320,7 @@ func (x *RunContentionDiagnosticRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunContentionDiagnosticRequest.ProtoReflect.Descriptor instead.
 func (*RunContentionDiagnosticRequest) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{95}
+	return file_monitoring_proto_rawDescGZIP(), []int{98}
 }
 
 type RunContentionDiagnosticResponse struct {
@@ -6113,7 +6333,7 @@ type RunContentionDiagnosticResponse struct {
 
 func (x *RunContentionDiagnosticResponse) Reset() {
 	*x = RunContentionDiagnosticResponse{}
-	mi := &file_monitoring_proto_msgTypes[96]
+	mi := &file_monitoring_proto_msgTypes[99]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6125,7 +6345,7 @@ func (x *RunContentionDiagnosticResponse) String() string {
 func (*RunContentionDiagnosticResponse) ProtoMessage() {}
 
 func (x *RunContentionDiagnosticResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[96]
+	mi := &file_monitoring_proto_msgTypes[99]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6138,7 +6358,7 @@ func (x *RunContentionDiagnosticResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunContentionDiagnosticResponse.ProtoReflect.Descriptor instead.
 func (*RunContentionDiagnosticResponse) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{96}
+	return file_monitoring_proto_rawDescGZIP(), []int{99}
 }
 
 func (x *RunContentionDiagnosticResponse) GetStarted() bool {
@@ -6163,7 +6383,7 @@ type GetStartupHistoryRequest struct {
 
 func (x *GetStartupHistoryRequest) Reset() {
 	*x = GetStartupHistoryRequest{}
-	mi := &file_monitoring_proto_msgTypes[97]
+	mi := &file_monitoring_proto_msgTypes[100]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6175,7 +6395,7 @@ func (x *GetStartupHistoryRequest) String() string {
 func (*GetStartupHistoryRequest) ProtoMessage() {}
 
 func (x *GetStartupHistoryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[97]
+	mi := &file_monitoring_proto_msgTypes[100]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6188,7 +6408,7 @@ func (x *GetStartupHistoryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetStartupHistoryRequest.ProtoReflect.Descriptor instead.
 func (*GetStartupHistoryRequest) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{97}
+	return file_monitoring_proto_rawDescGZIP(), []int{100}
 }
 
 type GetStartupHistoryResponse struct {
@@ -6200,7 +6420,7 @@ type GetStartupHistoryResponse struct {
 
 func (x *GetStartupHistoryResponse) Reset() {
 	*x = GetStartupHistoryResponse{}
-	mi := &file_monitoring_proto_msgTypes[98]
+	mi := &file_monitoring_proto_msgTypes[101]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6212,7 +6432,7 @@ func (x *GetStartupHistoryResponse) String() string {
 func (*GetStartupHistoryResponse) ProtoMessage() {}
 
 func (x *GetStartupHistoryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[98]
+	mi := &file_monitoring_proto_msgTypes[101]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6225,7 +6445,7 @@ func (x *GetStartupHistoryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetStartupHistoryResponse.ProtoReflect.Descriptor instead.
 func (*GetStartupHistoryResponse) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{98}
+	return file_monitoring_proto_rawDescGZIP(), []int{101}
 }
 
 func (x *GetStartupHistoryResponse) GetEntries() []*StartupHistoryEntry {
@@ -6250,7 +6470,7 @@ type StartupHistoryEntry struct {
 
 func (x *StartupHistoryEntry) Reset() {
 	*x = StartupHistoryEntry{}
-	mi := &file_monitoring_proto_msgTypes[99]
+	mi := &file_monitoring_proto_msgTypes[102]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6262,7 +6482,7 @@ func (x *StartupHistoryEntry) String() string {
 func (*StartupHistoryEntry) ProtoMessage() {}
 
 func (x *StartupHistoryEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[99]
+	mi := &file_monitoring_proto_msgTypes[102]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6275,7 +6495,7 @@ func (x *StartupHistoryEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartupHistoryEntry.ProtoReflect.Descriptor instead.
 func (*StartupHistoryEntry) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{99}
+	return file_monitoring_proto_rawDescGZIP(), []int{102}
 }
 
 func (x *StartupHistoryEntry) GetStartedAtMs() int64 {
@@ -6338,7 +6558,7 @@ type ListEventsRequest struct {
 
 func (x *ListEventsRequest) Reset() {
 	*x = ListEventsRequest{}
-	mi := &file_monitoring_proto_msgTypes[100]
+	mi := &file_monitoring_proto_msgTypes[103]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6350,7 +6570,7 @@ func (x *ListEventsRequest) String() string {
 func (*ListEventsRequest) ProtoMessage() {}
 
 func (x *ListEventsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[100]
+	mi := &file_monitoring_proto_msgTypes[103]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6363,7 +6583,7 @@ func (x *ListEventsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListEventsRequest.ProtoReflect.Descriptor instead.
 func (*ListEventsRequest) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{100}
+	return file_monitoring_proto_rawDescGZIP(), []int{103}
 }
 
 func (x *ListEventsRequest) GetLimit() int32 {
@@ -6396,7 +6616,7 @@ type ListEventsResponse struct {
 
 func (x *ListEventsResponse) Reset() {
 	*x = ListEventsResponse{}
-	mi := &file_monitoring_proto_msgTypes[101]
+	mi := &file_monitoring_proto_msgTypes[104]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6408,7 +6628,7 @@ func (x *ListEventsResponse) String() string {
 func (*ListEventsResponse) ProtoMessage() {}
 
 func (x *ListEventsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[101]
+	mi := &file_monitoring_proto_msgTypes[104]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6421,7 +6641,7 @@ func (x *ListEventsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListEventsResponse.ProtoReflect.Descriptor instead.
 func (*ListEventsResponse) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{101}
+	return file_monitoring_proto_rawDescGZIP(), []int{104}
 }
 
 func (x *ListEventsResponse) GetEvents() []*WatchdogEventMessage {
@@ -6440,7 +6660,7 @@ type WatchEventsRequest struct {
 
 func (x *WatchEventsRequest) Reset() {
 	*x = WatchEventsRequest{}
-	mi := &file_monitoring_proto_msgTypes[102]
+	mi := &file_monitoring_proto_msgTypes[105]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6452,7 +6672,7 @@ func (x *WatchEventsRequest) String() string {
 func (*WatchEventsRequest) ProtoMessage() {}
 
 func (x *WatchEventsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[102]
+	mi := &file_monitoring_proto_msgTypes[105]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6465,7 +6685,7 @@ func (x *WatchEventsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchEventsRequest.ProtoReflect.Descriptor instead.
 func (*WatchEventsRequest) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{102}
+	return file_monitoring_proto_rawDescGZIP(), []int{105}
 }
 
 func (x *WatchEventsRequest) GetSinceMs() int64 {
@@ -6488,7 +6708,7 @@ type WatchdogEventMessage struct {
 
 func (x *WatchdogEventMessage) Reset() {
 	*x = WatchdogEventMessage{}
-	mi := &file_monitoring_proto_msgTypes[103]
+	mi := &file_monitoring_proto_msgTypes[106]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6500,7 +6720,7 @@ func (x *WatchdogEventMessage) String() string {
 func (*WatchdogEventMessage) ProtoMessage() {}
 
 func (x *WatchdogEventMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_monitoring_proto_msgTypes[103]
+	mi := &file_monitoring_proto_msgTypes[106]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6513,7 +6733,7 @@ func (x *WatchdogEventMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchdogEventMessage.ProtoReflect.Descriptor instead.
 func (*WatchdogEventMessage) Descriptor() ([]byte, []int) {
-	return file_monitoring_proto_rawDescGZIP(), []int{103}
+	return file_monitoring_proto_rawDescGZIP(), []int{106}
 }
 
 func (x *WatchdogEventMessage) GetEventType() string {
@@ -6919,7 +7139,29 @@ const file_monitoring_proto_rawDesc = "" +
 	"\ftotal_checks\x18\x05 \x01(\x03R\vtotalChecks\x12#\n" +
 	"\rtotal_allowed\x18\x06 \x01(\x03R\ftotalAllowed\x12!\n" +
 	"\ftotal_denied\x18\a \x01(\x03R\vtotalDenied\x12!\n" +
-	"\ftotal_errors\x18\b \x01(\x03R\vtotalErrors\"\x1a\n" +
+	"\ftotal_errors\x18\b \x01(\x03R\vtotalErrors\"\x1f\n" +
+	"\x1dListGoScriptComponentsRequest\"\xfd\x02\n" +
+	"\x11GoScriptComponent\x12\x16\n" +
+	"\x06source\x18\x01 \x01(\tR\x06source\x12\x10\n" +
+	"\x03tag\x18\x02 \x01(\tR\x03tag\x12\x12\n" +
+	"\x04kind\x18\x03 \x01(\tR\x04kind\x12\x1e\n" +
+	"\n" +
+	"generation\x18\x04 \x01(\tR\n" +
+	"generation\x12\x16\n" +
+	"\x06target\x18\x05 \x01(\tR\x06target\x12\x18\n" +
+	"\apackage\x18\x06 \x01(\tR\apackage\x12\x14\n" +
+	"\x05entry\x18\a \x01(\tR\x05entry\x12#\n" +
+	"\rnative_module\x18\b \x01(\tR\fnativeModule\x12 \n" +
+	"\vdiagnostics\x18\t \x03(\tR\vdiagnostics\x12\x18\n" +
+	"\aexplain\x18\n" +
+	" \x03(\tR\aexplain\x12\x1b\n" +
+	"\tuses_wasm\x18\v \x01(\bR\busesWasm\x12&\n" +
+	"\x0fupdated_unix_ms\x18\f \x01(\x03R\rupdatedUnixMs\x12\x1c\n" +
+	"\tintegrity\x18\r \x01(\tR\tintegrity\"g\n" +
+	"\x1eListGoScriptComponentsResponse\x12E\n" +
+	"\n" +
+	"components\x18\x01 \x03(\v2%.piko.monitoring.v1.GoScriptComponentR\n" +
+	"components\"\x1a\n" +
 	"\x18ListResourceTypesRequest\"B\n" +
 	"\x19ListResourceTypesResponse\x12%\n" +
 	"\x0eresource_types\x18\x01 \x03(\tR\rresourceTypes\";\n" +
@@ -7118,7 +7360,9 @@ const file_monitoring_proto_rawDesc = "" +
 	"\vGetDLQCount\x12&.piko.monitoring.v1.GetDLQCountRequest\x1a'.piko.monitoring.v1.GetDLQCountResponse\x12U\n" +
 	"\bClearDLQ\x12#.piko.monitoring.v1.ClearDLQRequest\x1a$.piko.monitoring.v1.ClearDLQResponse2\x98\x01\n" +
 	"\x1bRateLimiterInspectorService\x12y\n" +
-	"\x14GetRateLimiterStatus\x12/.piko.monitoring.v1.GetRateLimiterStatusRequest\x1a0.piko.monitoring.v1.GetRateLimiterStatusResponse2\xc2\x04\n" +
+	"\x14GetRateLimiterStatus\x12/.piko.monitoring.v1.GetRateLimiterStatusRequest\x1a0.piko.monitoring.v1.GetRateLimiterStatusResponse2\x9b\x01\n" +
+	"\x18GoScriptInspectorService\x12\x7f\n" +
+	"\x16ListGoScriptComponents\x121.piko.monitoring.v1.ListGoScriptComponentsRequest\x1a2.piko.monitoring.v1.ListGoScriptComponentsResponse2\xc2\x04\n" +
 	"\x13ProviderInfoService\x12p\n" +
 	"\x11ListResourceTypes\x12,.piko.monitoring.v1.ListResourceTypesRequest\x1a-.piko.monitoring.v1.ListResourceTypesResponse\x12d\n" +
 	"\rListProviders\x12(.piko.monitoring.v1.ListProvidersRequest\x1a).piko.monitoring.v1.ListProvidersResponse\x12m\n" +
@@ -7154,7 +7398,7 @@ func file_monitoring_proto_rawDescGZIP() []byte {
 	return file_monitoring_proto_rawDescData
 }
 
-var file_monitoring_proto_msgTypes = make([]protoimpl.MessageInfo, 109)
+var file_monitoring_proto_msgTypes = make([]protoimpl.MessageInfo, 112)
 var file_monitoring_proto_goTypes = []any{
 	(*GetHealthRequest)(nil),                // 0: piko.monitoring.v1.GetHealthRequest
 	(*GetHealthResponse)(nil),               // 1: piko.monitoring.v1.GetHealthResponse
@@ -7219,52 +7463,55 @@ var file_monitoring_proto_goTypes = []any{
 	(*ClearDLQResponse)(nil),                // 60: piko.monitoring.v1.ClearDLQResponse
 	(*GetRateLimiterStatusRequest)(nil),     // 61: piko.monitoring.v1.GetRateLimiterStatusRequest
 	(*GetRateLimiterStatusResponse)(nil),    // 62: piko.monitoring.v1.GetRateLimiterStatusResponse
-	(*ListResourceTypesRequest)(nil),        // 63: piko.monitoring.v1.ListResourceTypesRequest
-	(*ListResourceTypesResponse)(nil),       // 64: piko.monitoring.v1.ListResourceTypesResponse
-	(*ListProvidersRequest)(nil),            // 65: piko.monitoring.v1.ListProvidersRequest
-	(*ListProvidersResponse)(nil),           // 66: piko.monitoring.v1.ListProvidersResponse
-	(*ProviderColumn)(nil),                  // 67: piko.monitoring.v1.ProviderColumn
-	(*ProviderRow)(nil),                     // 68: piko.monitoring.v1.ProviderRow
-	(*DescribeProviderRequest)(nil),         // 69: piko.monitoring.v1.DescribeProviderRequest
-	(*DescribeProviderResponse)(nil),        // 70: piko.monitoring.v1.DescribeProviderResponse
-	(*ProviderInfoSection)(nil),             // 71: piko.monitoring.v1.ProviderInfoSection
-	(*ProviderInfoEntry)(nil),               // 72: piko.monitoring.v1.ProviderInfoEntry
-	(*ListSubResourcesRequest)(nil),         // 73: piko.monitoring.v1.ListSubResourcesRequest
-	(*ListSubResourcesResponse)(nil),        // 74: piko.monitoring.v1.ListSubResourcesResponse
-	(*DescribeResourceTypeRequest)(nil),     // 75: piko.monitoring.v1.DescribeResourceTypeRequest
-	(*EnableProfilingRequest)(nil),          // 76: piko.monitoring.v1.EnableProfilingRequest
-	(*EnableProfilingResponse)(nil),         // 77: piko.monitoring.v1.EnableProfilingResponse
-	(*DisableProfilingRequest)(nil),         // 78: piko.monitoring.v1.DisableProfilingRequest
-	(*DisableProfilingResponse)(nil),        // 79: piko.monitoring.v1.DisableProfilingResponse
-	(*GetProfilingStatusRequest)(nil),       // 80: piko.monitoring.v1.GetProfilingStatusRequest
-	(*GetProfilingStatusResponse)(nil),      // 81: piko.monitoring.v1.GetProfilingStatusResponse
-	(*CaptureProfileRequest)(nil),           // 82: piko.monitoring.v1.CaptureProfileRequest
-	(*CaptureProfileChunk)(nil),             // 83: piko.monitoring.v1.CaptureProfileChunk
-	(*ListProfilesRequest)(nil),             // 84: piko.monitoring.v1.ListProfilesRequest
-	(*ListProfilesResponse)(nil),            // 85: piko.monitoring.v1.ListProfilesResponse
-	(*WatchdogProfileEntry)(nil),            // 86: piko.monitoring.v1.WatchdogProfileEntry
-	(*DownloadProfileRequest)(nil),          // 87: piko.monitoring.v1.DownloadProfileRequest
-	(*DownloadProfileChunk)(nil),            // 88: piko.monitoring.v1.DownloadProfileChunk
-	(*DownloadSidecarRequest)(nil),          // 89: piko.monitoring.v1.DownloadSidecarRequest
-	(*DownloadSidecarResponse)(nil),         // 90: piko.monitoring.v1.DownloadSidecarResponse
-	(*PruneProfilesRequest)(nil),            // 91: piko.monitoring.v1.PruneProfilesRequest
-	(*PruneProfilesResponse)(nil),           // 92: piko.monitoring.v1.PruneProfilesResponse
-	(*GetWatchdogStatusRequest)(nil),        // 93: piko.monitoring.v1.GetWatchdogStatusRequest
-	(*GetWatchdogStatusResponse)(nil),       // 94: piko.monitoring.v1.GetWatchdogStatusResponse
-	(*RunContentionDiagnosticRequest)(nil),  // 95: piko.monitoring.v1.RunContentionDiagnosticRequest
-	(*RunContentionDiagnosticResponse)(nil), // 96: piko.monitoring.v1.RunContentionDiagnosticResponse
-	(*GetStartupHistoryRequest)(nil),        // 97: piko.monitoring.v1.GetStartupHistoryRequest
-	(*GetStartupHistoryResponse)(nil),       // 98: piko.monitoring.v1.GetStartupHistoryResponse
-	(*StartupHistoryEntry)(nil),             // 99: piko.monitoring.v1.StartupHistoryEntry
-	(*ListEventsRequest)(nil),               // 100: piko.monitoring.v1.ListEventsRequest
-	(*ListEventsResponse)(nil),              // 101: piko.monitoring.v1.ListEventsResponse
-	(*WatchEventsRequest)(nil),              // 102: piko.monitoring.v1.WatchEventsRequest
-	(*WatchdogEventMessage)(nil),            // 103: piko.monitoring.v1.WatchdogEventMessage
-	nil,                                     // 104: piko.monitoring.v1.MetricDataPoint.AttributesEntry
-	nil,                                     // 105: piko.monitoring.v1.Span.AttributesEntry
-	nil,                                     // 106: piko.monitoring.v1.SpanEvent.AttributesEntry
-	nil,                                     // 107: piko.monitoring.v1.ProviderRow.ValuesEntry
-	nil,                                     // 108: piko.monitoring.v1.WatchdogEventMessage.FieldsEntry
+	(*ListGoScriptComponentsRequest)(nil),   // 63: piko.monitoring.v1.ListGoScriptComponentsRequest
+	(*GoScriptComponent)(nil),               // 64: piko.monitoring.v1.GoScriptComponent
+	(*ListGoScriptComponentsResponse)(nil),  // 65: piko.monitoring.v1.ListGoScriptComponentsResponse
+	(*ListResourceTypesRequest)(nil),        // 66: piko.monitoring.v1.ListResourceTypesRequest
+	(*ListResourceTypesResponse)(nil),       // 67: piko.monitoring.v1.ListResourceTypesResponse
+	(*ListProvidersRequest)(nil),            // 68: piko.monitoring.v1.ListProvidersRequest
+	(*ListProvidersResponse)(nil),           // 69: piko.monitoring.v1.ListProvidersResponse
+	(*ProviderColumn)(nil),                  // 70: piko.monitoring.v1.ProviderColumn
+	(*ProviderRow)(nil),                     // 71: piko.monitoring.v1.ProviderRow
+	(*DescribeProviderRequest)(nil),         // 72: piko.monitoring.v1.DescribeProviderRequest
+	(*DescribeProviderResponse)(nil),        // 73: piko.monitoring.v1.DescribeProviderResponse
+	(*ProviderInfoSection)(nil),             // 74: piko.monitoring.v1.ProviderInfoSection
+	(*ProviderInfoEntry)(nil),               // 75: piko.monitoring.v1.ProviderInfoEntry
+	(*ListSubResourcesRequest)(nil),         // 76: piko.monitoring.v1.ListSubResourcesRequest
+	(*ListSubResourcesResponse)(nil),        // 77: piko.monitoring.v1.ListSubResourcesResponse
+	(*DescribeResourceTypeRequest)(nil),     // 78: piko.monitoring.v1.DescribeResourceTypeRequest
+	(*EnableProfilingRequest)(nil),          // 79: piko.monitoring.v1.EnableProfilingRequest
+	(*EnableProfilingResponse)(nil),         // 80: piko.monitoring.v1.EnableProfilingResponse
+	(*DisableProfilingRequest)(nil),         // 81: piko.monitoring.v1.DisableProfilingRequest
+	(*DisableProfilingResponse)(nil),        // 82: piko.monitoring.v1.DisableProfilingResponse
+	(*GetProfilingStatusRequest)(nil),       // 83: piko.monitoring.v1.GetProfilingStatusRequest
+	(*GetProfilingStatusResponse)(nil),      // 84: piko.monitoring.v1.GetProfilingStatusResponse
+	(*CaptureProfileRequest)(nil),           // 85: piko.monitoring.v1.CaptureProfileRequest
+	(*CaptureProfileChunk)(nil),             // 86: piko.monitoring.v1.CaptureProfileChunk
+	(*ListProfilesRequest)(nil),             // 87: piko.monitoring.v1.ListProfilesRequest
+	(*ListProfilesResponse)(nil),            // 88: piko.monitoring.v1.ListProfilesResponse
+	(*WatchdogProfileEntry)(nil),            // 89: piko.monitoring.v1.WatchdogProfileEntry
+	(*DownloadProfileRequest)(nil),          // 90: piko.monitoring.v1.DownloadProfileRequest
+	(*DownloadProfileChunk)(nil),            // 91: piko.monitoring.v1.DownloadProfileChunk
+	(*DownloadSidecarRequest)(nil),          // 92: piko.monitoring.v1.DownloadSidecarRequest
+	(*DownloadSidecarResponse)(nil),         // 93: piko.monitoring.v1.DownloadSidecarResponse
+	(*PruneProfilesRequest)(nil),            // 94: piko.monitoring.v1.PruneProfilesRequest
+	(*PruneProfilesResponse)(nil),           // 95: piko.monitoring.v1.PruneProfilesResponse
+	(*GetWatchdogStatusRequest)(nil),        // 96: piko.monitoring.v1.GetWatchdogStatusRequest
+	(*GetWatchdogStatusResponse)(nil),       // 97: piko.monitoring.v1.GetWatchdogStatusResponse
+	(*RunContentionDiagnosticRequest)(nil),  // 98: piko.monitoring.v1.RunContentionDiagnosticRequest
+	(*RunContentionDiagnosticResponse)(nil), // 99: piko.monitoring.v1.RunContentionDiagnosticResponse
+	(*GetStartupHistoryRequest)(nil),        // 100: piko.monitoring.v1.GetStartupHistoryRequest
+	(*GetStartupHistoryResponse)(nil),       // 101: piko.monitoring.v1.GetStartupHistoryResponse
+	(*StartupHistoryEntry)(nil),             // 102: piko.monitoring.v1.StartupHistoryEntry
+	(*ListEventsRequest)(nil),               // 103: piko.monitoring.v1.ListEventsRequest
+	(*ListEventsResponse)(nil),              // 104: piko.monitoring.v1.ListEventsResponse
+	(*WatchEventsRequest)(nil),              // 105: piko.monitoring.v1.WatchEventsRequest
+	(*WatchdogEventMessage)(nil),            // 106: piko.monitoring.v1.WatchdogEventMessage
+	nil,                                     // 107: piko.monitoring.v1.MetricDataPoint.AttributesEntry
+	nil,                                     // 108: piko.monitoring.v1.Span.AttributesEntry
+	nil,                                     // 109: piko.monitoring.v1.SpanEvent.AttributesEntry
+	nil,                                     // 110: piko.monitoring.v1.ProviderRow.ValuesEntry
+	nil,                                     // 111: piko.monitoring.v1.WatchdogEventMessage.FieldsEntry
 }
 var file_monitoring_proto_depIdxs = []int32{
 	2,   // 0: piko.monitoring.v1.GetHealthResponse.liveness:type_name -> piko.monitoring.v1.HealthStatus
@@ -7274,11 +7521,11 @@ var file_monitoring_proto_depIdxs = []int32{
 	2,   // 4: piko.monitoring.v1.HealthUpdate.readiness:type_name -> piko.monitoring.v1.HealthStatus
 	7,   // 5: piko.monitoring.v1.GetMetricsResponse.metrics:type_name -> piko.monitoring.v1.Metric
 	8,   // 6: piko.monitoring.v1.Metric.data_points:type_name -> piko.monitoring.v1.MetricDataPoint
-	104, // 7: piko.monitoring.v1.MetricDataPoint.attributes:type_name -> piko.monitoring.v1.MetricDataPoint.AttributesEntry
+	107, // 7: piko.monitoring.v1.MetricDataPoint.attributes:type_name -> piko.monitoring.v1.MetricDataPoint.AttributesEntry
 	11,  // 8: piko.monitoring.v1.GetTracesResponse.spans:type_name -> piko.monitoring.v1.Span
-	105, // 9: piko.monitoring.v1.Span.attributes:type_name -> piko.monitoring.v1.Span.AttributesEntry
+	108, // 9: piko.monitoring.v1.Span.attributes:type_name -> piko.monitoring.v1.Span.AttributesEntry
 	12,  // 10: piko.monitoring.v1.Span.events:type_name -> piko.monitoring.v1.SpanEvent
-	106, // 11: piko.monitoring.v1.SpanEvent.attributes:type_name -> piko.monitoring.v1.SpanEvent.AttributesEntry
+	109, // 11: piko.monitoring.v1.SpanEvent.attributes:type_name -> piko.monitoring.v1.SpanEvent.AttributesEntry
 	18,  // 12: piko.monitoring.v1.GetSystemStatsResponse.build:type_name -> piko.monitoring.v1.BuildInfo
 	19,  // 13: piko.monitoring.v1.GetSystemStatsResponse.runtime:type_name -> piko.monitoring.v1.RuntimeInfo
 	20,  // 14: piko.monitoring.v1.GetSystemStatsResponse.gc:type_name -> piko.monitoring.v1.GCInfo
@@ -7302,98 +7549,101 @@ var file_monitoring_proto_depIdxs = []int32{
 	48,  // 32: piko.monitoring.v1.ArtefactsUpdate.recent_artefacts:type_name -> piko.monitoring.v1.ArtefactListItem
 	53,  // 33: piko.monitoring.v1.GetDispatcherSummaryResponse.summaries:type_name -> piko.monitoring.v1.DispatcherSummary
 	56,  // 34: piko.monitoring.v1.ListDLQEntriesResponse.entries:type_name -> piko.monitoring.v1.DLQEntry
-	67,  // 35: piko.monitoring.v1.ListProvidersResponse.columns:type_name -> piko.monitoring.v1.ProviderColumn
-	68,  // 36: piko.monitoring.v1.ListProvidersResponse.rows:type_name -> piko.monitoring.v1.ProviderRow
-	107, // 37: piko.monitoring.v1.ProviderRow.values:type_name -> piko.monitoring.v1.ProviderRow.ValuesEntry
-	71,  // 38: piko.monitoring.v1.DescribeProviderResponse.sections:type_name -> piko.monitoring.v1.ProviderInfoSection
-	72,  // 39: piko.monitoring.v1.ProviderInfoSection.entries:type_name -> piko.monitoring.v1.ProviderInfoEntry
-	67,  // 40: piko.monitoring.v1.ListSubResourcesResponse.columns:type_name -> piko.monitoring.v1.ProviderColumn
-	68,  // 41: piko.monitoring.v1.ListSubResourcesResponse.rows:type_name -> piko.monitoring.v1.ProviderRow
-	86,  // 42: piko.monitoring.v1.ListProfilesResponse.profiles:type_name -> piko.monitoring.v1.WatchdogProfileEntry
-	99,  // 43: piko.monitoring.v1.GetStartupHistoryResponse.entries:type_name -> piko.monitoring.v1.StartupHistoryEntry
-	103, // 44: piko.monitoring.v1.ListEventsResponse.events:type_name -> piko.monitoring.v1.WatchdogEventMessage
-	108, // 45: piko.monitoring.v1.WatchdogEventMessage.fields:type_name -> piko.monitoring.v1.WatchdogEventMessage.FieldsEntry
-	0,   // 46: piko.monitoring.v1.HealthService.GetHealth:input_type -> piko.monitoring.v1.GetHealthRequest
-	3,   // 47: piko.monitoring.v1.HealthService.WatchHealth:input_type -> piko.monitoring.v1.WatchHealthRequest
-	5,   // 48: piko.monitoring.v1.MetricsService.GetMetrics:input_type -> piko.monitoring.v1.GetMetricsRequest
-	9,   // 49: piko.monitoring.v1.MetricsService.GetTraces:input_type -> piko.monitoring.v1.GetTracesRequest
-	13,  // 50: piko.monitoring.v1.MetricsService.GetSystemStats:input_type -> piko.monitoring.v1.GetSystemStatsRequest
-	23,  // 51: piko.monitoring.v1.MetricsService.GetFileDescriptors:input_type -> piko.monitoring.v1.GetFileDescriptorsRequest
-	27,  // 52: piko.monitoring.v1.MetricsService.WatchMetrics:input_type -> piko.monitoring.v1.WatchMetricsRequest
-	29,  // 53: piko.monitoring.v1.OrchestratorInspectorService.GetTaskSummary:input_type -> piko.monitoring.v1.GetTaskSummaryRequest
-	32,  // 54: piko.monitoring.v1.OrchestratorInspectorService.ListRecentTasks:input_type -> piko.monitoring.v1.ListRecentTasksRequest
-	35,  // 55: piko.monitoring.v1.OrchestratorInspectorService.ListWorkflowSummary:input_type -> piko.monitoring.v1.ListWorkflowSummaryRequest
-	38,  // 56: piko.monitoring.v1.OrchestratorInspectorService.WatchTasks:input_type -> piko.monitoring.v1.WatchTasksRequest
-	40,  // 57: piko.monitoring.v1.RegistryInspectorService.GetArtefactSummary:input_type -> piko.monitoring.v1.GetArtefactSummaryRequest
-	43,  // 58: piko.monitoring.v1.RegistryInspectorService.GetVariantSummary:input_type -> piko.monitoring.v1.GetVariantSummaryRequest
-	46,  // 59: piko.monitoring.v1.RegistryInspectorService.ListRecentArtefacts:input_type -> piko.monitoring.v1.ListRecentArtefactsRequest
-	49,  // 60: piko.monitoring.v1.RegistryInspectorService.WatchArtefacts:input_type -> piko.monitoring.v1.WatchArtefactsRequest
-	51,  // 61: piko.monitoring.v1.DispatcherInspectorService.GetDispatcherSummary:input_type -> piko.monitoring.v1.GetDispatcherSummaryRequest
-	54,  // 62: piko.monitoring.v1.DispatcherInspectorService.ListDLQEntries:input_type -> piko.monitoring.v1.ListDLQEntriesRequest
-	57,  // 63: piko.monitoring.v1.DispatcherInspectorService.GetDLQCount:input_type -> piko.monitoring.v1.GetDLQCountRequest
-	59,  // 64: piko.monitoring.v1.DispatcherInspectorService.ClearDLQ:input_type -> piko.monitoring.v1.ClearDLQRequest
-	61,  // 65: piko.monitoring.v1.RateLimiterInspectorService.GetRateLimiterStatus:input_type -> piko.monitoring.v1.GetRateLimiterStatusRequest
-	63,  // 66: piko.monitoring.v1.ProviderInfoService.ListResourceTypes:input_type -> piko.monitoring.v1.ListResourceTypesRequest
-	65,  // 67: piko.monitoring.v1.ProviderInfoService.ListProviders:input_type -> piko.monitoring.v1.ListProvidersRequest
-	69,  // 68: piko.monitoring.v1.ProviderInfoService.DescribeProvider:input_type -> piko.monitoring.v1.DescribeProviderRequest
-	73,  // 69: piko.monitoring.v1.ProviderInfoService.ListSubResources:input_type -> piko.monitoring.v1.ListSubResourcesRequest
-	75,  // 70: piko.monitoring.v1.ProviderInfoService.DescribeResourceType:input_type -> piko.monitoring.v1.DescribeResourceTypeRequest
-	76,  // 71: piko.monitoring.v1.ProfilingService.EnableProfiling:input_type -> piko.monitoring.v1.EnableProfilingRequest
-	78,  // 72: piko.monitoring.v1.ProfilingService.DisableProfiling:input_type -> piko.monitoring.v1.DisableProfilingRequest
-	80,  // 73: piko.monitoring.v1.ProfilingService.GetProfilingStatus:input_type -> piko.monitoring.v1.GetProfilingStatusRequest
-	82,  // 74: piko.monitoring.v1.ProfilingService.CaptureProfile:input_type -> piko.monitoring.v1.CaptureProfileRequest
-	84,  // 75: piko.monitoring.v1.WatchdogInspectorService.ListProfiles:input_type -> piko.monitoring.v1.ListProfilesRequest
-	87,  // 76: piko.monitoring.v1.WatchdogInspectorService.DownloadProfile:input_type -> piko.monitoring.v1.DownloadProfileRequest
-	89,  // 77: piko.monitoring.v1.WatchdogInspectorService.DownloadSidecar:input_type -> piko.monitoring.v1.DownloadSidecarRequest
-	91,  // 78: piko.monitoring.v1.WatchdogInspectorService.PruneProfiles:input_type -> piko.monitoring.v1.PruneProfilesRequest
-	93,  // 79: piko.monitoring.v1.WatchdogInspectorService.GetWatchdogStatus:input_type -> piko.monitoring.v1.GetWatchdogStatusRequest
-	95,  // 80: piko.monitoring.v1.WatchdogInspectorService.RunContentionDiagnostic:input_type -> piko.monitoring.v1.RunContentionDiagnosticRequest
-	97,  // 81: piko.monitoring.v1.WatchdogInspectorService.GetStartupHistory:input_type -> piko.monitoring.v1.GetStartupHistoryRequest
-	100, // 82: piko.monitoring.v1.WatchdogInspectorService.ListEvents:input_type -> piko.monitoring.v1.ListEventsRequest
-	102, // 83: piko.monitoring.v1.WatchdogInspectorService.WatchEvents:input_type -> piko.monitoring.v1.WatchEventsRequest
-	1,   // 84: piko.monitoring.v1.HealthService.GetHealth:output_type -> piko.monitoring.v1.GetHealthResponse
-	4,   // 85: piko.monitoring.v1.HealthService.WatchHealth:output_type -> piko.monitoring.v1.HealthUpdate
-	6,   // 86: piko.monitoring.v1.MetricsService.GetMetrics:output_type -> piko.monitoring.v1.GetMetricsResponse
-	10,  // 87: piko.monitoring.v1.MetricsService.GetTraces:output_type -> piko.monitoring.v1.GetTracesResponse
-	14,  // 88: piko.monitoring.v1.MetricsService.GetSystemStats:output_type -> piko.monitoring.v1.GetSystemStatsResponse
-	24,  // 89: piko.monitoring.v1.MetricsService.GetFileDescriptors:output_type -> piko.monitoring.v1.GetFileDescriptorsResponse
-	28,  // 90: piko.monitoring.v1.MetricsService.WatchMetrics:output_type -> piko.monitoring.v1.MetricsUpdate
-	30,  // 91: piko.monitoring.v1.OrchestratorInspectorService.GetTaskSummary:output_type -> piko.monitoring.v1.GetTaskSummaryResponse
-	33,  // 92: piko.monitoring.v1.OrchestratorInspectorService.ListRecentTasks:output_type -> piko.monitoring.v1.ListRecentTasksResponse
-	36,  // 93: piko.monitoring.v1.OrchestratorInspectorService.ListWorkflowSummary:output_type -> piko.monitoring.v1.ListWorkflowSummaryResponse
-	39,  // 94: piko.monitoring.v1.OrchestratorInspectorService.WatchTasks:output_type -> piko.monitoring.v1.TasksUpdate
-	41,  // 95: piko.monitoring.v1.RegistryInspectorService.GetArtefactSummary:output_type -> piko.monitoring.v1.GetArtefactSummaryResponse
-	44,  // 96: piko.monitoring.v1.RegistryInspectorService.GetVariantSummary:output_type -> piko.monitoring.v1.GetVariantSummaryResponse
-	47,  // 97: piko.monitoring.v1.RegistryInspectorService.ListRecentArtefacts:output_type -> piko.monitoring.v1.ListRecentArtefactsResponse
-	50,  // 98: piko.monitoring.v1.RegistryInspectorService.WatchArtefacts:output_type -> piko.monitoring.v1.ArtefactsUpdate
-	52,  // 99: piko.monitoring.v1.DispatcherInspectorService.GetDispatcherSummary:output_type -> piko.monitoring.v1.GetDispatcherSummaryResponse
-	55,  // 100: piko.monitoring.v1.DispatcherInspectorService.ListDLQEntries:output_type -> piko.monitoring.v1.ListDLQEntriesResponse
-	58,  // 101: piko.monitoring.v1.DispatcherInspectorService.GetDLQCount:output_type -> piko.monitoring.v1.GetDLQCountResponse
-	60,  // 102: piko.monitoring.v1.DispatcherInspectorService.ClearDLQ:output_type -> piko.monitoring.v1.ClearDLQResponse
-	62,  // 103: piko.monitoring.v1.RateLimiterInspectorService.GetRateLimiterStatus:output_type -> piko.monitoring.v1.GetRateLimiterStatusResponse
-	64,  // 104: piko.monitoring.v1.ProviderInfoService.ListResourceTypes:output_type -> piko.monitoring.v1.ListResourceTypesResponse
-	66,  // 105: piko.monitoring.v1.ProviderInfoService.ListProviders:output_type -> piko.monitoring.v1.ListProvidersResponse
-	70,  // 106: piko.monitoring.v1.ProviderInfoService.DescribeProvider:output_type -> piko.monitoring.v1.DescribeProviderResponse
-	74,  // 107: piko.monitoring.v1.ProviderInfoService.ListSubResources:output_type -> piko.monitoring.v1.ListSubResourcesResponse
-	70,  // 108: piko.monitoring.v1.ProviderInfoService.DescribeResourceType:output_type -> piko.monitoring.v1.DescribeProviderResponse
-	77,  // 109: piko.monitoring.v1.ProfilingService.EnableProfiling:output_type -> piko.monitoring.v1.EnableProfilingResponse
-	79,  // 110: piko.monitoring.v1.ProfilingService.DisableProfiling:output_type -> piko.monitoring.v1.DisableProfilingResponse
-	81,  // 111: piko.monitoring.v1.ProfilingService.GetProfilingStatus:output_type -> piko.monitoring.v1.GetProfilingStatusResponse
-	83,  // 112: piko.monitoring.v1.ProfilingService.CaptureProfile:output_type -> piko.monitoring.v1.CaptureProfileChunk
-	85,  // 113: piko.monitoring.v1.WatchdogInspectorService.ListProfiles:output_type -> piko.monitoring.v1.ListProfilesResponse
-	88,  // 114: piko.monitoring.v1.WatchdogInspectorService.DownloadProfile:output_type -> piko.monitoring.v1.DownloadProfileChunk
-	90,  // 115: piko.monitoring.v1.WatchdogInspectorService.DownloadSidecar:output_type -> piko.monitoring.v1.DownloadSidecarResponse
-	92,  // 116: piko.monitoring.v1.WatchdogInspectorService.PruneProfiles:output_type -> piko.monitoring.v1.PruneProfilesResponse
-	94,  // 117: piko.monitoring.v1.WatchdogInspectorService.GetWatchdogStatus:output_type -> piko.monitoring.v1.GetWatchdogStatusResponse
-	96,  // 118: piko.monitoring.v1.WatchdogInspectorService.RunContentionDiagnostic:output_type -> piko.monitoring.v1.RunContentionDiagnosticResponse
-	98,  // 119: piko.monitoring.v1.WatchdogInspectorService.GetStartupHistory:output_type -> piko.monitoring.v1.GetStartupHistoryResponse
-	101, // 120: piko.monitoring.v1.WatchdogInspectorService.ListEvents:output_type -> piko.monitoring.v1.ListEventsResponse
-	103, // 121: piko.monitoring.v1.WatchdogInspectorService.WatchEvents:output_type -> piko.monitoring.v1.WatchdogEventMessage
-	84,  // [84:122] is the sub-list for method output_type
-	46,  // [46:84] is the sub-list for method input_type
-	46,  // [46:46] is the sub-list for extension type_name
-	46,  // [46:46] is the sub-list for extension extendee
-	0,   // [0:46] is the sub-list for field type_name
+	64,  // 35: piko.monitoring.v1.ListGoScriptComponentsResponse.components:type_name -> piko.monitoring.v1.GoScriptComponent
+	70,  // 36: piko.monitoring.v1.ListProvidersResponse.columns:type_name -> piko.monitoring.v1.ProviderColumn
+	71,  // 37: piko.monitoring.v1.ListProvidersResponse.rows:type_name -> piko.monitoring.v1.ProviderRow
+	110, // 38: piko.monitoring.v1.ProviderRow.values:type_name -> piko.monitoring.v1.ProviderRow.ValuesEntry
+	74,  // 39: piko.monitoring.v1.DescribeProviderResponse.sections:type_name -> piko.monitoring.v1.ProviderInfoSection
+	75,  // 40: piko.monitoring.v1.ProviderInfoSection.entries:type_name -> piko.monitoring.v1.ProviderInfoEntry
+	70,  // 41: piko.monitoring.v1.ListSubResourcesResponse.columns:type_name -> piko.monitoring.v1.ProviderColumn
+	71,  // 42: piko.monitoring.v1.ListSubResourcesResponse.rows:type_name -> piko.monitoring.v1.ProviderRow
+	89,  // 43: piko.monitoring.v1.ListProfilesResponse.profiles:type_name -> piko.monitoring.v1.WatchdogProfileEntry
+	102, // 44: piko.monitoring.v1.GetStartupHistoryResponse.entries:type_name -> piko.monitoring.v1.StartupHistoryEntry
+	106, // 45: piko.monitoring.v1.ListEventsResponse.events:type_name -> piko.monitoring.v1.WatchdogEventMessage
+	111, // 46: piko.monitoring.v1.WatchdogEventMessage.fields:type_name -> piko.monitoring.v1.WatchdogEventMessage.FieldsEntry
+	0,   // 47: piko.monitoring.v1.HealthService.GetHealth:input_type -> piko.monitoring.v1.GetHealthRequest
+	3,   // 48: piko.monitoring.v1.HealthService.WatchHealth:input_type -> piko.monitoring.v1.WatchHealthRequest
+	5,   // 49: piko.monitoring.v1.MetricsService.GetMetrics:input_type -> piko.monitoring.v1.GetMetricsRequest
+	9,   // 50: piko.monitoring.v1.MetricsService.GetTraces:input_type -> piko.monitoring.v1.GetTracesRequest
+	13,  // 51: piko.monitoring.v1.MetricsService.GetSystemStats:input_type -> piko.monitoring.v1.GetSystemStatsRequest
+	23,  // 52: piko.monitoring.v1.MetricsService.GetFileDescriptors:input_type -> piko.monitoring.v1.GetFileDescriptorsRequest
+	27,  // 53: piko.monitoring.v1.MetricsService.WatchMetrics:input_type -> piko.monitoring.v1.WatchMetricsRequest
+	29,  // 54: piko.monitoring.v1.OrchestratorInspectorService.GetTaskSummary:input_type -> piko.monitoring.v1.GetTaskSummaryRequest
+	32,  // 55: piko.monitoring.v1.OrchestratorInspectorService.ListRecentTasks:input_type -> piko.monitoring.v1.ListRecentTasksRequest
+	35,  // 56: piko.monitoring.v1.OrchestratorInspectorService.ListWorkflowSummary:input_type -> piko.monitoring.v1.ListWorkflowSummaryRequest
+	38,  // 57: piko.monitoring.v1.OrchestratorInspectorService.WatchTasks:input_type -> piko.monitoring.v1.WatchTasksRequest
+	40,  // 58: piko.monitoring.v1.RegistryInspectorService.GetArtefactSummary:input_type -> piko.monitoring.v1.GetArtefactSummaryRequest
+	43,  // 59: piko.monitoring.v1.RegistryInspectorService.GetVariantSummary:input_type -> piko.monitoring.v1.GetVariantSummaryRequest
+	46,  // 60: piko.monitoring.v1.RegistryInspectorService.ListRecentArtefacts:input_type -> piko.monitoring.v1.ListRecentArtefactsRequest
+	49,  // 61: piko.monitoring.v1.RegistryInspectorService.WatchArtefacts:input_type -> piko.monitoring.v1.WatchArtefactsRequest
+	51,  // 62: piko.monitoring.v1.DispatcherInspectorService.GetDispatcherSummary:input_type -> piko.monitoring.v1.GetDispatcherSummaryRequest
+	54,  // 63: piko.monitoring.v1.DispatcherInspectorService.ListDLQEntries:input_type -> piko.monitoring.v1.ListDLQEntriesRequest
+	57,  // 64: piko.monitoring.v1.DispatcherInspectorService.GetDLQCount:input_type -> piko.monitoring.v1.GetDLQCountRequest
+	59,  // 65: piko.monitoring.v1.DispatcherInspectorService.ClearDLQ:input_type -> piko.monitoring.v1.ClearDLQRequest
+	61,  // 66: piko.monitoring.v1.RateLimiterInspectorService.GetRateLimiterStatus:input_type -> piko.monitoring.v1.GetRateLimiterStatusRequest
+	63,  // 67: piko.monitoring.v1.GoScriptInspectorService.ListGoScriptComponents:input_type -> piko.monitoring.v1.ListGoScriptComponentsRequest
+	66,  // 68: piko.monitoring.v1.ProviderInfoService.ListResourceTypes:input_type -> piko.monitoring.v1.ListResourceTypesRequest
+	68,  // 69: piko.monitoring.v1.ProviderInfoService.ListProviders:input_type -> piko.monitoring.v1.ListProvidersRequest
+	72,  // 70: piko.monitoring.v1.ProviderInfoService.DescribeProvider:input_type -> piko.monitoring.v1.DescribeProviderRequest
+	76,  // 71: piko.monitoring.v1.ProviderInfoService.ListSubResources:input_type -> piko.monitoring.v1.ListSubResourcesRequest
+	78,  // 72: piko.monitoring.v1.ProviderInfoService.DescribeResourceType:input_type -> piko.monitoring.v1.DescribeResourceTypeRequest
+	79,  // 73: piko.monitoring.v1.ProfilingService.EnableProfiling:input_type -> piko.monitoring.v1.EnableProfilingRequest
+	81,  // 74: piko.monitoring.v1.ProfilingService.DisableProfiling:input_type -> piko.monitoring.v1.DisableProfilingRequest
+	83,  // 75: piko.monitoring.v1.ProfilingService.GetProfilingStatus:input_type -> piko.monitoring.v1.GetProfilingStatusRequest
+	85,  // 76: piko.monitoring.v1.ProfilingService.CaptureProfile:input_type -> piko.monitoring.v1.CaptureProfileRequest
+	87,  // 77: piko.monitoring.v1.WatchdogInspectorService.ListProfiles:input_type -> piko.monitoring.v1.ListProfilesRequest
+	90,  // 78: piko.monitoring.v1.WatchdogInspectorService.DownloadProfile:input_type -> piko.monitoring.v1.DownloadProfileRequest
+	92,  // 79: piko.monitoring.v1.WatchdogInspectorService.DownloadSidecar:input_type -> piko.monitoring.v1.DownloadSidecarRequest
+	94,  // 80: piko.monitoring.v1.WatchdogInspectorService.PruneProfiles:input_type -> piko.monitoring.v1.PruneProfilesRequest
+	96,  // 81: piko.monitoring.v1.WatchdogInspectorService.GetWatchdogStatus:input_type -> piko.monitoring.v1.GetWatchdogStatusRequest
+	98,  // 82: piko.monitoring.v1.WatchdogInspectorService.RunContentionDiagnostic:input_type -> piko.monitoring.v1.RunContentionDiagnosticRequest
+	100, // 83: piko.monitoring.v1.WatchdogInspectorService.GetStartupHistory:input_type -> piko.monitoring.v1.GetStartupHistoryRequest
+	103, // 84: piko.monitoring.v1.WatchdogInspectorService.ListEvents:input_type -> piko.monitoring.v1.ListEventsRequest
+	105, // 85: piko.monitoring.v1.WatchdogInspectorService.WatchEvents:input_type -> piko.monitoring.v1.WatchEventsRequest
+	1,   // 86: piko.monitoring.v1.HealthService.GetHealth:output_type -> piko.monitoring.v1.GetHealthResponse
+	4,   // 87: piko.monitoring.v1.HealthService.WatchHealth:output_type -> piko.monitoring.v1.HealthUpdate
+	6,   // 88: piko.monitoring.v1.MetricsService.GetMetrics:output_type -> piko.monitoring.v1.GetMetricsResponse
+	10,  // 89: piko.monitoring.v1.MetricsService.GetTraces:output_type -> piko.monitoring.v1.GetTracesResponse
+	14,  // 90: piko.monitoring.v1.MetricsService.GetSystemStats:output_type -> piko.monitoring.v1.GetSystemStatsResponse
+	24,  // 91: piko.monitoring.v1.MetricsService.GetFileDescriptors:output_type -> piko.monitoring.v1.GetFileDescriptorsResponse
+	28,  // 92: piko.monitoring.v1.MetricsService.WatchMetrics:output_type -> piko.monitoring.v1.MetricsUpdate
+	30,  // 93: piko.monitoring.v1.OrchestratorInspectorService.GetTaskSummary:output_type -> piko.monitoring.v1.GetTaskSummaryResponse
+	33,  // 94: piko.monitoring.v1.OrchestratorInspectorService.ListRecentTasks:output_type -> piko.monitoring.v1.ListRecentTasksResponse
+	36,  // 95: piko.monitoring.v1.OrchestratorInspectorService.ListWorkflowSummary:output_type -> piko.monitoring.v1.ListWorkflowSummaryResponse
+	39,  // 96: piko.monitoring.v1.OrchestratorInspectorService.WatchTasks:output_type -> piko.monitoring.v1.TasksUpdate
+	41,  // 97: piko.monitoring.v1.RegistryInspectorService.GetArtefactSummary:output_type -> piko.monitoring.v1.GetArtefactSummaryResponse
+	44,  // 98: piko.monitoring.v1.RegistryInspectorService.GetVariantSummary:output_type -> piko.monitoring.v1.GetVariantSummaryResponse
+	47,  // 99: piko.monitoring.v1.RegistryInspectorService.ListRecentArtefacts:output_type -> piko.monitoring.v1.ListRecentArtefactsResponse
+	50,  // 100: piko.monitoring.v1.RegistryInspectorService.WatchArtefacts:output_type -> piko.monitoring.v1.ArtefactsUpdate
+	52,  // 101: piko.monitoring.v1.DispatcherInspectorService.GetDispatcherSummary:output_type -> piko.monitoring.v1.GetDispatcherSummaryResponse
+	55,  // 102: piko.monitoring.v1.DispatcherInspectorService.ListDLQEntries:output_type -> piko.monitoring.v1.ListDLQEntriesResponse
+	58,  // 103: piko.monitoring.v1.DispatcherInspectorService.GetDLQCount:output_type -> piko.monitoring.v1.GetDLQCountResponse
+	60,  // 104: piko.monitoring.v1.DispatcherInspectorService.ClearDLQ:output_type -> piko.monitoring.v1.ClearDLQResponse
+	62,  // 105: piko.monitoring.v1.RateLimiterInspectorService.GetRateLimiterStatus:output_type -> piko.monitoring.v1.GetRateLimiterStatusResponse
+	65,  // 106: piko.monitoring.v1.GoScriptInspectorService.ListGoScriptComponents:output_type -> piko.monitoring.v1.ListGoScriptComponentsResponse
+	67,  // 107: piko.monitoring.v1.ProviderInfoService.ListResourceTypes:output_type -> piko.monitoring.v1.ListResourceTypesResponse
+	69,  // 108: piko.monitoring.v1.ProviderInfoService.ListProviders:output_type -> piko.monitoring.v1.ListProvidersResponse
+	73,  // 109: piko.monitoring.v1.ProviderInfoService.DescribeProvider:output_type -> piko.monitoring.v1.DescribeProviderResponse
+	77,  // 110: piko.monitoring.v1.ProviderInfoService.ListSubResources:output_type -> piko.monitoring.v1.ListSubResourcesResponse
+	73,  // 111: piko.monitoring.v1.ProviderInfoService.DescribeResourceType:output_type -> piko.monitoring.v1.DescribeProviderResponse
+	80,  // 112: piko.monitoring.v1.ProfilingService.EnableProfiling:output_type -> piko.monitoring.v1.EnableProfilingResponse
+	82,  // 113: piko.monitoring.v1.ProfilingService.DisableProfiling:output_type -> piko.monitoring.v1.DisableProfilingResponse
+	84,  // 114: piko.monitoring.v1.ProfilingService.GetProfilingStatus:output_type -> piko.monitoring.v1.GetProfilingStatusResponse
+	86,  // 115: piko.monitoring.v1.ProfilingService.CaptureProfile:output_type -> piko.monitoring.v1.CaptureProfileChunk
+	88,  // 116: piko.monitoring.v1.WatchdogInspectorService.ListProfiles:output_type -> piko.monitoring.v1.ListProfilesResponse
+	91,  // 117: piko.monitoring.v1.WatchdogInspectorService.DownloadProfile:output_type -> piko.monitoring.v1.DownloadProfileChunk
+	93,  // 118: piko.monitoring.v1.WatchdogInspectorService.DownloadSidecar:output_type -> piko.monitoring.v1.DownloadSidecarResponse
+	95,  // 119: piko.monitoring.v1.WatchdogInspectorService.PruneProfiles:output_type -> piko.monitoring.v1.PruneProfilesResponse
+	97,  // 120: piko.monitoring.v1.WatchdogInspectorService.GetWatchdogStatus:output_type -> piko.monitoring.v1.GetWatchdogStatusResponse
+	99,  // 121: piko.monitoring.v1.WatchdogInspectorService.RunContentionDiagnostic:output_type -> piko.monitoring.v1.RunContentionDiagnosticResponse
+	101, // 122: piko.monitoring.v1.WatchdogInspectorService.GetStartupHistory:output_type -> piko.monitoring.v1.GetStartupHistoryResponse
+	104, // 123: piko.monitoring.v1.WatchdogInspectorService.ListEvents:output_type -> piko.monitoring.v1.ListEventsResponse
+	106, // 124: piko.monitoring.v1.WatchdogInspectorService.WatchEvents:output_type -> piko.monitoring.v1.WatchdogEventMessage
+	86,  // [86:125] is the sub-list for method output_type
+	47,  // [47:86] is the sub-list for method input_type
+	47,  // [47:47] is the sub-list for extension type_name
+	47,  // [47:47] is the sub-list for extension extendee
+	0,   // [0:47] is the sub-list for field type_name
 }
 
 func init() { file_monitoring_proto_init() }
@@ -7408,9 +7658,9 @@ func file_monitoring_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_monitoring_proto_rawDesc), len(file_monitoring_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   109,
+			NumMessages:   112,
 			NumExtensions: 0,
-			NumServices:   9,
+			NumServices:   10,
 		},
 		GoTypes:           file_monitoring_proto_goTypes,
 		DependencyIndexes: file_monitoring_proto_depIdxs,

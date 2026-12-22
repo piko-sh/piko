@@ -24,6 +24,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"piko.sh/safedisk"
 )
 
@@ -63,11 +64,31 @@ func TestHarnessOptions(t *testing.T) {
 	assert.Same(t, factory, options.sandboxFactory)
 }
 
-func TestInteractiveOptionEnablesTheTUI(t *testing.T) {
-	options := defaultHarnessOptions()
-	WithInteractive(true)(&options)
-	assert.True(t, options.interactiveTUI)
-	assert.False(t, options.headless)
+func TestInteractiveOptions(t *testing.T) {
+	testCases := []struct {
+		name            string
+		options         []HarnessOption
+		wantInteractive bool
+		wantTUI         bool
+		wantHeadless    bool
+	}{
+		{name: "headless", options: []HarnessOption{WithHeadless(true)}, wantHeadless: true},
+		{name: "headed", options: []HarnessOption{WithHeadless(false)}},
+		{name: "interactive uses the TUI and shows the browser", options: []HarnessOption{WithHeadless(true), WithInteractive(true)}, wantInteractive: true, wantTUI: true},
+		{name: "turning interactive off keeps the window setting", options: []HarnessOption{WithHeadless(true), WithInteractive(false)}, wantHeadless: true},
+		{name: "simple interactive shows the browser without the TUI", options: []HarnessOption{WithHeadless(true), WithSimpleInteractive()}, wantInteractive: true},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			harness := NewHarness(testCase.options...)
+			t.Cleanup(harness.Cleanup)
+
+			assert.Equal(t, testCase.wantInteractive, harness.IsInteractive())
+			assert.Equal(t, testCase.wantTUI, harness.opts.interactiveTUI)
+			assert.Equal(t, testCase.wantHeadless, harness.opts.headless)
+		})
+	}
 }
 
 func TestWaitScreenshotAndSpecOptions(t *testing.T) {

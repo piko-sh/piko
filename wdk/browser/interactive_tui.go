@@ -345,7 +345,7 @@ func (m tuiModel) handleKeyPress(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
-	case "0", " ":
+	case "0", "space":
 		m.mode = tuiModePaused
 		return m, nil
 

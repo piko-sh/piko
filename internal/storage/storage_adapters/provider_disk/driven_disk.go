@@ -106,11 +106,26 @@ const (
 	// A broader storage-adapter config refactor will expose this as a DiskProvider Config
 	// option.
 	defaultMaxSidecarBytes int64 = 1 * 1024 * 1024
+
+	// tempFileMarker is part of the name of every temporary file a write creates, so
+	// stale ones can be told apart from stored objects.
+	tempFileMarker = ".piko-write-"
+
+	// tempFileSuffix ends the name of every temporary file a write creates.
+	tempFileSuffix = ".tmp"
+
+	// staleTempFileAge is how old a temporary file must be before the provider removes it
+	// when it is created. A write that was cut short, for example by a crash or by Close
+	// giving up on it, can leave one behind; a write still running is never this old.
+	staleTempFileAge = 24 * time.Hour
 )
 
 // DiskProvider implements StorageProviderPort using the local filesystem. It features
 // atomic writes to prevent data corruption and sandboxes all file operations using
 // safedisk for security.
+//
+// Close waits for writes in flight to finish, so a write never loses its sandbox before
+// it has renamed or removed its temporary file.
 type DiskProvider struct {
 	// rateLimiter limits how often the provider is called.
 	rateLimiter *storage_domain.ProviderRateLimiter
@@ -125,14 +140,30 @@ type DiskProvider struct {
 	// closeErr is the result of the first Close, which every later Close returns.
 	closeErr error
 
+	// writesIdle is closed when Close is waiting and the last write in flight ends; nil
+	// when Close is not waiting.
+	writesIdle chan struct{}
+
+	// writesInFlight counts the writes that hold a temporary file.
+	writesInFlight int
+
 	// durability selects whether writes are synced before Put returns or at Flush.
 	durability Durability
 
 	// closeOnce makes Close flush and release the sandbox exactly once.
 	closeOnce sync.Once
+
+	// writesMu guards writesIdle, writesInFlight and closing.
+	writesMu sync.Mutex
+
+	// closing is set once Close has started; no write may start after it.
+	closing bool
 }
 
 var (
+	// errDiskProviderClosed is returned by a write that starts after Close.
+	errDiskProviderClosed = errors.New("disk provider is closed")
+
 	_ storage_domain.StorageProviderPort = (*DiskProvider)(nil)
 
 	_ provider_domain.ProviderMetadata = (*DiskProvider)(nil)
@@ -167,29 +198,30 @@ func (d *DiskProvider) Put(ctx context.Context, params *storage_dto.PutParams) e
 	startTime := time.Now()
 
 	if params.Reader == nil {
-		OperationErrorsTotal.Add(ctx, 1, metric.WithAttributes(attribute.String(metricAttrOperation, logOpPut)))
-		return errors.New("reader cannot be nil for put operation")
+		return putFailed(ctx, errors.New("reader cannot be nil for put operation"))
 	}
 
 	path, err := repoPath(params.Repository, params.Key)
 	if err != nil {
-		OperationErrorsTotal.Add(ctx, 1, metric.WithAttributes(attribute.String(metricAttrOperation, logOpPut)))
-		return fmt.Errorf("resolving path for put %q: %w", params.Key, err)
+		return putFailed(ctx, fmt.Errorf("resolving path for put %q: %w", params.Key, err))
 	}
+
+	if err := d.beginWrite(); err != nil {
+		return putFailed(ctx, fmt.Errorf("putting %q: %w", params.Key, err))
+	}
+	defer d.endWrite()
 
 	directory := filepath.Dir(path)
 	if err := d.sandbox.MkdirAll(directory, dirPermissions); err != nil {
-		OperationErrorsTotal.Add(ctx, 1, metric.WithAttributes(attribute.String(metricAttrOperation, logOpPut)))
-		return fmt.Errorf("failed to create directories for '%s': %w", path, err)
+		return putFailed(ctx, fmt.Errorf("failed to create directories for '%s': %w", path, err))
 	}
 
-	tmpFile, err := d.sandbox.CreateTemp(directory, filepath.Base(path)+".*.tmp")
+	tmpFile, err := d.sandbox.CreateTemp(directory, tempFilePattern(path))
 	if err != nil {
-		OperationErrorsTotal.Add(ctx, 1, metric.WithAttributes(attribute.String(metricAttrOperation, logOpPut)))
-		return fmt.Errorf("failed to create temporary file for upload: %w", err)
+		return putFailed(ctx, fmt.Errorf("failed to create temporary file for upload: %w", err))
 	}
 	tmpName := tmpFile.Name()
-	defer func() { _ = d.sandbox.Remove(tmpName) }()
+	defer d.removeTempFile(ctx, tmpName)
 
 	bytesWritten, err := io.Copy(tmpFile, contextaware.NewReader(ctx, params.Reader))
 	if err == nil && d.durability == DurabilityImmediate {
@@ -201,13 +233,11 @@ func (d *DiskProvider) Put(ctx context.Context, params *storage_dto.PutParams) e
 		err = fmt.Errorf("failed to close temporary file: %w", closeErr)
 	}
 	if err != nil {
-		OperationErrorsTotal.Add(ctx, 1, metric.WithAttributes(attribute.String(metricAttrOperation, logOpPut)))
-		return fmt.Errorf("failed to write data to temporary file '%s': %w", tmpName, err)
+		return putFailed(ctx, fmt.Errorf("failed to write data to temporary file '%s': %w", tmpName, err))
 	}
 
 	if err := d.sandbox.Rename(tmpName, path); err != nil {
-		OperationErrorsTotal.Add(ctx, 1, metric.WithAttributes(attribute.String(metricAttrOperation, logOpPut)))
-		return fmt.Errorf("failed to atomically move file to '%s': %w", path, err)
+		return putFailed(ctx, fmt.Errorf("failed to atomically move file to '%s': %w", path, err))
 	}
 
 	if d.durability == DurabilityImmediate {
@@ -302,7 +332,7 @@ func (d *DiskProvider) Stat(ctx context.Context, params storage_dto.GetParams) (
 // Takes dstKey (string) which specifies the destination object key.
 //
 // Returns error when the source or destination key is invalid, or the copy fails.
-func (d *DiskProvider) Copy(_ context.Context, repo string, srcKey, dstKey string) error {
+func (d *DiskProvider) Copy(ctx context.Context, repo string, srcKey, dstKey string) error {
 	srcPath, err := repoPath(repo, srcKey)
 	if err != nil {
 		return fmt.Errorf("invalid source key: %w", err)
@@ -311,7 +341,7 @@ func (d *DiskProvider) Copy(_ context.Context, repo string, srcKey, dstKey strin
 	if err != nil {
 		return fmt.Errorf("invalid destination key: %w", err)
 	}
-	if err := d.copyFile(srcPath, dstPath); err != nil {
+	if err := d.copyFile(ctx, srcPath, dstPath); err != nil {
 		return fmt.Errorf("copying file from %q to %q: %w", srcKey, dstKey, err)
 	}
 	return nil
@@ -325,7 +355,7 @@ func (d *DiskProvider) Copy(_ context.Context, repo string, srcKey, dstKey strin
 // Takes dstKey (string) which specifies the destination object key.
 //
 // Returns error when a key is invalid or the copy fails.
-func (d *DiskProvider) CopyToAnotherRepository(_ context.Context, srcRepo string, srcKey string, dstRepo string, dstKey string) error {
+func (d *DiskProvider) CopyToAnotherRepository(ctx context.Context, srcRepo string, srcKey string, dstRepo string, dstKey string) error {
 	srcPath, err := repoPath(srcRepo, srcKey)
 	if err != nil {
 		return fmt.Errorf("invalid source key: %w", err)
@@ -334,7 +364,7 @@ func (d *DiskProvider) CopyToAnotherRepository(_ context.Context, srcRepo string
 	if err != nil {
 		return fmt.Errorf("invalid destination key: %w", err)
 	}
-	if err := d.copyFile(srcPath, dstPath); err != nil {
+	if err := d.copyFile(ctx, srcPath, dstPath); err != nil {
 		return fmt.Errorf("copying file from %q/%q to %q/%q: %w", srcRepo, srcKey, dstRepo, dstKey, err)
 	}
 	return nil
@@ -354,6 +384,12 @@ func (d *DiskProvider) Remove(ctx context.Context, params storage_dto.GetParams)
 		OperationErrorsTotal.Add(ctx, 1, metric.WithAttributes(attribute.String(metricAttrOperation, logOpRemove)))
 		return fmt.Errorf("resolving path for remove %q: %w", params.Key, err)
 	}
+
+	if err := d.beginWrite(); err != nil {
+		OperationErrorsTotal.Add(ctx, 1, metric.WithAttributes(attribute.String(metricAttrOperation, logOpRemove)))
+		return fmt.Errorf("removing %q: %w", params.Key, err)
+	}
+	defer d.endWrite()
 
 	err = d.sandbox.Remove(path)
 	if err != nil && !os.IsNotExist(err) {
@@ -393,6 +429,12 @@ func (d *DiskProvider) Rename(ctx context.Context, repo string, oldKey, newKey s
 		OperationErrorsTotal.Add(ctx, 1, metric.WithAttributes(attribute.String(metricAttrOperation, logOpRename)))
 		return fmt.Errorf("invalid destination key: %w", err)
 	}
+
+	if err := d.beginWrite(); err != nil {
+		OperationErrorsTotal.Add(ctx, 1, metric.WithAttributes(attribute.String(metricAttrOperation, logOpRename)))
+		return fmt.Errorf("renaming %q: %w", oldKey, err)
+	}
+	defer d.endWrite()
 
 	if err := d.sandbox.MkdirAll(filepath.Dir(newPath), dirPermissions); err != nil {
 		OperationErrorsTotal.Add(ctx, 1, metric.WithAttributes(attribute.String(metricAttrOperation, logOpRename)))
@@ -522,24 +564,51 @@ func (*DiskProvider) PresignDownloadURL(_ context.Context, _ storage_dto.Presign
 	return "", errors.New("presigned download URLs are not supported by the disk provider")
 }
 
-// Close flushes deferred writes and closes the disk sandbox.
+// Close stops new writes, waits for the writes in flight to finish so each removes or
+// renames its temporary file, flushes deferred writes and then releases the sandbox.
 //
-// The sandbox closes even when flushing fails. Concurrent and later calls wait for the
-// first call to finish and share its result.
+// The sandbox closes even when waiting or flushing fails. Concurrent and later calls wait
+// for the first call to finish and share its result.
 //
-// Returns error which combines any flush and close failures.
+// Returns error which combines any wait, flush and close failures.
 func (d *DiskProvider) Close(ctx context.Context) error {
 	d.closeOnce.Do(func() {
-		flushErr := d.Flush(ctx)
-		if flushErr != nil {
-			flushErr = fmt.Errorf("flushing disk provider before close: %w", flushErr)
-		}
-		d.closeErr = flushErr
-		if err := d.sandbox.Close(); err != nil {
-			d.closeErr = errors.Join(flushErr, fmt.Errorf("closing disk provider sandbox: %w", err))
-		}
+		d.closeErr = d.closeOnceLocked(ctx)
 	})
 	return d.closeErr
+}
+
+// closeOnceLocked performs Close's work exactly once, under closeOnce.
+//
+// Returns error which combines any wait, flush and close failures.
+func (d *DiskProvider) closeOnceLocked(ctx context.Context) error {
+	d.writesMu.Lock()
+	d.closing = true
+	var idle chan struct{}
+	if d.writesInFlight > 0 {
+		idle = make(chan struct{})
+		d.writesIdle = idle
+	}
+	d.writesMu.Unlock()
+
+	var waitErr error
+	if idle != nil {
+		select {
+		case <-idle:
+		case <-ctx.Done():
+			waitErr = fmt.Errorf("waiting for disk writes in flight: %w", context.Cause(ctx))
+		}
+	}
+
+	flushErr := d.Flush(ctx)
+	if flushErr != nil {
+		flushErr = fmt.Errorf("flushing disk provider before close: %w", flushErr)
+	}
+	result := errors.Join(waitErr, flushErr)
+	if err := d.sandbox.Close(); err != nil {
+		result = errors.Join(result, fmt.Errorf("closing disk provider sandbox: %w", err))
+	}
+	return result
 }
 
 // SupportsMultipart reports whether multipart uploads are supported. The disk provider
@@ -826,7 +895,12 @@ func (*DiskProvider) handleRangeRequest(ctx context.Context, file safedisk.FileH
 //
 // Returns error when the source file cannot be opened, destination directories cannot be
 // created, or the atomic rename fails.
-func (d *DiskProvider) copyFile(srcPath, dstPath string) error {
+func (d *DiskProvider) copyFile(ctx context.Context, srcPath, dstPath string) error {
+	if err := d.beginWrite(); err != nil {
+		return err
+	}
+	defer d.endWrite()
+
 	srcFile, err := d.sandbox.Open(srcPath)
 	if err != nil {
 		return fmt.Errorf("failed to open source file '%s': %w", srcPath, err)
@@ -837,14 +911,19 @@ func (d *DiskProvider) copyFile(srcPath, dstPath string) error {
 		return fmt.Errorf("failed to create destination directories for '%s': %w", dstPath, err)
 	}
 
-	tmpFile, err := d.sandbox.CreateTemp(filepath.Dir(dstPath), filepath.Base(dstPath)+".*.tmp")
+	tmpFile, err := d.sandbox.CreateTemp(filepath.Dir(dstPath), tempFilePattern(dstPath))
 	if err != nil {
 		return fmt.Errorf("failed to create temporary file for copy: %w", err)
 	}
 	tmpName := tmpFile.Name()
-	defer func() { _ = d.sandbox.Remove(tmpName) }()
+	defer d.removeTempFile(ctx, tmpName)
 
-	_, err = io.Copy(tmpFile, srcFile)
+	_, err = io.Copy(tmpFile, contextaware.NewReader(ctx, srcFile))
+	if err == nil && d.durability == DurabilityImmediate {
+		if syncErr := tmpFile.Sync(); syncErr != nil {
+			err = fmt.Errorf("failed to fsync temporary file '%s': %w", tmpName, syncErr)
+		}
+	}
 	if closeErr := tmpFile.Close(); closeErr != nil && err == nil {
 		err = fmt.Errorf("failed to close temporary file: %w", closeErr)
 	}
@@ -855,7 +934,88 @@ func (d *DiskProvider) copyFile(srcPath, dstPath string) error {
 	if err := d.sandbox.Rename(tmpName, dstPath); err != nil {
 		return fmt.Errorf("failed to atomically move file to '%s': %w", dstPath, err)
 	}
+	if d.durability == DurabilityImmediate {
+		d.syncDirectoryAfterRename(ctx, filepath.Dir(dstPath))
+	}
 	return nil
+}
+
+// beginWrite records a write that will hold a temporary file.
+//
+// Returns error when Close has already started.
+func (d *DiskProvider) beginWrite() error {
+	d.writesMu.Lock()
+	defer d.writesMu.Unlock()
+	if d.closing {
+		return errDiskProviderClosed
+	}
+	d.writesInFlight++
+	return nil
+}
+
+// endWrite records that a write begun with beginWrite has finished, and wakes Close when
+// it was the last one.
+func (d *DiskProvider) endWrite() {
+	d.writesMu.Lock()
+	defer d.writesMu.Unlock()
+	d.writesInFlight--
+	if d.writesInFlight == 0 && d.writesIdle != nil {
+		close(d.writesIdle)
+		d.writesIdle = nil
+	}
+}
+
+// removeTempFile removes a write's temporary file. A file that no longer exists, because
+// the write renamed it into place, is not an error; any other failure is logged, since
+// it leaves a stale temporary file behind.
+//
+// Takes name (string) which is the temporary file's path inside the sandbox.
+func (d *DiskProvider) removeTempFile(ctx context.Context, name string) {
+	err := d.sandbox.Remove(name)
+	if err == nil || errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	_, l := logger_domain.From(ctx, log)
+	l.Warn(ctx, "Failed to remove temporary file",
+		logger_domain.String(logFieldPath, name),
+		logger_domain.Error(err))
+}
+
+// removeStaleTempFiles removes temporary files that writes cut short left behind.
+//
+// NewDiskProvider runs it before the provider is returned, so no write can race with
+// it. It walks the whole store once, which adds to start-up time for a very large store.
+// Only files with the temporary file marker that are older than staleTempFileAge are
+// removed. Failures are logged and do not stop the provider from starting.
+//
+// Takes now (time.Time) which is when the provider was created.
+func (d *DiskProvider) removeStaleTempFiles(now time.Time) {
+	ctx, l := logger_domain.From(context.Background(), log)
+	removed := 0
+	err := d.sandbox.WalkDir(".", func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil || entry.IsDir() || !isTempFileName(entry.Name()) {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil || now.Sub(info.ModTime()) < staleTempFileAge {
+			return nil
+		}
+		if err := d.sandbox.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			l.Warn(context.Background(), "Failed to remove stale temporary file",
+				logger_domain.String(logFieldPath, path),
+				logger_domain.Error(err))
+			return nil
+		}
+		removed++
+		return nil
+	})
+	if err != nil {
+		l.Warn(context.Background(), "Failed to look for stale temporary files", logger_domain.Error(err))
+	}
+	if removed > 0 {
+		l.Internal(ctx, "Removed stale temporary files left by interrupted writes",
+			logger_domain.Int("count", removed))
+	}
 }
 
 // readAndValidateCache attempts to read a hash from a sidecar file and validates its
@@ -954,6 +1114,10 @@ func (d *DiskProvider) computeAndCacheHash(ctx context.Context, objectPath, side
 
 	hash := hex.EncodeToString(hasher.Sum(nil))
 
+	if err := d.beginWrite(); err != nil {
+		return hash, nil
+	}
+	defer d.endWrite()
 	if err := d.sandbox.WriteFile(sidecarPath, []byte(hash), filePermissions); err != nil {
 		l.Warn(ctx, "Failed to write hash sidecar cache file", logger_domain.String(logFieldPath, sidecarPath), logger_domain.Error(err))
 	}
@@ -1109,9 +1273,14 @@ func NewDiskProvider(config Config, opts ...storage_domain.ProviderOption) (stor
 		rateLimiter:      rateLimiter,
 		filesystemSyncer: syncFilesystem,
 		closeErr:         nil,
+		writesIdle:       nil,
+		writesInFlight:   0,
 		durability:       durability,
 		closeOnce:        sync.Once{},
+		writesMu:         sync.Mutex{},
+		closing:          false,
 	}
+	d.removeStaleTempFiles(time.Now())
 
 	return d, nil
 }
@@ -1175,4 +1344,32 @@ func mimeTypeFromExtension(path string) string {
 		return "application/octet-stream"
 	}
 	return mimeType
+}
+
+// putFailed counts a failed put in the metrics and returns err.
+//
+// Takes err (error) which is the failure to return.
+//
+// Returns error which is err.
+func putFailed(ctx context.Context, err error) error {
+	OperationErrorsTotal.Add(ctx, 1, metric.WithAttributes(attribute.String(metricAttrOperation, logOpPut)))
+	return err
+}
+
+// tempFilePattern returns the pattern of the temporary file a write to path creates.
+//
+// Takes path (string) which is the object's path.
+//
+// Returns string which is the pattern for CreateTemp.
+func tempFilePattern(path string) string {
+	return filepath.Base(path) + tempFileMarker + "*" + tempFileSuffix
+}
+
+// isTempFileName reports whether a file name is that of a write's temporary file.
+//
+// Takes name (string) which is the file's base name.
+//
+// Returns bool which is true for a temporary file.
+func isTempFileName(name string) bool {
+	return strings.HasSuffix(name, tempFileSuffix) && strings.Contains(name, tempFileMarker)
 }

@@ -52,6 +52,9 @@ type SessionDependencies struct {
 	// CoordinatorService coordinates build and annotation operations.
 	CoordinatorService coordinator_domain.CoordinatorService
 
+	// GoScript answers queries in lang="gs" client scripts; nil leaves them unanswered.
+	GoScript lsp_domain.GoScriptLanguagePort
+
 	// ComponentFacts provides cached facts about component source.
 	ComponentFacts lsp_domain.ComponentFactsPort
 
@@ -159,6 +162,7 @@ func (d *SessionDependencies) pendingLimit() int {
 func newSessionServer(dependencies *SessionDependencies) *lsp_domain.Server {
 	return lsp_domain.NewServer(lsp_domain.ServerDependencies{
 		Coordinator:         coordinator_domain.NewEditorAnalysisBuilder(dependencies.CoordinatorService),
+		GoScript:            dependencies.GoScript,
 		Resolver:            dependencies.Resolver,
 		TypeFacts:           NewTypeFactsInspector(),
 		ComponentFacts:      dependencies.ComponentFacts,

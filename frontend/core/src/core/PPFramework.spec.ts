@@ -23,7 +23,7 @@ import type { PPFrameworkOptions } from './PPFramework';
 import * as actionModule from '@/pk/action';
 import * as ActionExecutor from '@/core/ActionExecutor';
 import { _createPagePKContext } from '@/pk/context';
-import { _currentPageVisit, _endPageVisit } from '@/pk/lifecycle';
+import { _currentPageVisit, _endPageVisit, _registerLifecycle } from '@/pk/lifecycle';
 import { reloadPartial } from '@/pk/coordination';
 import { getGlobalPageContext } from '@/services/PageContext';
 
@@ -387,6 +387,43 @@ describe('PPFramework', () => {
       loadModule.mockRestore();
     });
 
+    it('merges the deferred component manifest of the page navigated to, the new page winning', async () => {
+      const island = (components: Record<string, unknown>): string =>
+        `<script type="application/json" id="piko-deferred-components">${JSON.stringify({schema: 'piko.deferred-components/1', components})}</script>`;
+      document.head.insertAdjacentHTML('beforeend', island({
+        'pk-diff': {js: '/diff-old.js', load: 'idle'},
+        'pk-shell': {js: '/shell.js', load: 'manual'}
+      }));
+      mockSuccessfulFetch(`<html><head>${island({
+        'pk-diff': {js: '/diff-new.js', load: 'idle'},
+        'pk-code': {js: '/code.js', load: 'idle'}
+      })}</head><body><div id="app"><p>Next</p></div></body></html>`);
+
+      await PPFramework.navigateTo('/second-page');
+
+      const manifests = document.querySelectorAll('#piko-deferred-components');
+      expect(manifests).toHaveLength(1);
+      const manifest = JSON.parse(manifests[0].textContent ?? '{}') as {schema: string; components: Record<string, {js: string}>};
+      expect(manifest.schema).toBe('piko.deferred-components/1');
+      expect(Object.keys(manifest.components).sort()).toEqual(['pk-code', 'pk-diff', 'pk-shell']);
+      expect(manifest.components['pk-code'].js).toBe('/code.js');
+      expect(manifest.components['pk-diff'].js).toBe('/diff-new.js');
+      manifests[0].remove();
+    });
+
+    it('adds the deferred component manifest when the first page had none', async () => {
+      mockSuccessfulFetch('<html><head><script type="application/json" id="piko-deferred-components">' +
+        '{"schema":"piko.deferred-components/1","components":{"pk-code":{"js":"/code.js","load":"idle"}}}' +
+        '</script></head><body><div id="app"><p>Next</p></div></body></html>');
+
+      await PPFramework.navigateTo('/second-page');
+
+      const manifest = document.getElementById('piko-deferred-components');
+      expect(manifest?.parentElement).toBe(document.head);
+      expect(JSON.parse(manifest?.textContent ?? '{}').components['pk-code'].js).toBe('/code.js');
+      manifest?.remove();
+    });
+
     it('copies the page ID of the page navigated to onto the body', async () => {
       document.body.setAttribute('data-pageid', 'pages/old');
       mockSuccessfulFetch('<html><body><div id="app" data-pageid="pages/new"><p>New</p></div></body></html>');
@@ -486,6 +523,91 @@ describe('PPFramework', () => {
       await PPFramework.navigateTo('/page2');
 
       expect(controller?.signal.aborted).toBe(true);
+    });
+
+    describe('scroll ordering', () => {
+      const newPageHtml =
+        '<html><head><title>B</title><style pk-page>.b-page{height:900px}</style></head>' +
+        '<body><div id="app"><section id="section-2" class="b-page">Two</section></div></body></html>';
+
+      let newStyleSeenAtScroll: boolean[];
+      let appContentAtScroll: string[];
+
+      const recordScroll = (): void => {
+        const style = document.head.querySelector('style[pk-page]');
+        newStyleSeenAtScroll.push(style?.textContent === '.b-page{height:900px}');
+        appContentAtScroll.push(appRoot.innerHTML);
+      };
+
+      beforeEach(() => {
+        newStyleSeenAtScroll = [];
+        appContentAtScroll = [];
+        const oldStyle = document.createElement('style');
+        oldStyle.setAttribute('pk-page', '');
+        oldStyle.textContent = '.a-page{height:10px}';
+        document.head.appendChild(oldStyle);
+        Element.prototype.scrollIntoView = vi.fn(recordScroll);
+        vi.spyOn(window, 'scrollTo').mockImplementation(recordScroll);
+      });
+
+      afterEach(() => {
+        document.head.querySelectorAll('style[pk-page]').forEach((el) => el.remove());
+        delete (Element.prototype as Partial<Element>).scrollIntoView;
+      });
+
+      const cases: Array<{name: string; url: string; options: Record<string, unknown>; want: 'scrollIntoView' | 'scrollTo'}> = [
+        {name: 'a fragment navigation scrolls to its anchor', url: '/nav-b#section-2', options: {}, want: 'scrollIntoView'},
+        {name: 'a traversal restores its saved scrollY', url: '/nav-b', options: {isPopState: true, restoreScrollY: 600}, want: 'scrollTo'},
+        {name: 'a plain navigation scrolls to the top', url: '/nav-b', options: {}, want: 'scrollTo'},
+      ];
+
+      for (const tc of cases) {
+        it(`${tc.name} after the new page's DOM and styles are in place`, async () => {
+          mockSuccessfulFetch(newPageHtml);
+
+          await PPFramework.navigateTo(tc.url, undefined, tc.options);
+
+          if (tc.want === 'scrollIntoView') {
+            expect(Element.prototype.scrollIntoView).toHaveBeenCalledTimes(1);
+          } else {
+            expect(window.scrollTo).toHaveBeenCalledTimes(1);
+          }
+          if (tc.options.restoreScrollY !== undefined) {
+            expect(window.scrollTo).toHaveBeenCalledWith({top: 600, behavior: 'instant'});
+          }
+          expect(newStyleSeenAtScroll).toEqual([true]);
+          expect(appContentAtScroll[0]).toContain('id="section-2"');
+          expect(document.head.querySelectorAll('style[pk-page]')).toHaveLength(1);
+        });
+      }
+
+      it('runs partial connected callbacks after the scroll, so their own scroll is kept', async () => {
+        const events: string[] = [];
+        vi.mocked(window.scrollTo).mockImplementation(() => {
+          events.push('scroll');
+        });
+
+        const partial = document.createElement('section');
+        partial.id = 'scroll-partial';
+        partial.setAttribute('partial', 'scroll-partial');
+        _registerLifecycle(partial, {
+          onConnected: () => {
+            events.push('connected');
+            window.scrollTo({top: 250, behavior: 'instant'});
+          },
+        });
+        appRoot.appendChild(partial);
+
+        mockSuccessfulFetch(
+          '<html><head><title>B</title><style pk-page>.b-page{height:900px}</style></head>' +
+          '<body><div id="app"><section id="scroll-partial" partial="scroll-partial"></section></div></body></html>'
+        );
+
+        await PPFramework.navigateTo('/nav-b');
+
+        expect(events).toEqual(['scroll', 'connected', 'scroll']);
+        expect(window.scrollTo).toHaveBeenLastCalledWith({top: 250, behavior: 'instant'});
+      });
     });
   });
 

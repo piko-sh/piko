@@ -95,3 +95,13 @@ func appBuildHashFromBuildInfo(info *debug.BuildInfo) string {
 	}
 	return revision + ":" + modified
 }
+
+// BuildRelease returns the release this container stamps on its build variants: the
+// WithReleaseID override when one was given, else the build's VCS revision, else
+// "unversioned".
+//
+// Returns string which is the resolved release identifier.
+func (c *Container) BuildRelease() string {
+	release, _ := buildReleaseIdentity(c.releaseIDOverride)
+	return release
+}

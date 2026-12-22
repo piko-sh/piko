@@ -21,6 +21,7 @@ package otter
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -767,4 +768,59 @@ func TestDAL_RebuildIndexes(t *testing.T) {
 
 	assert.Equal(t, "t1", dedupID)
 	assert.Contains(t, workflowTasks, "t1")
+}
+
+func TestIndexSizes_CountsEveryStatus(t *testing.T) {
+	t.Parallel()
+
+	var sizes indexSizes
+	statuses := []orchestrator_domain.TaskStatus{
+		orchestrator_domain.StatusScheduled,
+		orchestrator_domain.StatusPending,
+		orchestrator_domain.StatusProcessing,
+		orchestrator_domain.StatusRetrying,
+		orchestrator_domain.StatusComplete,
+		orchestrator_domain.StatusFailed,
+		orchestrator_domain.TaskStatus("UNKNOWN"),
+	}
+	for index, status := range statuses {
+		task := makeTask(fmt.Sprintf("t%d", index), "wf")
+		task.Status = status
+		task.DeduplicationKey = "key"
+		sizes.count(task)
+	}
+
+	assert.Equal(t, indexSizes{
+		processing:   1,
+		terminal:     2,
+		scheduled:    1,
+		executable:   2,
+		deduplicated: 4,
+		unsettled:    4,
+	}, sizes)
+}
+
+func TestCountWorkflows(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name      string
+		workflows []string
+		want      int
+	}{
+		{name: "no tasks", workflows: nil, want: 0},
+		{name: "one workflow", workflows: []string{"wf-a", "wf-a"}, want: 1},
+		{name: "interleaved workflows", workflows: []string{"wf-b", "wf-a", "wf-b", "wf-c", "wf-a"}, want: 3},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			tasks := make([]*orchestrator_domain.Task, 0, len(testCase.workflows))
+			for index, workflowID := range testCase.workflows {
+				tasks = append(tasks, makeTask(fmt.Sprintf("t%d", index), workflowID))
+			}
+			assert.Equal(t, testCase.want, countWorkflows(tasks))
+		})
+	}
 }

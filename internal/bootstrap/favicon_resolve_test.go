@@ -356,3 +356,74 @@ func TestRuntimeModuleName_ReportsAResolverFailure(t *testing.T) {
 	assert.False(t, ok)
 	assert.Empty(t, name)
 }
+
+type stubModuleNameResolver struct {
+	resolver_domain.ResolverPort
+	moduleName string
+}
+
+func (r *stubModuleNameResolver) GetModuleName() string { return r.moduleName }
+
+func TestResolveFaviconSources(t *testing.T) {
+	testCases := []struct {
+		setup        func(c *Container)
+		name         string
+		expectedHref string
+		expectedSrc  string
+		favicons     []config.FaviconDefinition
+	}{
+		{
+			name: "no favicons",
+		},
+		{
+			name:         "favicons without src are left alone",
+			favicons:     []config.FaviconDefinition{{Href: "/favicon.ico"}},
+			expectedHref: "/favicon.ico",
+		},
+		{
+			name:     "resolver failure leaves src unresolved",
+			favicons: []config.FaviconDefinition{{Src: "@/assets/icon.png"}},
+			setup: func(c *Container) {
+				c.resolverOnce.Do(func() {})
+				c.resolverErr = errors.New("no module")
+			},
+			expectedSrc: "@/assets/icon.png",
+		},
+		{
+			name:     "resolver module name is used",
+			favicons: []config.FaviconDefinition{{Src: "@/assets/icon.png"}},
+			setup: func(c *Container) {
+				c.SetResolverOverride(&stubModuleNameResolver{moduleName: "example.com/site"})
+			},
+			expectedHref: "/_piko/assets/example.com/site/assets/icon.png",
+		},
+		{
+			name:     "module name override is the fallback",
+			favicons: []config.FaviconDefinition{{Src: "@/assets/icon.png"}},
+			setup: func(c *Container) {
+				c.SetResolverOverride(&stubModuleNameResolver{})
+				c.moduleNameOverride = "example.com/fallback"
+			},
+			expectedHref: "/_piko/assets/example.com/fallback/assets/icon.png",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := NewContainer()
+			c.websiteConfig.Favicons = tc.favicons
+			if tc.setup != nil {
+				tc.setup(c)
+			}
+
+			resolveFaviconSources(c)
+
+			if len(tc.favicons) == 0 {
+				assert.Empty(t, c.websiteConfig.Favicons)
+				return
+			}
+			assert.Equal(t, tc.expectedHref, c.websiteConfig.Favicons[0].Href)
+			assert.Equal(t, tc.expectedSrc, c.websiteConfig.Favicons[0].Src)
+		})
+	}
+}

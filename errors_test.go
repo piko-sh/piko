@@ -65,3 +65,23 @@ func TestIsDevelopmentMode_ReadsTheRequestContext(t *testing.T) {
 		})
 	}
 }
+
+func TestIsDevelopmentMode(t *testing.T) {
+	t.Parallel()
+
+	requestWithMode := func(developmentMode bool) *RequestData {
+		pctx := daemon_dto.AcquirePikoRequestCtx()
+		t.Cleanup(func() { daemon_dto.ReleasePikoRequestCtx(pctx) })
+		pctx.DevelopmentMode = developmentMode
+		request := templater_dto.NewRequestDataBuilder().
+			WithContext(daemon_dto.WithPikoRequestCtx(t.Context(), pctx)).
+			Build()
+		t.Cleanup(request.Release)
+		return request
+	}
+
+	assert.False(t, IsDevelopmentMode(nil), "a nil request is not in development mode")
+	assert.False(t, IsDevelopmentMode(collectionRequest(t, nil)), "a request without runtime mode information is not")
+	assert.False(t, IsDevelopmentMode(requestWithMode(false)))
+	assert.True(t, IsDevelopmentMode(requestWithMode(true)))
+}

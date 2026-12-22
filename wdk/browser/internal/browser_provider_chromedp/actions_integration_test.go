@@ -804,10 +804,7 @@ func TestEval(t *testing.T) {
 				t.Errorf("Eval(element) error = %v", err)
 			}
 
-			text, err := GetElementText(page.Ctx(), "#target")
-			if err != nil {
-				t.Fatalf("GetElementText() error = %v", err)
-			}
+			text := eventuallyElementText(t, page, "#target")
 			if text != "Modified" {
 				t.Errorf("text = %q, want %q", text, "Modified")
 			}
@@ -861,10 +858,7 @@ func TestExecuteStep_BasicActions(t *testing.T) {
 				t.Errorf("ExecuteStep(click) error = %v", err)
 			}
 
-			text, err := GetElementText(page.Ctx(), "#result")
-			if err != nil {
-				t.Fatalf("GetElementText() error = %v", err)
-			}
+			text := eventuallyElementText(t, page, "#result")
 			if text != "clicked" {
 				t.Errorf("result = %q, want %q", text, "clicked")
 			}
@@ -906,10 +900,7 @@ func TestExecuteStep_FillAction(t *testing.T) {
 			t.Errorf("ExecuteStep(fill) error = %v", err)
 		}
 
-		text, err := GetElementText(page.Ctx(), "#mirror")
-		if err != nil {
-			t.Fatalf("GetElementText() error = %v", err)
-		}
+		text := eventuallyElementText(t, page, "#mirror")
 		if text != "test input" {
 			t.Errorf("mirror = %q, want %q", text, "test input")
 		}
@@ -1822,10 +1813,7 @@ func TestSetFiles(t *testing.T) {
 			}
 
 			time.Sleep(100 * time.Millisecond)
-			text, err := GetElementText(page.Ctx(), "#file-name")
-			if err != nil {
-				t.Fatalf("GetElementText() error = %v", err)
-			}
+			text := eventuallyElementText(t, page, "#file-name")
 
 			if text == "" {
 				t.Error("expected file name to be displayed")
@@ -2098,10 +2086,7 @@ shadow.getElementById('shadow-target').addEventListener('shadow-event', function
 			}
 
 			time.Sleep(100 * time.Millisecond)
-			text, err := GetElementText(page.Ctx(), "#result")
-			if err != nil {
-				t.Fatalf("GetElementText() error = %v", err)
-			}
+			text := eventuallyElementText(t, page, "#result")
 			if text != `shadow:{"shadow":"value"}` {
 				t.Errorf("result = %q, want shadow event result", text)
 			}

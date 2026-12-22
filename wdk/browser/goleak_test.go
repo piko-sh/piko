@@ -19,11 +19,15 @@
 package browser
 
 import (
+	"os"
 	"testing"
 
 	"go.uber.org/goleak"
 )
 
 func TestMain(m *testing.M) {
-	goleak.VerifyTestMain(m)
+	if os.Getenv(fixtureServerEnv) != "" {
+		os.Exit(runFixtureServer())
+	}
+	goleak.VerifyTestMain(sharedHarnessMain{m: m})
 }

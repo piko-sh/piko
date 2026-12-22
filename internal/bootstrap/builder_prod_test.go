@@ -20,6 +20,9 @@ package bootstrap
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -119,4 +122,74 @@ func TestDaemon_ProductionSeedsCaptchaInitScripts(t *testing.T) {
 	artefact, err := registry.GetArtefact(t.Context(), "captcha/init-client-side.js")
 	require.NoError(t, err)
 	assert.NotNil(t, artefact)
+}
+
+func TestDaemon_ProductionModeAssemblesFromABuiltProject(t *testing.T) {
+	skipFullBuildInShortMode(t)
+
+	directory := writeBuildTestProject(t, map[string]string{"pages/index.pk": buildTestPage})
+	container, deps := newBuildTestContainer(t, directory)
+	require.NoError(t, BuildProject(t.Context(), GenerateModeManifest, container))
+
+	daemon, err := Daemon(t.Context(), runModeProd, container, deps)
+
+	require.NoError(t, err)
+	require.NotNil(t, daemon)
+	require.NoError(t, AwaitInitialTasks(t.Context(), container))
+	assert.True(t, container.daemonAssembled)
+	require.NotNil(t, container.seoProductionMode)
+	assert.True(t, *container.seoProductionMode)
+	assert.NotNil(t, container.GetEmailTemplateService())
+	assert.NotNil(t, container.GetPdfWriterService())
+	assert.DirExists(t, filepath.Join(directory, ".piko"))
+
+	recorder := httptest.NewRecorder()
+	daemon.GetHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/no-such-page", nil))
+	assert.Equal(t, http.StatusNotFound, recorder.Code)
+}
+
+func TestDaemon_ProductionModeNeedsAManifest(t *testing.T) {
+	directory := writeBuildTestProject(t, map[string]string{"pages/index.pk": buildTestPage})
+	container, deps := newBuildTestContainer(t, directory)
+
+	daemon, err := Daemon(t.Context(), runModeProd, container, deps)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "building production templater")
+	assert.Nil(t, daemon)
+	assert.False(t, container.daemonAssembled)
+}
+
+func TestDaemon_ProductionModeRejectsUnreadableTLSFiles(t *testing.T) {
+	skipFullBuildInShortMode(t)
+
+	directory := writeBuildTestProject(t, map[string]string{"pages/index.pk": buildTestPage})
+	container, deps := newBuildTestContainer(t, directory,
+		WithTLS(
+			WithTLSCertFile(filepath.Join(directory, "missing.crt")),
+			WithTLSKeyFile(filepath.Join(directory, "missing.key")),
+		),
+	)
+	require.NoError(t, BuildProject(t.Context(), GenerateModeManifest, container))
+
+	daemon, err := Daemon(t.Context(), runModeProd, container, deps)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "initialising server TLS")
+	assert.Nil(t, daemon)
+}
+
+func TestProdDaemonBuilder_NewDaemonConfigDrainDelay(t *testing.T) {
+	t.Parallel()
+
+	builder := &prodDaemonBuilder{c: NewContainer()}
+	assert.Equal(t, defaultShutdownDrainDelay, builder.newDaemonConfig().ShutdownDrainDelay)
+
+	configured := &prodDaemonBuilder{c: NewContainer()}
+	configured.c.serverConfig.HealthProbe.ShutdownDrainDelay = new(7)
+	assert.Equal(t, 7*time.Second, configured.newDaemonConfig().ShutdownDrainDelay)
+
+	disabled := &prodDaemonBuilder{c: NewContainer()}
+	disabled.c.serverConfig.HealthProbe.ShutdownDrainDelay = new(0)
+	assert.Zero(t, disabled.newDaemonConfig().ShutdownDrainDelay)
 }

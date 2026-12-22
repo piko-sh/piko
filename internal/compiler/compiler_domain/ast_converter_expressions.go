@@ -52,9 +52,28 @@ var (
 //
 // Takes expression (js_ast.Expr) which is the esbuild expression to convert.
 //
+// When source-map capture is on, the converted node is remembered as coming from the
+// original one. The check is an explicit call rather than a deferred closure, because
+// this runs for every expression of every compile and a web server never captures.
+//
 // Returns parsejs.IExpr which is the converted tdewolff expression.
 // Returns error when conversion of a nested expression fails.
 func (c *ASTConverter) convertExpression(expression js_ast.Expr) (parsejs.IExpr, error) {
+	result, err := c.convertExpressionNode(expression)
+	if c.capturingOrigins() {
+		c.rememberSource(result, expression.Data)
+	}
+	return result, err
+}
+
+// convertExpressionNode converts an expression without remembering its origin; see
+// convertExpression.
+//
+// Takes expression (js_ast.Expr) which is the esbuild expression to convert.
+//
+// Returns parsejs.IExpr which is the converted tdewolff expression.
+// Returns error when conversion of a nested expression fails.
+func (c *ASTConverter) convertExpressionNode(expression js_ast.Expr) (parsejs.IExpr, error) {
 	if expression.Data == nil {
 		return nil, nil
 	}

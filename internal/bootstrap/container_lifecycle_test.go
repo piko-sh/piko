@@ -156,3 +156,81 @@ func TestContainer_DiagnosticOutput_PrefersTheOverride(t *testing.T) {
 	c.coordinatorDiagnosticOutputOverride = override
 	assert.Same(t, override, c.diagnosticOutput())
 }
+
+func newLifecycleTestContainer(t *testing.T) *Container {
+	t.Helper()
+	c := newShutdownScopedContainer(t)
+	c.registryServiceOverride = &registry_domain.MockRegistryService{}
+	c.coordinatorServiceOverride = &coordinator_domain.MockCoordinatorService{}
+	c.resolverOverride = &resolver_domain.MockResolver{}
+	c.renderRegistryOverride = &stubRenderRegistryPort{}
+	c.rendererOverride = &stubRenderService{}
+	return c
+}
+
+func TestCreateLifecycleService_PropagatesDependencyFailures(t *testing.T) {
+	dependencyErr := errors.New("dependency unavailable")
+	testCases := []struct {
+		breakDependency func(c *Container)
+		name            string
+		wantErr         string
+	}{
+		{
+			name: "registry service",
+			breakDependency: func(c *Container) {
+				c.registryOnce.Do(func() {})
+				c.registryErr = dependencyErr
+			},
+			wantErr: "failed to get registry service for lifecycle",
+		},
+		{
+			name: "coordinator service",
+			breakDependency: func(c *Container) {
+				c.coordinatorOnce.Do(func() {})
+				c.coordinatorErr = dependencyErr
+			},
+			wantErr: "failed to get coordinator service for lifecycle",
+		},
+		{
+			name: "resolver",
+			breakDependency: func(c *Container) {
+				c.resolverOnce.Do(func() {})
+				c.resolverErr = dependencyErr
+			},
+			wantErr: "failed to get resolver for lifecycle",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newLifecycleTestContainer(t)
+			tc.breakDependency(c)
+
+			service, err := c.createLifecycleService(roleCompiledDev, &lifecycleServiceConfig{})
+
+			require.ErrorIs(t, err, dependencyErr)
+			require.ErrorContains(t, err, tc.wantErr)
+			assert.Nil(t, service)
+		})
+	}
+}
+
+func TestCreateLifecycleService_ToleratesMissingCaptcha(t *testing.T) {
+	c := newLifecycleTestContainer(t)
+	c.captchaOnce.Do(func() {})
+	c.captchaErr = errors.New("captcha unavailable")
+
+	service, err := c.createLifecycleService(roleCompiledDev, &lifecycleServiceConfig{})
+
+	require.NoError(t, err)
+	assert.NotNil(t, service)
+}
+
+func TestCreateLifecycleService_WiresDependencies(t *testing.T) {
+	c := newLifecycleTestContainer(t)
+
+	service, err := c.createLifecycleService(roleCompiledDev, &lifecycleServiceConfig{})
+
+	require.NoError(t, err)
+	assert.NotNil(t, service)
+}

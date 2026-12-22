@@ -46,18 +46,21 @@ func (d *stoppableDaemon) Stop(context.Context) error {
 
 func (*stoppableDaemon) GetHandler() http.Handler { return http.NotFoundHandler() }
 
+func (*stoppableDaemon) InProcessHandler(context.Context) http.Handler { return http.NotFoundHandler() }
+
 func TestStopPreviousDaemon_KeepsEverythingWhenTheDaemonFailsToStop(t *testing.T) {
 	t.Parallel()
 
 	stopErr := errors.New("server would not stop")
 	daemon := &stoppableDaemon{stopErr: stopErr}
 	hookCalls := 0
-	server := &SSRServer{daemon: daemon, PreBuildHook: func() { hookCalls++ }}
+	server := &SSRServer{PreBuildHook: func() { hookCalls++ }}
+	server.daemon.Store(newDaemonHandle(daemon))
 
 	err := server.stopPreviousDaemon(t.Context(), bootstrap.NewContainer())
 
 	require.ErrorIs(t, err, stopErr, "a failed stop aborts the rebuild")
-	assert.Same(t, daemon, server.daemon, "the daemon that may still run is not forgotten")
+	assert.Same(t, daemon, server.currentDaemon(), "the daemon that may still run is not forgotten")
 	assert.Zero(t, hookCalls, "nothing is reset while its services may be in use")
 }
 
@@ -66,12 +69,13 @@ func TestStopPreviousDaemon_ResetsAfterAStoppedDaemon(t *testing.T) {
 
 	daemon := &stoppableDaemon{}
 	hookCalls := 0
-	server := &SSRServer{daemon: daemon, PreBuildHook: func() { hookCalls++ }}
+	server := &SSRServer{PreBuildHook: func() { hookCalls++ }}
+	server.daemon.Store(newDaemonHandle(daemon))
 
 	require.NoError(t, server.stopPreviousDaemon(t.Context(), bootstrap.NewContainer()))
 
 	assert.Equal(t, 1, daemon.stops)
-	assert.Nil(t, server.daemon)
+	assert.Nil(t, server.currentDaemon())
 	assert.Equal(t, 1, hookCalls)
 }
 

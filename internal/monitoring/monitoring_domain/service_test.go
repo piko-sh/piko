@@ -359,6 +359,19 @@ func TestNewService_DefaultConfig(t *testing.T) {
 	assert.NotNil(t, service.resourceCollector)
 }
 
+func TestNewService_EmptyAddressDoesNotPanic(t *testing.T) {
+	t.Parallel()
+
+	factories := newTestFactories(&mockSpanProcessor{}, &mockMetricsCollectorAdapter{})
+
+	var service *Service
+	require.NotPanics(t, func() {
+		service = NewService(MonitoringDependencies{}, factories, WithServiceAddress(""))
+	})
+	require.NotNil(t, service)
+	assert.Empty(t, service.config.Address)
+}
+
 func TestNewService_WithOptions(t *testing.T) {
 	t.Parallel()
 

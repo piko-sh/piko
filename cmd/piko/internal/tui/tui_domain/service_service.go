@@ -77,6 +77,9 @@ type Service struct {
 	// rateLimiterInspectors backs the Telemetry -> Rate Limiter panel.
 	rateLimiterInspectors []RateLimiterInspector
 
+	// goscriptInspectors backs the Content -> GoScript panel.
+	goscriptInspectors []GoScriptInspector
+
 	// profilingInspectors backs the Runtime -> Profiling panel.
 	profilingInspectors []ProfilingInspector
 
@@ -118,6 +121,7 @@ func NewService(config *tui_dto.Config, providers *Providers) (*Service, error) 
 		providersInspectors:   providers.ProvidersInfo,
 		dlqInspectors:         providers.DLQ,
 		rateLimiterInspectors: providers.RateLimiter,
+		goscriptInspectors:    providers.GoScript,
 		profilingInspectors:   providers.Profiling,
 		customPanels:          providers.Panels,
 		refreshOrchestrator:   nil,
@@ -231,6 +235,9 @@ func (s *Service) registerProviders() {
 	for _, p := range s.rateLimiterInspectors {
 		s.registerNamedProvider(p.Name(), p.Close)
 	}
+	for _, p := range s.goscriptInspectors {
+		s.registerNamedProvider(p.Name(), p.Close)
+	}
 	for _, p := range s.profilingInspectors {
 		s.registerNamedProvider(p.Name(), p.Close)
 	}
@@ -285,6 +292,7 @@ func (s *Service) initialiseGroups() {
 			Registry:     byID["registry"],
 			Storage:      byID["storage"],
 			Orchestrator: byID["orchestrator"],
+			GoScript:     byID["goscript"],
 		}),
 		NewTelemetryGroup(TelemetryPanels{
 			Overview:    byID["telemetry-overview"],
@@ -356,6 +364,9 @@ func (s *Service) initialiseResourcePanels() {
 	}
 	if len(s.rateLimiterInspectors) > 0 {
 		s.model.AddPanel(NewRateLimiterPanel(s.rateLimiterInspectors[0], clk))
+	}
+	if len(s.goscriptInspectors) > 0 {
+		s.model.AddPanel(NewGoScriptPanel(s.goscriptInspectors[0], clk))
 	}
 	if len(s.profilingInspectors) > 0 {
 		s.model.AddPanel(NewProfilingPanel(s.profilingInspectors[0], clk))

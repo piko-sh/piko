@@ -171,6 +171,9 @@ type DAL struct {
 	// releases it.
 	pendingWaits []func() error
 
+	// purgeCursor is where the last purge of terminal tasks stopped looking; guarded by mu.
+	purgeCursor purgeCursor
+
 	// capacity limits task storage and pending receipt admission.
 	capacity int
 
@@ -673,15 +676,22 @@ func (d *DAL) RebuildIndexes(ctx context.Context) {
 	d.lockWrite()
 	defer d.unlockWrite(ctx)
 
-	d.processingIndex = newTimeIndex()
-	d.terminalIndex = newTimeIndex()
+	tasks := make([]*orchestrator_domain.Task, 0, d.tasks.EstimatedSize())
+	var sizes indexSizes
+	for _, task := range d.tasks.All() {
+		tasks = append(tasks, task)
+		sizes.count(task)
+	}
+
+	d.processingIndex = newTimeIndexSized(sizes.processing)
+	d.terminalIndex = newTimeIndexSized(sizes.terminal)
 	d.resolvedIndex = newTimeIndex()
-	d.scheduledIndex = newTimeIndex()
-	d.executeIndex = newTimeIndex()
-	d.workflowIndex = newWorkflowIndex()
-	d.dedupIndex = make(map[string]string)
+	d.scheduledIndex = newTimeIndexSized(sizes.scheduled)
+	d.executeIndex = newTimeIndexSized(sizes.executable)
+	d.workflowIndex = newWorkflowIndexSized(countWorkflows(tasks), len(tasks))
+	d.dedupIndex = make(map[string]string, sizes.deduplicated)
 	d.unsettledByTag = make(map[string]int64)
-	d.countedTag = make(map[string]string)
+	d.countedTag = make(map[string]string, sizes.unsettled)
 	d.nodesMu.Lock()
 	d.nodes = make(map[string]orchestrator_domain.NodeLease)
 	d.nodesMu.Unlock()
@@ -693,12 +703,12 @@ func (d *DAL) RebuildIndexes(ctx context.Context) {
 	d.receiptsByNode = provider_otter.NewTagIndex[string]()
 
 	_, repairLog := logger_domain.From(ctx, log)
-	for id, task := range d.tasks.All() {
+	for _, task := range tasks {
 		if task.Status == orchestrator_domain.StatusScheduled && task.ScheduledExecuteAt.IsZero() {
 			task = cloneTask(task)
 			task.ScheduledExecuteAt = task.ExecuteAt.UTC()
-			if err := d.tasks.Set(ctx, id, task); err != nil {
-				repairLog.Warn(ctx, "Failed to persist repaired schedule", logger_domain.Error(err), logger_domain.String("task_id", id))
+			if err := d.tasks.Set(ctx, task.ID, task); err != nil {
+				repairLog.Warn(ctx, "Failed to persist repaired schedule", logger_domain.Error(err), logger_domain.String("task_id", task.ID))
 			}
 		}
 		d.indexTaskLocked(task)
@@ -707,6 +717,54 @@ func (d *DAL) RebuildIndexes(ctx context.Context) {
 	_, rl := logger_domain.From(ctx, log)
 	rl.Internal(ctx, "Orchestrator indexes rebuilt from cache",
 		logger_domain.Int("task_count", d.tasks.EstimatedSize()))
+}
+
+// indexSizes counts how many tasks each index will hold, so a rebuild can size its maps
+// once instead of growing them task by task.
+type indexSizes struct {
+	// processing is the number of processing tasks.
+	processing int
+
+	// terminal is the number of completed and failed tasks.
+	terminal int
+
+	// scheduled is the number of scheduled tasks.
+	scheduled int
+
+	// executable is the number of pending and retrying tasks.
+	executable int
+
+	// deduplicated is the number of active tasks with a deduplication key.
+	deduplicated int
+
+	// unsettled is the number of active tasks counted towards their build tag.
+	unsettled int
+}
+
+// count adds a task to the sizes, following indexTaskLocked's rules. A task with an
+// unknown status is not counted, since the sizes are only a starting capacity.
+//
+// Takes task (*orchestrator_domain.Task) which is the task to count.
+func (s *indexSizes) count(task *orchestrator_domain.Task) {
+	switch task.Status {
+	case orchestrator_domain.StatusProcessing:
+		s.processing++
+	case orchestrator_domain.StatusScheduled:
+		s.scheduled++
+	case orchestrator_domain.StatusPending, orchestrator_domain.StatusRetrying:
+		s.executable++
+	case orchestrator_domain.StatusComplete, orchestrator_domain.StatusFailed:
+		s.terminal++
+		return
+	default:
+		return
+	}
+	if task.DeduplicationKey != "" {
+		s.deduplicated++
+	}
+	if !task.Background {
+		s.unsettled++
+	}
 }
 
 // createTasksLocked inserts a batch of tasks without acquiring the lock. Caller must hold
@@ -1346,6 +1404,7 @@ func NewOtterDAL(config Config, opts ...Option) (orchestrator_dal.OrchestratorDA
 		capacity:           0,
 		journal:            nil,
 		pendingWaits:       nil,
+		purgeCursor:        purgeCursor{},
 		degraded:           atomic.Pointer[error]{},
 		dangling:           nil,
 		danglingPending:    atomic.Bool{},
@@ -1555,4 +1614,24 @@ func isActiveStatus(status orchestrator_domain.TaskStatus) bool {
 		return true
 	}
 	return false
+}
+
+// countWorkflows returns how many distinct workflows the tasks belong to.
+//
+// It sorts tasks by workflow ID in place, so the count needs no extra memory.
+//
+// Takes tasks ([]*orchestrator_domain.Task) which holds the tasks to count.
+//
+// Returns int which is the number of distinct workflow IDs.
+func countWorkflows(tasks []*orchestrator_domain.Task) int {
+	slices.SortFunc(tasks, func(a, b *orchestrator_domain.Task) int {
+		return cmp.Compare(a.WorkflowID, b.WorkflowID)
+	})
+	count := 0
+	for index, task := range tasks {
+		if index == 0 || task.WorkflowID != tasks[index-1].WorkflowID {
+			count++
+		}
+	}
+	return count
 }

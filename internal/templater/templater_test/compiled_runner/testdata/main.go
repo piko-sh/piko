@@ -19,6 +19,8 @@ func main() {
 	}
 
 	server := piko.New(
+		// Keep rendering fixtures independent of the framework bundle digest.
+		piko.WithFrameworkURLs(piko.Stable),
 		piko.WithCSSReset(piko.WithCSSResetComplete()),
 	)
 

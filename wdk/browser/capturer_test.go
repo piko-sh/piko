@@ -19,38 +19,140 @@
 package browser
 
 import (
+	"bytes"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"piko.sh/piko/wdk/browser/internal/browser_provider_chromedp"
 )
 
-func TestParseScreenshotFormat(t *testing.T) {
-	testCases := map[string]browser_provider_chromedp.ScreenshotFormat{
-		"jpeg": browser_provider_chromedp.ScreenshotFormatJPEG,
-		"jpg":  browser_provider_chromedp.ScreenshotFormatJPEG,
-		"webp": browser_provider_chromedp.ScreenshotFormatWebP,
-		"png":  browser_provider_chromedp.ScreenshotFormatPNG,
-		"":     browser_provider_chromedp.ScreenshotFormatPNG,
-		"gif":  browser_provider_chromedp.ScreenshotFormatPNG,
+func TestCapturer_CapturesPages(t *testing.T) {
+	t.Parallel()
+
+	pageURL := sharedHarness(t).ServerURL() + "/index.html"
+	capturer, err := NewCapturer(fixtureCaptureOptions())
+	if err != nil {
+		t.Skipf("no browser available: %v", err)
 	}
-	for input, want := range testCases {
-		assert.Equal(t, want, parseScreenshotFormat(input), "format %q", input)
+	t.Cleanup(capturer.Close)
+
+	testCases := []struct {
+		configure  func(options *CaptureOptions)
+		name       string
+		signature  []byte
+		wantChunks bool
+	}{
+		{name: "jpeg", configure: func(*CaptureOptions) {}, signature: jpegSignature},
+		{name: "lossless png", signature: pngSignature, configure: func(options *CaptureOptions) {
+			options.ScreenshotFormat = "png"
+			options.ScreenshotQuality = 100
+		}},
+		{name: "lossy png", signature: pngSignature, configure: func(options *CaptureOptions) {
+			options.ScreenshotFormat = "png"
+			options.ScreenshotQuality = 80
+		}},
+		{name: "chunked webp", signature: webpSignature, wantChunks: true, configure: func(options *CaptureOptions) {
+			options.ScreenshotFormat = "webp"
+			options.ChunkScreenshots = true
+		}},
+		{name: "with shadow DOM", signature: jpegSignature, configure: func(options *CaptureOptions) {
+			options.IncludeShadowDOM = true
+		}},
 	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			options := fixtureCaptureOptions()
+			testCase.configure(&options)
+			capturer.opts = options
+
+			result, err := capturer.CaptureURL(pageURL)
+
+			require.NoError(t, err)
+			assert.Equal(t, pageURL, result.URL)
+			assert.Contains(t, result.HTML, "Hello fixture")
+			if testCase.wantChunks {
+				require.NotEmpty(t, result.Screenshots)
+				assert.True(t, bytes.HasPrefix(result.Screenshots[0].Data, testCase.signature))
+				assert.Nil(t, result.Screenshot)
+				return
+			}
+			assert.True(t, bytes.HasPrefix(result.Screenshot, testCase.signature))
+		})
+	}
+
+	t.Run("a page that cannot be reached", func(t *testing.T) {
+		capturer.opts = fixtureCaptureOptions()
+
+		_, err := capturer.CaptureURL("http://127.0.0.1:1/")
+
+		assert.ErrorContains(t, err, "navigating to http://127.0.0.1:1/")
+	})
+
+	t.Run("a closed capturer", func(t *testing.T) {
+		capturer.Close()
+
+		_, err := capturer.CaptureURL(pageURL)
+
+		assert.ErrorContains(t, err, "creating page")
+	})
 }
 
 func TestDefaultCaptureOptions(t *testing.T) {
 	options := DefaultCaptureOptions()
-	assert.True(t, options.Headless)
-	assert.Equal(t, "jpeg", options.ScreenshotFormat)
-	assert.Equal(t, defaultScreenshotQuality, options.ScreenshotQuality)
-	assert.Less(t, options.ScreenshotQuality, screenshotQualityLossless)
-	assert.Equal(t, 2*time.Second, options.NetworkIdleDuration)
-	assert.Positive(t, options.ViewportWidth)
-	assert.Positive(t, options.ViewportHeight)
-	assert.Positive(t, options.MaxScrollPasses)
-	assert.InDelta(t, 1.0, options.ScreenshotScale, 0)
-	assert.False(t, options.ChunkScreenshots)
-	assert.False(t, options.IncludeShadowDOM)
+
+	assert.Equal(t, CaptureOptions{
+		ScreenshotFormat:    "jpeg",
+		ScrollStepDelay:     500 * time.Millisecond,
+		NetworkIdleDuration: 2 * time.Second,
+		NetworkIdleTimeout:  10 * time.Second,
+		NavigationTimeout:   30 * time.Second,
+		ScreenshotScale:     1.0,
+		ViewportWidth:       1920,
+		ViewportHeight:      1080,
+		MaxScrollPasses:     3,
+		ScreenshotQuality:   90,
+		Headless:            true,
+		ChunkScreenshots:    false,
+		IncludeShadowDOM:    false,
+	}, options)
+}
+
+func TestParseScreenshotFormat(t *testing.T) {
+	testCases := []struct {
+		format string
+		want   browser_provider_chromedp.ScreenshotFormat
+	}{
+		{format: "jpeg", want: browser_provider_chromedp.ScreenshotFormatJPEG},
+		{format: "jpg", want: browser_provider_chromedp.ScreenshotFormatJPEG},
+		{format: "webp", want: browser_provider_chromedp.ScreenshotFormatWebP},
+		{format: "png", want: browser_provider_chromedp.ScreenshotFormatPNG},
+		{format: "", want: browser_provider_chromedp.ScreenshotFormatPNG},
+		{format: "gif", want: browser_provider_chromedp.ScreenshotFormatPNG},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.format, func(t *testing.T) {
+			assert.Equal(t, testCase.want, parseScreenshotFormat(testCase.format))
+		})
+	}
+}
+
+// fixtureCaptureOptions returns capture options with short waits, suited to the
+// small fixture pages.
+//
+// Returns CaptureOptions which captures a small viewport quickly.
+func fixtureCaptureOptions() CaptureOptions {
+	options := DefaultCaptureOptions()
+	options.ViewportWidth = 640
+	options.ViewportHeight = 480
+	options.ScrollStepDelay = 10 * time.Millisecond
+	options.NetworkIdleDuration = 50 * time.Millisecond
+	options.NetworkIdleTimeout = time.Second
+	options.NavigationTimeout = 10 * time.Second
+	options.MaxScrollPasses = 1
+	return options
 }

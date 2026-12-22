@@ -350,3 +350,284 @@ func TestWithMaxActionQueryArguments_RejectsANonPositiveLimit(t *testing.T) {
 		assert.Contains(t, err.Error(), "max action query arguments")
 	}
 }
+
+func TestOverrideOptions_SetServerConfigFields(t *testing.T) {
+	headers := config.SecurityHeadersConfig{XFrameOptions: new("SAMEORIGIN")}
+	cookies := config.CookieSecurityConfig{DefaultSameSite: new("Strict")}
+	rateLimit := config.RateLimitConfig{Enabled: new(true)}
+	sandbox := config.SandboxConfig{Enabled: new(false)}
+	reporting := config.ReportingConfig{Enabled: new(true)}
+	awsKMS := config.AWSKMSConfig{KeyID: new("aws-key")}
+	gcpKMS := config.GCPKMSConfig{ProjectID: new("gcp-project")}
+	otlp := config.OtlpConfig{Protocol: new("grpc")}
+	presign := config.StoragePresignConfig{Secret: new("presign-secret")}
+	loggerConfig := logger_dto.Config{Level: "debug"}
+
+	testCases := []struct {
+		option Option
+		check  func(t *testing.T, overrides *ServerConfig)
+		name   string
+	}{
+		{name: "public domain", option: WithPublicDomain("example.com"), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, "example.com", *o.Network.PublicDomain)
+		}},
+		{name: "force https", option: WithForceHTTPS(true), check: func(t *testing.T, o *ServerConfig) {
+			assert.True(t, *o.Network.ForceHTTPS)
+		}},
+		{name: "request timeout", option: WithRequestTimeout(90 * time.Second), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, 90, *o.Network.RequestTimeoutSeconds)
+		}},
+		{name: "max concurrent requests", option: WithMaxConcurrentRequests(64), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, 64, *o.Network.MaxConcurrentRequests)
+		}},
+		{name: "action max body bytes", option: WithActionMaxBodyBytes(2048), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, int64(2048), *o.Network.ActionMaxBodyBytes)
+		}},
+		{name: "max multipart form bytes", option: WithMaxMultipartFormBytes(4096), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, int64(4096), *o.Network.MaxMultipartFormBytes)
+		}},
+		{name: "default max sse duration", option: WithDefaultMaxSSEDuration(2 * time.Minute), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, 120, *o.Network.DefaultMaxSSEDurationSeconds)
+		}},
+		{name: "auto next port", option: WithAutoNextPort(true), check: func(t *testing.T, o *ServerConfig) {
+			assert.True(t, *o.Network.AutoNextPort)
+		}},
+		{name: "bind address", option: WithBindAddress("127.0.0.1"), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, "127.0.0.1", *o.Network.BindAddress)
+		}},
+		{name: "action compression", option: WithActionCompression(true), check: func(t *testing.T, o *ServerConfig) {
+			assert.True(t, *o.Network.ActionCompression)
+		}},
+		{name: "max parallel batch workers", option: WithMaxParallelBatchWorkers(8), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, 8, *o.Network.MaxParallelBatchWorkers)
+		}},
+		{name: "encryption key", option: WithEncryptionKey("secret-key"), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, "secret-key", *o.Security.EncryptionKey)
+		}},
+		{name: "data key cache ttl", option: WithDataKeyCacheTTL(time.Hour), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, time.Hour, *o.Security.DataKeyCacheTTL)
+		}},
+		{name: "data key cache max size", option: WithDataKeyCacheMaxSize(32), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, 32, *o.Security.DataKeyCacheMaxSize)
+		}},
+		{name: "security headers", option: WithSecurityHeaders(headers), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, headers, o.Security.Headers)
+		}},
+		{name: "cookie security", option: WithCookieSecurity(cookies), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, cookies, o.Security.Cookies)
+		}},
+		{name: "rate limit", option: WithRateLimit(rateLimit), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, rateLimit, o.Security.RateLimit)
+		}},
+		{name: "sandbox", option: WithSandbox(sandbox), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, sandbox, o.Security.Sandbox)
+		}},
+		{name: "reporting", option: WithReporting(reporting), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, reporting, o.Security.Reporting)
+		}},
+		{name: "aws kms", option: WithAWSKMS(awsKMS), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, awsKMS, o.Security.AWSKMS)
+		}},
+		{name: "gcp kms", option: WithGCPKMS(gcpKMS), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, gcpKMS, o.Security.GCPKMS)
+		}},
+		{name: "deprecated key ids", option: WithDeprecatedKeyIDs("old-1", "old-2"), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, []string{"old-1", "old-2"}, o.Security.DeprecatedKeyIDs)
+		}},
+		{name: "log level", option: WithLogLevel("warn"), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, "warn", o.Logger.Level)
+		}},
+		{name: "logger", option: WithLogger(loggerConfig), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, loggerConfig, o.Logger)
+		}},
+		{name: "database driver", option: WithDatabaseDriver("postgres"), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, "postgres", *o.Database.Driver)
+		}},
+		{name: "postgres url", option: WithPostgresURL("postgres://localhost/db"), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, "postgres://localhost/db", *o.Database.Postgres.URL)
+		}},
+		{name: "postgres max conns", option: WithPostgresMaxConns(20), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, int32(20), *o.Database.Postgres.MaxConns)
+		}},
+		{name: "postgres min conns", option: WithPostgresMinConns(2), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, int32(2), *o.Database.Postgres.MinConns)
+		}},
+		{name: "d1 api token", option: WithD1APIToken("token"), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, "token", *o.Database.D1.APIToken)
+		}},
+		{name: "d1 account id", option: WithD1AccountID("account"), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, "account", *o.Database.D1.AccountID)
+		}},
+		{name: "d1 database id", option: WithD1DatabaseID("database"), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, "database", *o.Database.D1.DatabaseID)
+		}},
+		{name: "otlp", option: WithOTLP(otlp), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, otlp, o.Otlp)
+		}},
+		{name: "otlp enabled", option: WithOTLPEnabled(true), check: func(t *testing.T, o *ServerConfig) {
+			assert.True(t, *o.Otlp.Enabled)
+		}},
+		{name: "otlp endpoint", option: WithOTLPEndpoint("collector:4317"), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, "collector:4317", *o.Otlp.Endpoint)
+		}},
+		{name: "otlp protocol", option: WithOTLPProtocol("grpc"), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, "grpc", *o.Otlp.Protocol)
+		}},
+		{name: "otlp trace sample rate", option: WithOTLPTraceSampleRate(0.25), check: func(t *testing.T, o *ServerConfig) {
+			assert.InDelta(t, 0.25, *o.Otlp.TraceSampleRate, 0)
+		}},
+		{name: "otlp headers", option: WithOTLPHeaders(map[string]string{"key": "value"}), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, map[string]string{"key": "value"}, o.Otlp.Headers)
+		}},
+		{name: "otlp insecure tls", option: WithOTLPInsecureTLS(true), check: func(t *testing.T, o *ServerConfig) {
+			assert.True(t, *o.Otlp.TLS.Insecure)
+		}},
+		{name: "health enabled", option: WithHealthEnabled(false), check: func(t *testing.T, o *ServerConfig) {
+			assert.False(t, *o.HealthProbe.Enabled)
+		}},
+		{name: "health bind address", option: WithHealthBindAddress("0.0.0.0"), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, "0.0.0.0", *o.HealthProbe.BindAddress)
+		}},
+		{name: "health metrics enabled", option: WithHealthMetricsEnabled(true), check: func(t *testing.T, o *ServerConfig) {
+			assert.True(t, *o.HealthProbe.MetricsEnabled)
+		}},
+		{name: "health metrics path", option: WithHealthMetricsPath("/m"), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, "/m", *o.HealthProbe.MetricsPath)
+		}},
+		{name: "health live path", option: WithHealthLivePath("/l"), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, "/l", *o.HealthProbe.LivePath)
+		}},
+		{name: "health ready path", option: WithHealthReadyPath("/r"), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, "/r", *o.HealthProbe.ReadyPath)
+		}},
+		{name: "health check timeout", option: WithHealthCheckTimeout(7 * time.Second), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, 7, *o.HealthProbe.CheckTimeoutSeconds)
+		}},
+		{name: "health auto next port", option: WithHealthAutoNextPort(true), check: func(t *testing.T, o *ServerConfig) {
+			assert.True(t, *o.HealthProbe.AutoNextPort)
+		}},
+		{name: "health probe port", option: WithHealthProbePort(9090), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, "9090", *o.HealthProbe.Port)
+		}},
+		{name: "base dir", option: WithBaseDir("/srv/app"), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, "/srv/app", *o.Paths.BaseDir)
+		}},
+		{name: "components source dir", option: WithComponentsSourceDir("c"), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, "c", *o.Paths.ComponentsSourceDir)
+		}},
+		{name: "pages source dir", option: WithPagesSourceDir("p"), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, "p", *o.Paths.PagesSourceDir)
+		}},
+		{name: "partials source dir", option: WithPartialsSourceDir("pa"), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, "pa", *o.Paths.PartialsSourceDir)
+		}},
+		{name: "emails source dir", option: WithEmailsSourceDir("e"), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, "e", *o.Paths.EmailsSourceDir)
+		}},
+		{name: "pdfs source dir", option: WithPdfsSourceDir("pdf"), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, "pdf", *o.Paths.PdfsSourceDir)
+		}},
+		{name: "e2e source dir", option: WithE2ESourceDir("e2e"), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, "e2e", *o.Paths.E2ESourceDir)
+		}},
+		{name: "assets source dir", option: WithAssetsSourceDir("a"), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, "a", *o.Paths.AssetsSourceDir)
+		}},
+		{name: "i18n source dir", option: WithI18nSourceDir("i"), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, "i", *o.Paths.I18nSourceDir)
+		}},
+		{name: "base serve path", option: WithBaseServePath("/base"), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, "/base", *o.Paths.BaseServePath)
+		}},
+		{name: "partial serve path", option: WithPartialServePath("/partial"), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, "/partial", *o.Paths.PartialServePath)
+		}},
+		{name: "action serve path", option: WithActionServePath("/action"), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, "/action", *o.Paths.ActionServePath)
+		}},
+		{name: "lib serve path", option: WithLibServePath("/lib"), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, "/lib", *o.Paths.LibServePath)
+		}},
+		{name: "dist serve path", option: WithDistServePath("/dist"), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, "/dist", *o.Paths.DistServePath)
+		}},
+		{name: "artefact serve path", option: WithArtefactServePath("/artefact"), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, "/artefact", *o.Paths.ArtefactServePath)
+		}},
+		{name: "default serve mode", option: WithDefaultServeMode("render"), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, "render", *o.Build.DefaultServeMode)
+		}},
+		{name: "storage presign", option: WithStoragePresign(presign), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, presign, o.Storage.Presign)
+		}},
+		{name: "storage presign secret", option: WithStoragePresignSecret("s"), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, "s", *o.Storage.Presign.Secret)
+		}},
+		{name: "storage presign default expiry", option: WithStoragePresignDefaultExpiry(time.Minute), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, time.Minute, *o.Storage.Presign.DefaultExpiry)
+		}},
+		{name: "storage presign max expiry", option: WithStoragePresignMaxExpiry(time.Hour), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, time.Hour, *o.Storage.Presign.MaxExpiry)
+		}},
+		{name: "storage presign default max size", option: WithStoragePresignDefaultMaxSize(100), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, int64(100), *o.Storage.Presign.DefaultMaxSize)
+		}},
+		{name: "storage presign max max size", option: WithStoragePresignMaxMaxSize(200), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, int64(200), *o.Storage.Presign.MaxMaxSize)
+		}},
+		{name: "storage presign rate limit", option: WithStoragePresignRateLimit(30), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, 30, *o.Storage.Presign.RateLimitPerMinute)
+		}},
+		{name: "i18n default locale", option: WithI18nDefaultLocale("en-GB"), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, "en-GB", *o.I18nDefaultLocale)
+		}},
+		{name: "css import max depth", option: WithCSSImportMaxDepth(5), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, 5, *o.Build.CSSImportMaxDepth)
+		}},
+		{name: "css import max bytes", option: WithCSSImportMaxBytes(1024), check: func(t *testing.T, o *ServerConfig) {
+			assert.Equal(t, 1024, *o.Build.CSSImportMaxBytes)
+		}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &Container{}
+
+			tc.option(c)
+
+			require.NotNil(t, c.configServerOverrides)
+			tc.check(t, c.configServerOverrides)
+		})
+	}
+}
+
+func TestOverrideOptions_AccumulateOnOneServerConfig(t *testing.T) {
+	c := NewContainer(WithBindAddress("127.0.0.1"), WithLogLevel("error"))
+
+	require.NotNil(t, c.configServerOverrides)
+	assert.Equal(t, "127.0.0.1", *c.configServerOverrides.Network.BindAddress)
+	assert.Equal(t, "error", c.configServerOverrides.Logger.Level)
+}
+
+func TestWithCaptcha_SetsTheSecretAndOnlyPositiveThreshold(t *testing.T) {
+	testCases := []struct {
+		expectedThreshold *float64
+		name              string
+		options           CaptchaOptions
+	}{
+		{name: "positive threshold", options: CaptchaOptions{SecretKey: "secret", ScoreThreshold: 0.5}, expectedThreshold: new(0.5)},
+		{name: "zero threshold keeps provider default", options: CaptchaOptions{SecretKey: "secret"}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &Container{}
+
+			WithCaptcha(tc.options)(c)
+
+			security := c.configServerOverrides.Security
+			assert.Equal(t, "secret", *security.CaptchaSecretKey)
+			assert.Equal(t, tc.expectedThreshold, security.CaptchaScoreThreshold)
+		})
+	}
+}

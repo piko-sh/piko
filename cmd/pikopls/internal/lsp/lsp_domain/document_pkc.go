@@ -197,6 +197,10 @@ func extractPKCScriptMetadata(filename string, sfc *sfcparser.ParseResult, meta 
 		meta.ComponentName = strings.TrimSuffix(base, filepath.Ext(base))
 	}
 
+	if goScriptMetadata(clientScript, meta) {
+		return
+	}
+
 	typeAssertions := compiler_domain.ExtractTypeAssertions(clientScript.Content)
 
 	parseLog := logger.NewDeferLog(logger.DeferLogAll, nil)

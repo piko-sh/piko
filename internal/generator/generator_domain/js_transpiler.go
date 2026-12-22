@@ -22,13 +22,18 @@ import (
 	"context"
 	"fmt"
 
+	"piko.sh/json"
+	"piko.sh/piko/internal/buildcapture"
 	esbuildast "piko.sh/piko/internal/esbuild/ast"
 	"piko.sh/piko/internal/esbuild/config"
 	"piko.sh/piko/internal/esbuild/js_parser"
 	"piko.sh/piko/internal/esbuild/js_printer"
 	"piko.sh/piko/internal/esbuild/logger"
 	"piko.sh/piko/internal/esbuild/renamer"
+	"piko.sh/piko/internal/esbuild/sourcemap"
 	"piko.sh/piko/internal/jsimport"
+	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/sourcemapenc"
 )
 
 // TranspileOptions configures the TypeScript to JavaScript transpilation.
@@ -48,6 +53,14 @@ type TranspileOptions struct {
 type TranspileResult struct {
 	// Code contains the transpiled JavaScript output.
 	Code string
+
+	// SourceMap describes these exact bytes, using original TypeScript positions. It is
+	// set only when source-map capture is on for the transpile.
+	SourceMap string
+
+	// AOTTypes is the script's type sidecar for a native build. It is set only when
+	// source-map capture is on and the script has a typed function or a record type.
+	AOTTypes string
 }
 
 // JSTranspiler transpiles TypeScript to JavaScript using esbuild's parser and printer. It
@@ -64,13 +77,15 @@ func NewJSTranspiler() *JSTranspiler {
 // Transpile converts TypeScript source code to JavaScript.
 //
 // It parses the TypeScript, removes type annotations, and outputs clean JavaScript.
+// When source-map capture is on for ctx it also builds the source map and the type
+// sidecar of the output.
 //
 // Takes source (string) which is the TypeScript source code to convert.
 // Takes opts (TranspileOptions) which controls the transpilation behaviour.
 //
 // Returns *TranspileResult which contains the generated JavaScript code.
 // Returns error when parsing the TypeScript source fails.
-func (*JSTranspiler) Transpile(_ context.Context, source string, opts TranspileOptions) (*TranspileResult, error) {
+func (*JSTranspiler) Transpile(ctx context.Context, source string, opts TranspileOptions) (*TranspileResult, error) {
 	if source == "" {
 		return &TranspileResult{}, nil
 	}
@@ -104,17 +119,84 @@ func (*JSTranspiler) Transpile(_ context.Context, source string, opts TranspileO
 
 	r := renamer.NewNoOpRenamer(symbols)
 
+	recorder := buildcapture.RecorderFrom(ctx)
 	printerOpts := js_printer.Options{
 		MinifyWhitespace: opts.Minify,
 		MinifySyntax:     opts.Minify,
 		OutputFormat:     config.FormatESModule,
 	}
+	// The functions are read before printing, since the printer changes the tree.
+	var types buildcapture.ScriptTypes
+	if recorder != nil {
+		printerOpts.AddSourceMappings = true
+		printerOpts.SourceMap = config.SourceMapExternalWithoutComment
+		printerOpts.LineOffsetTables = sourcemap.GenerateLineOffsetTables(source, tree.ApproximateLineCount)
+		types = recorder.ScriptTypes(source, &tree)
+	}
 
 	result := js_printer.Print(tree, symbols, r, printerOpts)
+	out := &TranspileResult{Code: string(result.JS), SourceMap: "", AOTTypes: ""}
+	if recorder == nil {
+		return out, nil
+	}
 
-	return &TranspileResult{
-		Code: string(result.JS),
-	}, nil
+	if err := addCaptureOutputs(ctx, out, opts.Filename, source, types, result.SourceMapChunk); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// addCaptureOutputs sets the source map and the type sidecar of a transpile. A
+// sidecar whose mappings cannot be read is left out with a warning, since it only
+// carries hints.
+//
+// Takes out (*TranspileResult) which receives the outputs.
+// Takes filename (string) which is the original source path.
+// Takes source (string) which is the original TypeScript.
+// Takes types (buildcapture.ScriptTypes) which places the script's type hints.
+// Takes chunk (sourcemap.Chunk) which holds the printer's mappings and names.
+//
+// Returns error when the source map cannot be encoded.
+func addCaptureOutputs(ctx context.Context, out *TranspileResult, filename, source string, types buildcapture.ScriptTypes, chunk sourcemap.Chunk) error {
+	sourceMap, err := encodeSourceMap(filename, source, chunk)
+	if err != nil {
+		return err
+	}
+	out.SourceMap = sourceMap
+	sidecar, err := types(chunk.Buffer.Data)
+	if err != nil {
+		_, l := logger_domain.From(ctx, log)
+		l.Warn(ctx, "The type sidecar was left out because the printer's mappings could not be read",
+			logger_domain.String("filename", filename), logger_domain.Error(err))
+		return nil
+	}
+	out.AOTTypes = sidecar
+	return nil
+}
+
+// encodeSourceMap encodes the printer's mappings as a source map that holds the
+// original TypeScript.
+//
+// Takes filename (string) which is the original source path.
+// Takes source (string) which is the original TypeScript.
+// Takes chunk (sourcemap.Chunk) which holds the printer's mappings and names.
+//
+// Returns string which is the encoded map.
+// Returns error when a name or the map cannot be encoded.
+func encodeSourceMap(filename, source string, chunk sourcemap.Chunk) (string, error) {
+	document := sourcemapenc.NewDocument(filename, source)
+	document.Mappings = string(chunk.Buffer.Data)
+	document.Names = make([]string, len(chunk.QuotedNames))
+	for index, quoted := range chunk.QuotedNames {
+		if err := json.Unmarshal(quoted, &document.Names[index]); err != nil {
+			return "", fmt.Errorf("decoding source map name %d: %w", index, err)
+		}
+	}
+	encoded, err := json.MarshalString(document)
+	if err != nil {
+		return "", fmt.Errorf("encoding source map: %w", err)
+	}
+	return encoded, nil
 }
 
 // parserOptions creates parser settings for TypeScript files.

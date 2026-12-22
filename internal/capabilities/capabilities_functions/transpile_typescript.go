@@ -26,6 +26,7 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
+	"piko.sh/piko/internal/buildcapture"
 	"piko.sh/piko/internal/capabilities/capabilities_domain"
 	"piko.sh/piko/internal/generator/generator_domain"
 	"piko.sh/piko/internal/logger/logger_domain"
@@ -78,6 +79,19 @@ func TranspileTypeScript() capabilities_domain.CapabilityFunc {
 			return nil, capabilities_domain.NewFatalError(
 				fmt.Errorf("transpiling typescript file %q: %w", sourcePath, err),
 			)
+		}
+
+		// The script is stored by its content, so its type sidecar is stored under the
+		// SHA-256 of the script.
+		if recorder := buildcapture.RecorderFrom(ctx); recorder != nil {
+			if err := recorder.Types(ctx, result.Code, result.AOTTypes); err != nil {
+				l.ReportError(ctx, span, err, "Writing the type sidecar failed")
+				return nil, fmt.Errorf("writing the type sidecar of %q: %w", sourcePath, err)
+			}
+			if err := recorder.SourceMap(ctx, result.Code, result.SourceMap); err != nil {
+				l.ReportError(ctx, span, err, "Preserving the source map failed")
+				return nil, fmt.Errorf("preserving the source map of %q: %w", sourcePath, err)
+			}
 		}
 
 		span.SetAttributes(attribute.Int("outputSize", len(result.Code)))

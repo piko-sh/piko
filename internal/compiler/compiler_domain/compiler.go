@@ -36,6 +36,8 @@ import (
 	"golang.org/x/text/language"
 	"piko.sh/piko/internal/assetpath"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/buildcapture"
+	"piko.sh/piko/internal/clientscript"
 	"piko.sh/piko/internal/compiler/compiler_dto"
 	"piko.sh/piko/internal/daemon/daemon_frontend"
 	"piko.sh/piko/internal/esbuild/ast"
@@ -71,6 +73,10 @@ type sfcCompiler struct {
 	// artefactServePath is the URL path prefix assets are served under; empty means
 	// assetpath.DefaultServePath.
 	artefactServePath string
+
+	// clientScripts compiles client scripts that are not TypeScript or JavaScript; nil
+	// means clientscript.Default().
+	clientScripts *clientscript.Registry
 }
 
 // SFCCompilerOption configures optional behaviour of the compiler NewSFCCompiler creates.
@@ -116,13 +122,19 @@ var (
 // Returns *compiler_dto.CompiledArtefact which contains the compiled output.
 // Returns error when compilation fails.
 func (c *sfcCompiler) CompileSFC(ctx context.Context, sourceID string, rawSFC []byte) (*compiler_dto.CompiledArtefact, error) {
-	return compileSFC(ctx, sourceID, rawSFC, c.moduleName, c.cssPreProcessor, c.artefactServePath)
+	return compileSFCWith(ctx, sourceID, rawSFC, c.moduleName, c.cssPreProcessor, c.artefactServePath, c.clientScripts)
 }
 
 // sfcCompilationContext holds the state needed during SFC compilation.
 type sfcCompilationContext struct {
 	// registry holds the component registry for tracking dependencies.
 	registry *RegistryContext
+
+	// clientScripts compiles a client script that is not TypeScript or JavaScript.
+	clientScripts *clientscript.Registry
+
+	// clientProduct describes the compiled product of a non-TypeScript client script.
+	clientProduct *clientscript.Product
 
 	// moduleName is the Go module name from go.mod, such as a GitHub-hosted module path.
 	moduleName string
@@ -151,6 +163,13 @@ type sfcCompilationContext struct {
 
 	// scriptCode is the raw JavaScript or TypeScript source from the SFC.
 	scriptCode string
+
+	// rawSource is the whole component file, which a source map refers to.
+	rawSource string
+
+	// generatedSourceMap is the source map of the printed script, or "" when
+	// source-map capture is off.
+	generatedSourceMap string
 
 	// className is the CSS class name derived from the tag name.
 	className string
@@ -425,6 +444,10 @@ func (cc *sfcCompilationContext) parseJavaScript(ctx context.Context) error {
 	if cc.jsAST == nil {
 		cc.jsAST = &js_ast.AST{}
 	}
+	if cc.registry != nil && buildcapture.Enabled(ctx) {
+		cc.registry.sourceOrigins = collectSourceOrigins(cc.jsAST)
+		cc.registry.printedOrigins = make(map[any]int)
+	}
 	ensurePPElementClass(ctx, cc.jsAST, cc.className)
 	return nil
 }
@@ -633,7 +656,7 @@ func (cc *sfcCompilationContext) addCustomElementsDefine(ctx context.Context) {
 // Returns error when the script cannot be printed as JavaScript, so a component whose
 // script failed to compile never ships.
 func (cc *sfcCompilationContext) buildArtefact(ctx context.Context) (*compiler_dto.CompiledArtefact, error) {
-	body, err := printAST(ctx, cc.jsAST, cc.reactiveTransformResult.InstanceProperties, cc.registry)
+	body, err := printASTWithMap(ctx, cc.jsAST, cc.reactiveTransformResult.InstanceProperties, cc.registry, cc)
 	if err != nil {
 		return nil, fmt.Errorf("compiling the script of component %s to JavaScript: %w", cc.className, err)
 	}
@@ -646,18 +669,91 @@ func (cc *sfcCompilationContext) buildArtefact(ctx context.Context) (*compiler_d
 	builder.WriteString(body)
 
 	mainJSFileName := fmt.Sprintf("%s.js", cc.tagName)
+	files := map[string]string{
+		mainJSFileName: builder.String(),
+	}
+	if cc.generatedSourceMap != "" {
+		files[mainJSFileName+".map"] = cc.generatedSourceMap
+	}
+	// The type sidecar of a native build. The component is printed with no source
+	// mappings, so its typed functions are placed by name.
+	if recorder := buildcapture.RecorderFrom(ctx); recorder != nil {
+		if sidecar := recorder.ComponentTypes(cc.scriptCode, files[mainJSFileName]); sidecar != "" {
+			files[mainJSFileName+buildcapture.TypesSuffix] = sidecar
+		}
+	}
 
 	return &compiler_dto.CompiledArtefact{
 		TagName:          cc.tagName,
 		ScaffoldHTML:     cc.scaffoldHTML,
 		BaseJSPath:       mainJSFileName,
 		SourceIdentifier: cc.sourceFilename,
-		Files: map[string]string{
-			mainJSFileName: builder.String(),
-		},
-		JSDependencies: cc.jsDependencies,
-		Diagnostics:    cc.diagnostics,
+		Files:            files,
+		JSDependencies:   cc.jsDependencies,
+		Diagnostics:      cc.diagnostics,
+
+		ClientScriptProduct: cc.clientProduct,
 	}, nil
+}
+
+// hasForeignClientScript reports cheaply whether a component may hold a client script
+// that is not TypeScript or JavaScript, so the compile keeps the whole file for its
+// positions.
+func hasForeignClientScript(rawSFC []byte) bool {
+	return strings.Contains(string(rawSFC), "lang=\"gs\"") || strings.Contains(string(rawSFC), "lang='gs'") ||
+		strings.Contains(string(rawSFC), sfcparser.MimeGS)
+}
+
+// lowerClientScript compiles a client script written in a language other than
+// TypeScript or JavaScript, such as lang="gs", to the TypeScript module the rest of the
+// pipeline compiles. Its diagnostics join the artefact's, positioned in the component
+// file; with an error the script is left empty and the artefact fails.
+//
+// Returns error when the language's compiler itself fails.
+func (cc *sfcCompilationContext) lowerClientScript(ctx context.Context) error {
+	script, ok := cc.sfcParseResult.ClientScript()
+	if !ok {
+		return nil
+	}
+	lang := script.ClientLang()
+	if lang == sfcparser.LangTS || lang == sfcparser.LangJS {
+		return nil
+	}
+	request := &clientscript.Request{
+		Attributes: script.Attributes, SourcePath: cc.sourceFilename, HostText: cc.rawSource,
+		Content: script.Content, TagName: cc.tagName, ContentLocation: script.ContentLocation,
+		Kind: clientscript.KindComponent,
+	}
+	result, err := cc.clientScripts.Compile(ctx, request)
+	if err != nil {
+		return fmt.Errorf("compiling the lang=%q script of %s: %w", lang, cc.tagName, err)
+	}
+	for _, diagnostic := range result.Diagnostics {
+		code := diagnostic.Code
+		message := diagnostic.Message
+		if code != "" {
+			message = code + ": " + message
+		}
+		cc.diagnostics = append(cc.diagnostics, compiler_dto.CompilationDiagnostic{
+			Severity: diagnostic.Severity, Message: message, SourceIdentifier: cc.sourceFilename,
+			Code: code, Line: diagnostic.Line, Column: diagnostic.Column,
+		})
+	}
+	cc.clientProduct = result.Product
+	cc.scriptCode = ""
+	if !result.HasErrors() {
+		cc.scriptCode = result.Script
+	}
+	cc.scriptLocation = script.ContentLocation
+	return nil
+}
+
+// WithSFCClientScripts sets the client-script registry the compiler uses in place of
+// clientscript.Default().
+func WithSFCClientScripts(registry *clientscript.Registry) SFCCompilerOption {
+	return func(c *sfcCompiler) {
+		c.clientScripts = registry
+	}
 }
 
 // WithSFCArtefactServePath sets the URL path prefix assets are served under, so asset
@@ -762,6 +858,20 @@ func compileSFC(
 	cssPreProcessor CSSPreProcessorPort,
 	artefactServePath string,
 ) (*compiler_dto.CompiledArtefact, error) {
+	return compileSFCWith(ctx, sourceID, rawSFC, moduleName, cssPreProcessor, artefactServePath, nil)
+}
+
+// compileSFCWith is compileSFC with the client-script registry to use; nil selects
+// clientscript.Default().
+func compileSFCWith(
+	ctx context.Context,
+	sourceID string,
+	rawSFC []byte,
+	moduleName string,
+	cssPreProcessor CSSPreProcessorPort,
+	artefactServePath string,
+	clientScripts *clientscript.Registry,
+) (*compiler_dto.CompiledArtefact, error) {
 	ctx, l := logger_domain.From(ctx, log)
 	ctx, span, l := l.Span(ctx, "compileSFC",
 		logger_domain.Int("rawSFCSize", len(rawSFC)),
@@ -778,6 +888,12 @@ func compileSFC(
 	cc.artefactServePath = cmp.Or(artefactServePath, assetpath.DefaultServePath)
 	cc.cssPreProcessor = cssPreProcessor
 	cc.sourceFilename = sourceID
+	cc.clientScripts = cmp.Or(clientScripts, clientscript.Default())
+	// Only a capturing compile maps back to the whole file, so only it pays for the copy.
+	// A client script in another language reports positions in the whole file too.
+	if buildcapture.Enabled(ctx) || hasForeignClientScript(rawSFC) {
+		cc.rawSource = string(rawSFC)
+	}
 
 	ccCtx := logger_domain.WithLogger(ctx, l)
 
@@ -826,6 +942,11 @@ func (cc *sfcCompilationContext) runCompilationStages(ctx context.Context, span 
 	ctx, err := cc.setupNamingAndContext(ctx, span)
 	if err != nil {
 		l.ReportError(ctx, span, err, "naming validation failed")
+		return ctx, err
+	}
+
+	if err := cc.lowerClientScript(ctx); err != nil {
+		l.ReportError(ctx, span, err, "client script compilation failed")
 		return ctx, err
 	}
 
@@ -1385,6 +1506,21 @@ func mergeImportRecords(tree *js_ast.AST, statementAST *js_ast.AST, statement *j
 // nil.
 // Returns error when the AST cannot be converted for printing.
 func printAST(ctx context.Context, tree *js_ast.AST, instanceProps []string, registry *RegistryContext) (string, error) {
+	return printASTWithMap(ctx, tree, instanceProps, registry, nil)
+}
+
+// printASTWithMap converts and prints an esbuild AST and, when component is set and
+// source-map capture is on, records the component's source map on it.
+//
+// Takes tree (*js_ast.AST) which is the AST to print.
+// Takes instanceProps ([]string) which lists the instance properties to rewrite.
+// Takes registry (*RegistryContext) which provides the context for conversion.
+// Takes component (*sfcCompilationContext) which receives the source map, or nil.
+//
+// Returns string which is the generated JavaScript source code, or empty when tree is
+// nil.
+// Returns error when the AST cannot be converted for printing.
+func printASTWithMap(ctx context.Context, tree *js_ast.AST, instanceProps []string, registry *RegistryContext, component *sfcCompilationContext) (string, error) {
 	_, l := logger_domain.From(ctx, log)
 	if tree == nil {
 		return "", nil
@@ -1406,6 +1542,9 @@ func printAST(ctx context.Context, tree *js_ast.AST, instanceProps []string, reg
 	printed, err := printTdewolffAST(tdewolffAST)
 	if err != nil {
 		return "", fmt.Errorf("printing converted AST: %w", err)
+	}
+	if component != nil {
+		component.generatedSourceMap = componentSourceMap(tdewolffAST, printed, component)
 	}
 	return printed, nil
 }
@@ -1578,7 +1717,11 @@ func collectUsedIdentifiers(tree *js_ast.AST, bodyStmts []js_ast.Stmt, registry 
 		ImportRecords: tree.ImportRecords,
 		Parts:         []js_ast.Part{{Stmts: bodyStmts}},
 	}
-	tdewolffAST, err := ConvertEsbuildToTdewolff(scanTree, registry)
+	var tdewolffAST *parsejs.AST
+	var err error
+	registry.withoutOriginCapture(func() {
+		tdewolffAST, err = ConvertEsbuildToTdewolff(scanTree, registry)
+	})
 	if err != nil {
 		return nil, false
 	}

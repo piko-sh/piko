@@ -34,6 +34,11 @@ const (
 	// tags.
 	CodegenCustomTagsDeclName = "customTags"
 
+	// CodegenDeferredComponentsDeclName is the package-level map of the custom element tags a
+	// component loads on demand (piko:load) to their load policy. It is declared only when
+	// the template defers a tag.
+	CodegenDeferredComponentsDeclName = "_pikoDeferredComponents"
+
 	// CodegenDirectBodyDeclName is the html target's package-level body function.
 	CodegenDirectBodyDeclName = "pikoDirectBody"
 

@@ -522,7 +522,7 @@ func WithConfigResolvers(resolvers ...ConfigResolver) Option {
 // ready (readiness returns 503) before shutting down the HTTP server. This gives load
 // balancers time to deregister the instance during rolling deploys.
 //
-// Default: 0s in dev mode, 3s in production.
+// Default: 0s in dev mode and for a server brought up with Start, 3s in production.
 //
 // Takes delay (time.Duration) which specifies how long to wait.
 //
@@ -4274,6 +4274,19 @@ func WithI18nDefaultLocale(locale string) Option {
 func WithSRI(enabled bool) Option {
 	return bootstrap.WithSRI(enabled)
 }
+
+// FrameworkURLMode selects how pages refer to framework modules.
+type FrameworkURLMode = daemon_frontend.FrameworkURLMode
+
+const (
+	// ContentAddressed emits immutable framework URLs and an import map. It is the default.
+	ContentAddressed = daemon_frontend.ContentAddressed
+	// Stable emits stable module URLs for runtimes without import maps.
+	Stable = daemon_frontend.Stable
+)
+
+// WithFrameworkURLs selects how full pages refer to framework modules.
+func WithFrameworkURLs(mode FrameworkURLMode) Option { return bootstrap.WithFrameworkURLs(mode) }
 
 // WithOptimisationKinds selects which component kinds use a compiler pass.
 //

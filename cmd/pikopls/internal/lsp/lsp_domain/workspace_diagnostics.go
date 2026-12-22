@@ -60,7 +60,7 @@ func (w *workspace) submitAffectedDiagnostics(
 		render := func(ctx context.Context) []protocol.Diagnostic {
 			return mergeDiagnostics(
 				convertDiagnosticsToLSP(ctx, snapshot.Diagnostics.For(absPath), absPath),
-				doc.getPKCDiagnostics(),
+				append(doc.getPKCDiagnostics(), w.goScriptDiagnostics(ctx, doc)...),
 				w.goplsDiagnosticsFor(affectedURI),
 			)
 		}
@@ -114,7 +114,7 @@ func (w *workspace) documentDiagnostics(uri protocol.DocumentURI, document *docu
 			}
 			goplsDiagnostics = w.goplsDiagnosticsFor(uri)
 		}
-		return mergeDiagnostics(analysisDiagnostics, document.getPKCDiagnostics(), goplsDiagnostics)
+		return mergeDiagnostics(analysisDiagnostics, append(document.getPKCDiagnostics(), w.goScriptDiagnostics(ctx, document)...), goplsDiagnostics)
 	}
 }
 

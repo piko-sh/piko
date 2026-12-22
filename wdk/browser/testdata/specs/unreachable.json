@@ -1,0 +1,5 @@
+{
+  "description": "Starts on a URL the browser cannot open",
+  "requestURL": ":0/index.html",
+  "browserSteps": []
+}

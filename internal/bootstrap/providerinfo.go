@@ -48,12 +48,24 @@ var (
 // Returns monitoring_domain.ProviderInfoInspector which aggregates all discovered
 // resource descriptors, or nil if none are found.
 func createProviderInfoAggregator(c *Container) monitoring_domain.ProviderInfoInspector {
+	return aggregateResourceDescriptors(c, resourceDescriptorSources)
+}
+
+// aggregateResourceDescriptors builds an aggregator from the services in sources that
+// implement ResourceDescriptor.
+//
+// Takes c (*Container) which provides access to service instances.
+// Takes sources ([]probeRegistration) which lists the services to check.
+//
+// Returns monitoring_domain.ProviderInfoInspector which aggregates the discovered
+// resource descriptors, or nil if none are found.
+func aggregateResourceDescriptors(c *Container, sources []probeRegistration) monitoring_domain.ProviderInfoInspector {
 	ctx, l := logger_domain.From(c.GetAppContext(), log)
 	l.Internal(ctx, "Discovering resource descriptors...")
 
 	aggregator := monitoring_domain.NewProviderInfoAggregator()
 
-	for _, src := range resourceDescriptorSources {
+	for _, src := range sources {
 		service, err := src.getter(c)
 		if err != nil {
 			l.Internal(ctx, "Skipping resource descriptor source (service unavailable)",

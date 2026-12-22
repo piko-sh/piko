@@ -19,6 +19,9 @@
 package security_domain
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
+	"slices"
 	"strings"
 
 	"piko.sh/piko/internal/security/security_dto"
@@ -46,6 +49,9 @@ type CSPBuilder struct {
 
 	// usesTokens indicates whether dynamic request tokens are used in the policy.
 	usesTokens bool
+
+	// pikoDefaults authorizes Piko to load its own fixed import map.
+	pikoDefaults bool
 }
 
 // NewCSPBuilder creates a new CSP builder with no directives configured.
@@ -117,6 +123,29 @@ func (b *CSPBuilder) DefaultSrc(sources ...Source) *CSPBuilder {
 // Returns *CSPBuilder which allows method chaining.
 func (b *CSPBuilder) ScriptSrc(sources ...Source) *CSPBuilder {
 	return b.addSources(ScriptSrc, sources...)
+}
+
+// ExtendScriptSrc adds sources to script-src without narrowing what scripts the policy
+// already allows. A policy with no script-src falls back to default-src for scripts, so
+// starting script-src with only the new sources would drop that fallback (Piko's defaults
+// would lose 'self' and block the page's own scripts); the first script-src therefore
+// starts from default-src's sources. A source already present is not repeated.
+//
+// Takes sources (...Source) which are the sources to allow in addition.
+//
+// Returns *CSPBuilder which allows method chaining.
+func (b *CSPBuilder) ExtendScriptSrc(sources ...Source) *CSPBuilder {
+	if _, ok := b.directives[ScriptSrc]; !ok {
+		if inherited := b.directives[DefaultSrc]; len(inherited) > 0 {
+			b.addSources(ScriptSrc, inherited...)
+		}
+	}
+	for _, source := range sources {
+		if !slices.Contains(b.directives[ScriptSrc], source) {
+			b.addSources(ScriptSrc, source)
+		}
+	}
+	return b
 }
 
 // ScriptSrcElem sets the script-src-elem directive for script elements.
@@ -388,6 +417,7 @@ func (b *CSPBuilder) TrustedTypesNone() *CSPBuilder {
 //
 // Returns *CSPBuilder which allows further method chaining.
 func (b *CSPBuilder) WithPikoDefaults() *CSPBuilder {
+	b.pikoDefaults = true
 	return b.
 		DefaultSrc(Self).
 		StyleSrc(Self, UnsafeInline, Host("https://fonts.googleapis.com")).
@@ -442,10 +472,11 @@ func (b *CSPBuilder) HeaderName() string {
 // Returns *CSPBuilder which is an independent copy with its own directives.
 func (b *CSPBuilder) Clone() *CSPBuilder {
 	clone := &CSPBuilder{
-		directives: make(map[Directive][]Source, len(b.directives)),
-		order:      make([]Directive, len(b.order)),
-		reportOnly: b.reportOnly,
-		usesTokens: b.usesTokens,
+		directives:   make(map[Directive][]Source, len(b.directives)),
+		order:        make([]Directive, len(b.order)),
+		reportOnly:   b.reportOnly,
+		usesTokens:   b.usesTokens,
+		pikoDefaults: b.pikoDefaults,
 	}
 	copy(clone.order, b.order)
 	for k, v := range b.directives {
@@ -456,6 +487,32 @@ func (b *CSPBuilder) Clone() *CSPBuilder {
 		}
 	}
 	return clone
+}
+
+// RuntimeConfigForFramework authorises the exact built-in import map under Piko's
+// default CSP. Token policies use the request nonce. Application-defined policies
+// retain their declared script sources.
+func RuntimeConfigForFramework(b *CSPBuilder, importMap string) security_dto.CSPRuntimeConfig {
+	if !b.pikoDefaults || b.usesTokens || importMap == "" {
+		return b.RuntimeConfig()
+	}
+	for _, directive := range []Directive{ScriptSrcElem, ScriptSrc, DefaultSrc} {
+		sources, ok := b.directives[directive]
+		if !ok {
+			continue
+		}
+		if !slices.Contains(sources, Self) || slices.Contains(sources, UnsafeInline) {
+			break
+		}
+		hash := sha256.Sum256([]byte(importMap))
+		source := SHA256(base64.StdEncoding.EncodeToString(hash[:]))
+		clone := b.Clone()
+		if directive != ScriptSrcElem {
+			clone.ScriptSrcElem(sources...)
+		}
+		return clone.ScriptSrcElem(source).RuntimeConfig()
+	}
+	return b.RuntimeConfig()
 }
 
 // RuntimeConfig builds and returns an immutable CSPRuntimeConfig from this builder. This

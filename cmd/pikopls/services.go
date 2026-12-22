@@ -89,6 +89,9 @@ type lspServices struct {
 	// container provides access to dependency-injected services.
 	container *bootstrap.Container
 
+	// goScript serves lang="gs" blocks; nil when the goscript compiler could not start.
+	goScript *lsp_adapters.GoScriptLanguage
+
 	// pathsConfig supplies workspace path settings to the LSP server.
 	pathsConfig *config.PathsConfig
 
@@ -126,6 +129,11 @@ func (s *lspServices) Close(ctx context.Context) {
 		if err := s.sourceWatch.Close(); err != nil {
 			getLog().Warn(ctx, "Failed to stop the replace target watchers", logger.Error(err))
 		}
+		if s.goScript != nil {
+			if err := s.goScript.Close(); err != nil {
+				getLog().Warn(ctx, "Failed to stop the GoScript language service", logger.Error(err))
+			}
+		}
 		releaseContainer(ctx)
 	})
 }
@@ -160,8 +168,20 @@ func (s *lspServices) sessionDependencies(ctx context.Context, parsed *options, 
 		return lsp_adapters.SessionDependencies{}, fmt.Errorf("getting component facts: %w", err)
 	}
 	goplsManager, goplsBridgeEnabled := buildGoplsManager(ctx, parsed)
+	var goScript lsp_domain.GoScriptLanguagePort
+	if s.goScript == nil {
+		if language, err := lsp_adapters.NewGoScriptLanguage(); err != nil {
+			getLog().Warn(ctx, "The GoScript language service is unavailable; lang=\"gs\" blocks get no answers", logger.Error(err))
+		} else {
+			s.goScript = language
+		}
+	}
+	if s.goScript != nil {
+		goScript = s.goScript
+	}
 	return lsp_adapters.SessionDependencies{
 		CoordinatorService:  coordinatorService,
+		GoScript:            goScript,
 		ComponentFacts:      componentFacts,
 		Resolver:            resolver,
 		LSPReader:           s.lspReader,

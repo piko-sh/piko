@@ -27,6 +27,7 @@ import (
 	"go/token"
 	"io"
 	"path/filepath"
+	"piko.sh/piko/internal/gsclient"
 	"strings"
 	"time"
 
@@ -99,6 +100,8 @@ Types:
   telemetry          Inspect a telemetry batch or ingest acknowledgement frame
   bytecode           Inspect a compiled bytecode .bin file
   wal                Inspect a cache WAL (.wal) file
+  goscript           Inspect the GoScript catalogue (.piko/gs/catalogue.json): each
+                     lang="gs" script's generation, target, diagnostics and remarks
 
 Schemas:
   --schema takes a Periwinkle schema of your project and decodes a frame written
@@ -136,6 +139,7 @@ Examples:
   piko inspect artefact artefact_row.bin
   piko inspect bytecode dist/pages/page_abc123/bytecode-def456.bin
   piko inspect wal .piko/wal/data.wal
+  piko inspect .piko/gs/catalogue.json
   piko inspect wal .piko/wal/data.wal --effective
   piko inspect wal .piko/wal/data.wal --effective --parse-values
   piko inspect --schema schemas/order.pwk order.bin
@@ -198,6 +202,9 @@ Examples:
 
 	// inspectTypeWAL names the cache write-ahead log kind.
 	inspectTypeWAL = "wal"
+
+	// inspectTypeGoScript names the GoScript product catalogue kind.
+	inspectTypeGoScript = "goscript"
 
 	// inspectFlagSchema names the flag that selects a project schema.
 	inspectFlagSchema = "--schema"
@@ -421,6 +428,7 @@ var (
 		inspectTypeArtefact:   {inspect: artefactSchema.inspect, schema: artefactSchema},
 		inspectTypeBytecode:   {inspect: withoutContext(inspectBytecode), schema: nil},
 		inspectTypeWAL:        {inspect: withoutContext(parseWALEntries), schema: nil},
+		inspectTypeGoScript:   {inspect: withoutContext(inspectGoScriptCatalogue), schema: nil},
 
 		inspectTypeTemplateAST:       {inspect: templateASTSchema.inspect, schema: templateASTSchema},
 		inspectTypeTypeData:          {inspect: typeDataSchema.inspect, schema: typeDataSchema},
@@ -484,6 +492,21 @@ func summariseCollectionItem(view collection_pwk.ContentItemView) inspectCollect
 		item.Metadata = metadata
 	}
 	return item
+}
+
+// inspectGoScriptCatalogue lists the GoScript catalogue: each lang="gs" script's
+// generation, target, entry URL, native module, diagnostics and explain remarks.
+//
+// Takes data ([]byte) which is the content of .piko/gs/catalogue.json.
+//
+// Returns any which is the script count and the entries.
+// Returns error when the file is not a GoScript catalogue.
+func inspectGoScriptCatalogue(data []byte) (any, error) {
+	entries, err := gsclient.DecodeCatalogue(data)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"scripts": len(entries), "entries": entries}, nil
 }
 
 // inspectBytecode unwraps and decodes a compiled Pipit bytecode file.
@@ -829,6 +852,9 @@ func detectInspectType(filePath string, data []byte) (string, error) {
 	}
 	if strings.EqualFold(filepath.Ext(filePath), inspectWALExtension) {
 		return inspectTypeWAL, nil
+	}
+	if filepath.Base(filePath) == gsclient.CatalogueFileName {
+		return inspectTypeGoScript, nil
 	}
 	return "", errInspectUnknownFile
 }

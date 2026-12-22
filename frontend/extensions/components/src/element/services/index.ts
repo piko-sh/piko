@@ -46,3 +46,11 @@ export type {AttributeSyncService, AttributeSyncServiceOptions} from "./Attribut
 
 export {createRenderScheduler} from "./RenderScheduler";
 export type {RenderScheduler, RenderSchedulerOptions} from "./RenderScheduler";
+
+export {
+    createPageStateService,
+    MAX_PAGE_STATE_BYTES,
+    PAGE_STATE_ISLAND_ID,
+    PAGE_STATE_VERSION,
+} from "./PageStateService";
+export type {PageState, PageStateService, PageStateServiceOptions} from "./PageStateService";

@@ -32,6 +32,9 @@ import (
 // Returns []protocol.Location which contains the definition locations found.
 // Returns error when the definition lookup fails.
 func (s *Server) Definition(ctx context.Context, params *protocol.DefinitionParams) ([]protocol.Location, error) {
+	if locations, handled := s.goScriptDefinition(ctx, params.TextDocumentPositionParams); handled {
+		return locations, nil
+	}
 	return answerPositionRequest(ctx, s, "Definition", params.TextDocumentPositionParams,
 		s.schemaDefinition, s.goplsDefinition,
 		func(document *document) ([]protocol.Location, error) {

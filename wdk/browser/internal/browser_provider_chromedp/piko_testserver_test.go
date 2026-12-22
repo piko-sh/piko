@@ -32,16 +32,9 @@ import (
 )
 
 var (
-	pikoAssetStoreOnce sync.Once
+	testFrameworkAssets daemon_frontend.FrameworkAssets
+	initPikoAssetStore  = sync.OnceValue(func() error { return testFrameworkAssets.InitAssetStore(context.Background()) })
 )
-
-func initPikoAssetStore() error {
-	var initErr error
-	pikoAssetStoreOnce.Do(func() {
-		initErr = daemon_frontend.InitAssetStore(context.Background())
-	})
-	return initErr
-}
 
 func newPikoTestServer(html string) (*httptest.Server, error) {
 	if err := initPikoAssetStore(); err != nil {
@@ -65,11 +58,11 @@ func servePikoAsset(w http.ResponseWriter, r *http.Request) {
 	fileParam := strings.TrimPrefix(r.URL.Path, "/_piko/dist/")
 	basePath := path.Join("built", fileParam)
 
-	finalPath := daemon_frontend.DetermineBestAssetPath(r.Context(), basePath, r.Header.Get("Accept-Encoding"))
+	finalPath := testFrameworkAssets.DetermineBestAssetPath(r.Context(), basePath, r.Header.Get("Accept-Encoding"))
 
-	asset, found := daemon_frontend.GetAsset(r.Context(), finalPath)
+	asset, found := testFrameworkAssets.GetAsset(r.Context(), finalPath)
 	if !found {
-		asset, found = daemon_frontend.GetAsset(r.Context(), basePath)
+		asset, found = testFrameworkAssets.GetAsset(r.Context(), basePath)
 		if !found {
 			http.NotFound(w, r)
 			return

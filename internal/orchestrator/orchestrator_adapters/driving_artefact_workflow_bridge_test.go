@@ -28,6 +28,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"piko.sh/piko/internal/capabilities/capabilities_dto"
 	"piko.sh/piko/internal/orchestrator/orchestrator_domain"
 	"piko.sh/piko/internal/registry/registry_domain"
 	"piko.sh/piko/internal/registry/registry_dto"
@@ -60,6 +61,20 @@ func TestArtefactEventsProcessed(t *testing.T) {
 
 func TestBuildVariantStatusMap_Comprehensive(t *testing.T) {
 	t.Parallel()
+
+	t.Run("stale compiler version on an unchanged parent", func(t *testing.T) {
+		capability := capabilities_dto.CapabilityCompileComponent
+		current := capabilities_dto.Version(capability)
+		variants := []registry_dto.Variant{
+			{VariantID: "source", Kind: registry_dto.KindSource, Status: registry_dto.VariantStatusReady, ContentHash: "same"},
+			{VariantID: "compiled_js", Kind: registry_dto.KindDerived, Status: registry_dto.VariantStatusReady,
+				Transform: registry_dto.VariantTransform{ParentVariantID: "source", ParentContentHash: "same",
+					CapabilityName: capability.String(), CapabilityVersion: current - 1}},
+		}
+		assert.Equal(t, registry_dto.VariantStatusStale, buildVariantStatusMap(variants)["compiled_js"])
+		variants[1].Transform.CapabilityVersion = current
+		assert.Equal(t, registry_dto.VariantStatusReady, buildVariantStatusMap(variants)["compiled_js"])
+	})
 
 	t.Run("single ready variant", func(t *testing.T) {
 		t.Parallel()

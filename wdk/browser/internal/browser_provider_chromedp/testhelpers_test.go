@@ -22,6 +22,9 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const (
@@ -151,4 +154,30 @@ func newActionContext(page *PageHelper) *ActionContext {
 		Ctx:        page.Ctx(),
 		PageHelper: page,
 	}
+}
+
+// eventuallyElementText reads an element's text, retrying while the page is busy. A
+// single read has only 500ms, which a loaded machine can miss.
+func eventuallyElementText(t *testing.T, page *PageHelper, selector string) string {
+	t.Helper()
+	return eventuallyRead(t, func() (string, error) { return GetElementText(page.Ctx(), selector) }, "text", selector)
+}
+
+// eventuallyElementValue reads an input's value, retrying while the page is busy.
+func eventuallyElementValue(t *testing.T, page *PageHelper, selector string) string {
+	t.Helper()
+	return eventuallyRead(t, func() (string, error) { return GetElementValue(page.Ctx(), selector) }, "value", selector)
+}
+
+// eventuallyRead retries read until it succeeds or ten seconds pass.
+func eventuallyRead(t *testing.T, read func() (string, error), what, selector string) string {
+	t.Helper()
+
+	var result string
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		var err error
+		result, err = read()
+		assert.NoError(collect, err)
+	}, 10*time.Second, 50*time.Millisecond, "reading the %s of %s", what, selector)
+	return result
 }

@@ -79,7 +79,7 @@ var (
 	capabilityVersions = map[Capability]uint32{
 		CapabilityCompressBrotli:      1,
 		CapabilityCompressGzip:        1,
-		CapabilityCompileComponent:    1,
+		CapabilityCompileComponent:    3,
 		CapabilityImageTransform:      2,
 		CapabilityMinifyCSS:           1,
 		CapabilityMinifyJS:            1,
@@ -87,7 +87,7 @@ var (
 		CapabilityCopyJS:              1,
 		CapabilityVideoTranscode:      1,
 		CapabilityVideoThumbnail:      2,
-		CapabilityTranspileTypeScript: 1,
+		CapabilityTranspileTypeScript: 2,
 	}
 )
 

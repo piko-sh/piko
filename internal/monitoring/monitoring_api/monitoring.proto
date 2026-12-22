@@ -486,6 +486,35 @@ message GetRateLimiterStatusResponse {
   int64 total_errors = 8;
 }
 
+// GoScriptInspectorService lists the page's lang="gs" scripts as the dev widget's
+// GoScript tab shows them (the catalogue at /_piko/dev/gs): each script's generation,
+// browser target, diagnostics of its last compile and goscript's explain remarks.
+service GoScriptInspectorService {
+  rpc ListGoScriptComponents(ListGoScriptComponentsRequest) returns (ListGoScriptComponentsResponse);
+}
+
+message ListGoScriptComponentsRequest {}
+
+message GoScriptComponent {
+  string source = 1;
+  string tag = 2;
+  string kind = 3;
+  string generation = 4;
+  string target = 5;
+  string package = 6;
+  string entry = 7;
+  string native_module = 8;
+  repeated string diagnostics = 9;
+  repeated string explain = 10;
+  bool uses_wasm = 11;
+  int64 updated_unix_ms = 12;
+  string integrity = 13;
+}
+
+message ListGoScriptComponentsResponse {
+  repeated GoScriptComponent components = 1;
+}
+
 service ProviderInfoService {
   rpc ListResourceTypes(ListResourceTypesRequest) returns (ListResourceTypesResponse);
 

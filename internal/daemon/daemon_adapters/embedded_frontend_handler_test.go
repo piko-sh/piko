@@ -74,8 +74,8 @@ func TestFrontendAssetHandlerWithFullMiddlewareStack(t *testing.T) {
 		mainRouter.Use(middleware.Heartbeat("/ping"))
 		mainRouter.Use(middleware.Timeout(60 * time.Second))
 
-		mainRouter.Get("/_piko/dist/*", newEmbeddedFrontendHandler(daemon_frontend.RuntimeVersion(), cacheControlImmutable, daemon_frontend.CoreRuntimeBuildDevelopment).ServeHTTP)
-		mainRouter.Head("/_piko/dist/*", newEmbeddedFrontendHandler(daemon_frontend.RuntimeVersion(), cacheControlImmutable, daemon_frontend.CoreRuntimeBuildDevelopment).ServeHTTP)
+		mainRouter.Get("/_piko/dist/*", newEmbeddedFrontendHandler(daemon_frontend.RuntimeVersion(), cacheControlImmutable, daemon_frontend.CoreRuntimeBuildDevelopment, nil).ServeHTTP)
+		mainRouter.Head("/_piko/dist/*", newEmbeddedFrontendHandler(daemon_frontend.RuntimeVersion(), cacheControlImmutable, daemon_frontend.CoreRuntimeBuildDevelopment, nil).ServeHTTP)
 
 		tracingHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			reqCtx := r.Context()
@@ -187,8 +187,8 @@ func TestFrontendAssetHandler(t *testing.T) {
 
 		r := chi.NewRouter()
 
-		r.Get("/_piko/dist/*", newEmbeddedFrontendHandler(daemon_frontend.RuntimeVersion(), cacheControlImmutable, daemon_frontend.CoreRuntimeBuildDevelopment).ServeHTTP)
-		r.Head("/_piko/dist/*", newEmbeddedFrontendHandler(daemon_frontend.RuntimeVersion(), cacheControlImmutable, daemon_frontend.CoreRuntimeBuildDevelopment).ServeHTTP)
+		r.Get("/_piko/dist/*", newEmbeddedFrontendHandler(daemon_frontend.RuntimeVersion(), cacheControlImmutable, daemon_frontend.CoreRuntimeBuildDevelopment, nil).ServeHTTP)
+		r.Head("/_piko/dist/*", newEmbeddedFrontendHandler(daemon_frontend.RuntimeVersion(), cacheControlImmutable, daemon_frontend.CoreRuntimeBuildDevelopment, nil).ServeHTTP)
 		server := httptest.NewServer(r)
 		defer server.Close()
 
@@ -283,8 +283,8 @@ func TestFrontendAssetHandler(t *testing.T) {
 	t.Run("Additional Edge Cases", func(t *testing.T) {
 
 		r := chi.NewRouter()
-		r.Get("/_piko/dist/*", newEmbeddedFrontendHandler(daemon_frontend.RuntimeVersion(), cacheControlImmutable, daemon_frontend.CoreRuntimeBuildDevelopment).ServeHTTP)
-		r.Head("/_piko/dist/*", newEmbeddedFrontendHandler(daemon_frontend.RuntimeVersion(), cacheControlImmutable, daemon_frontend.CoreRuntimeBuildDevelopment).ServeHTTP)
+		r.Get("/_piko/dist/*", newEmbeddedFrontendHandler(daemon_frontend.RuntimeVersion(), cacheControlImmutable, daemon_frontend.CoreRuntimeBuildDevelopment, nil).ServeHTTP)
+		r.Head("/_piko/dist/*", newEmbeddedFrontendHandler(daemon_frontend.RuntimeVersion(), cacheControlImmutable, daemon_frontend.CoreRuntimeBuildDevelopment, nil).ServeHTTP)
 		server := httptest.NewServer(r)
 		defer server.Close()
 
@@ -506,8 +506,8 @@ func TestFrontendAssetHandlerCompressionVerification(t *testing.T) {
 		mainRouter.Use(middleware.Heartbeat("/ping"))
 		mainRouter.Use(middleware.Timeout(60 * time.Second))
 
-		mainRouter.Get("/_piko/dist/*", newEmbeddedFrontendHandler(daemon_frontend.RuntimeVersion(), cacheControlImmutable, daemon_frontend.CoreRuntimeBuildDevelopment).ServeHTTP)
-		mainRouter.Head("/_piko/dist/*", newEmbeddedFrontendHandler(daemon_frontend.RuntimeVersion(), cacheControlImmutable, daemon_frontend.CoreRuntimeBuildDevelopment).ServeHTTP)
+		mainRouter.Get("/_piko/dist/*", newEmbeddedFrontendHandler(daemon_frontend.RuntimeVersion(), cacheControlImmutable, daemon_frontend.CoreRuntimeBuildDevelopment, nil).ServeHTTP)
+		mainRouter.Head("/_piko/dist/*", newEmbeddedFrontendHandler(daemon_frontend.RuntimeVersion(), cacheControlImmutable, daemon_frontend.CoreRuntimeBuildDevelopment, nil).ServeHTTP)
 
 		tracingHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			reqCtx := r.Context()
@@ -628,7 +628,7 @@ func TestFrontendAssetHandlerCompressionVerification(t *testing.T) {
 
 		router := chi.NewRouter()
 		router.Use(middleware.RequestID)
-		router.Get("/_piko/dist/*", newEmbeddedFrontendHandler(daemon_frontend.RuntimeVersion(), cacheControlImmutable, daemon_frontend.CoreRuntimeBuildDevelopment).ServeHTTP)
+		router.Get("/_piko/dist/*", newEmbeddedFrontendHandler(daemon_frontend.RuntimeVersion(), cacheControlImmutable, daemon_frontend.CoreRuntimeBuildDevelopment, nil).ServeHTTP)
 
 		server := httptest.NewServer(router)
 		defer server.Close()
@@ -710,7 +710,7 @@ func TestEmbeddedFrontendHandler_Versioning(t *testing.T) {
 
 	require.NoError(t, daemon_frontend.RegisterCustomModule(t.Context(), "versioningtest", []byte("console.log(1)"), `"custom"`))
 
-	server := newEmbeddedFrontendTestServer(t, newEmbeddedFrontendHandler(version, cacheControlImmutable, daemon_frontend.CoreRuntimeBuildDevelopment))
+	server := newEmbeddedFrontendTestServer(t, newEmbeddedFrontendHandler(version, cacheControlImmutable, daemon_frontend.CoreRuntimeBuildDevelopment, nil))
 
 	coreAsset, found := daemon_frontend.GetAsset(t.Context(), "built/ppframework.core.es.js")
 	require.True(t, found)
@@ -839,7 +839,7 @@ func TestEmbeddedFrontendHandler_Versioning(t *testing.T) {
 }
 
 func TestEmbeddedFrontendHandler_WithoutAVersionServesTheUnversionedBundles(t *testing.T) {
-	server := newEmbeddedFrontendTestServer(t, newEmbeddedFrontendHandler("", cacheControlImmutable, daemon_frontend.CoreRuntimeBuildDevelopment))
+	server := newEmbeddedFrontendTestServer(t, newEmbeddedFrontendHandler("", cacheControlImmutable, daemon_frontend.CoreRuntimeBuildDevelopment, nil))
 
 	coreAsset, found := daemon_frontend.GetAsset(t.Context(), "built/ppframework.core.es.js")
 	require.True(t, found)
@@ -856,7 +856,7 @@ func TestEmbeddedFrontendHandler_WithoutAVersionServesTheUnversionedBundles(t *t
 
 func TestEmbeddedFrontendHandler_ReexportModuleRevalidates(t *testing.T) {
 	version := daemon_frontend.RuntimeVersion()
-	server := newEmbeddedFrontendTestServer(t, newEmbeddedFrontendHandler(version, cacheControlImmutable, daemon_frontend.CoreRuntimeBuildDevelopment))
+	server := newEmbeddedFrontendTestServer(t, newEmbeddedFrontendHandler(version, cacheControlImmutable, daemon_frontend.CoreRuntimeBuildDevelopment, nil))
 	target := server.URL + "/_piko/dist/ppframework.components.es.js"
 
 	first, _ := getEmbeddedFrontend(t, target, nil)
@@ -874,7 +874,7 @@ func TestEmbeddedFrontendHandler_ReexportModuleRevalidates(t *testing.T) {
 func TestEmbeddedFrontendHandler_VersionedCacheControlFollowsTheMode(t *testing.T) {
 	server := newEmbeddedFrontendTestServer(t, newEmbeddedFrontendHandler(
 		daemon_frontend.RuntimeVersion(), cacheControlForMode(true, cacheControlImmutable),
-		daemon_frontend.CoreRuntimeBuildDevelopment,
+		daemon_frontend.CoreRuntimeBuildDevelopment, nil,
 	))
 
 	response, _ := getEmbeddedFrontend(t, server.URL+versionedCorePath, nil)
@@ -930,7 +930,7 @@ func TestEmbeddedFrontendHandler_ServesTheCoreRuntimeBuildOfTheMode(t *testing.T
 
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
-			server := newEmbeddedFrontendTestServer(t, newEmbeddedFrontendHandler(testCase.runtimeVersion, cacheControlImmutable, testCase.build))
+			server := newEmbeddedFrontendTestServer(t, newEmbeddedFrontendHandler(testCase.runtimeVersion, cacheControlImmutable, testCase.build, nil))
 			want, found := daemon_frontend.GetAsset(t.Context(), "built/"+testCase.servedFile)
 			require.True(t, found)
 			wantBrotli, found := daemon_frontend.GetAsset(t.Context(), "built/"+testCase.servedFile+".br")
@@ -943,7 +943,7 @@ func TestEmbeddedFrontendHandler_ServesTheCoreRuntimeBuildOfTheMode(t *testing.T
 			assert.Equal(t, want.ETag, response.Header.Get(headerETag))
 			assert.Equal(t, want.MimeType, response.Header.Get(headerContentType))
 			assert.Contains(t, response.Header.Get(headerContentType), "javascript")
-			assert.Equal(t, daemon_frontend.ComputeSRIHash(body), testCase.build.CoreModuleSRIHash(),
+			assert.Equal(t, daemon_frontend.ComputeSRIHash(body), daemon_frontend.Default().CoreModuleSRIHash(testCase.build),
 				"pages must carry the SRI hash of the bytes served")
 
 			compressed, compressedBody := getEmbeddedFrontend(t, server.URL+testCase.path, http.Header{headerAcceptEncoding: {"br"}})
@@ -956,7 +956,7 @@ func TestEmbeddedFrontendHandler_ServesTheCoreRuntimeBuildOfTheMode(t *testing.T
 	}
 
 	t.Run("production keeps the unversioned re-export on the one core URL", func(t *testing.T) {
-		server := newEmbeddedFrontendTestServer(t, newEmbeddedFrontendHandler(version, cacheControlImmutable, daemon_frontend.CoreRuntimeBuildProduction))
+		server := newEmbeddedFrontendTestServer(t, newEmbeddedFrontendHandler(version, cacheControlImmutable, daemon_frontend.CoreRuntimeBuildProduction, nil))
 
 		response, body := getEmbeddedFrontend(t, server.URL+"/_piko/dist/ppframework.core.es.js", nil)
 
@@ -968,7 +968,7 @@ func TestEmbeddedFrontendHandler_ServesTheCoreRuntimeBuildOfTheMode(t *testing.T
 	t.Run("each server answers only its own build's versioned core URL", func(t *testing.T) {
 		builds := []daemon_frontend.CoreRuntimeBuild{daemon_frontend.CoreRuntimeBuildDevelopment, daemon_frontend.CoreRuntimeBuildProduction}
 		for _, serverBuild := range builds {
-			server := newEmbeddedFrontendTestServer(t, newEmbeddedFrontendHandler(version, cacheControlImmutable, serverBuild))
+			server := newEmbeddedFrontendTestServer(t, newEmbeddedFrontendHandler(version, cacheControlImmutable, serverBuild, nil))
 			for _, urlBuild := range builds {
 				response, _ := getEmbeddedFrontend(t, server.URL+"/_piko/dist/"+urlBuild.VersionOf(version)+"/ppframework.core.es.js", nil)
 
@@ -1015,7 +1015,7 @@ func TestEmbeddedFrontendHandler_ServesTheExtensionModuleBuildOfTheMode(t *testi
 	}
 
 	for _, build := range builds {
-		server := newEmbeddedFrontendTestServer(t, newEmbeddedFrontendHandler(version, cacheControlImmutable, build.build))
+		server := newEmbeddedFrontendTestServer(t, newEmbeddedFrontendHandler(version, cacheControlImmutable, build.build, nil))
 		buildVersion := build.build.VersionOf(version)
 		for _, fileName := range modules {
 			t.Run(build.name+" "+fileName, func(t *testing.T) {
@@ -1032,7 +1032,7 @@ func TestEmbeddedFrontendHandler_ServesTheExtensionModuleBuildOfTheMode(t *testi
 				assert.Equal(t, want.Content, body)
 				assert.Equal(t, want.ETag, response.Header.Get(headerETag))
 				assert.Equal(t, cacheControlImmutable, response.Header.Get(headerCacheControl))
-				assert.Equal(t, daemon_frontend.ComputeSRIHash(body), build.build.ModuleSRIHash(fileName),
+				assert.Equal(t, daemon_frontend.ComputeSRIHash(body), daemon_frontend.Default().ModuleSRIHash(build.build, fileName),
 					"pages must carry the SRI hash of the bytes served")
 
 				compressed, compressedBody := getEmbeddedFrontend(t, moduleURL, http.Header{headerAcceptEncoding: {"br"}})
@@ -1060,7 +1060,7 @@ func TestServeRuntimeRecovery(t *testing.T) {
 	require.True(t, found, "the embedded build must contain the runtime recovery script")
 
 	router := chi.NewRouter()
-	router.Get(daemon_frontend.RuntimeRecoveryURL, serveRuntimeRecovery)
+	router.Get(daemon_frontend.RuntimeRecoveryURL, newEmbeddedFrontendHandler("", cacheControlImmutable, daemon_frontend.CoreRuntimeBuildDevelopment, nil).serveRuntimeRecovery)
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
 

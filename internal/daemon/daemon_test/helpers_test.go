@@ -101,7 +101,6 @@ func (h *TestHarness) RouterConfig() *daemon_domain.RouterConfig {
 			CloudflareEnabled: h.ServerConfig.Security.RateLimit.CloudflareEnabled != nil && *h.ServerConfig.Security.RateLimit.CloudflareEnabled,
 		},
 		Reporting: security_dto.ReportingValues{},
-		WatchMode: false,
 	}
 }
 

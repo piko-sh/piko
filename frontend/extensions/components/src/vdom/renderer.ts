@@ -16,6 +16,7 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
+import {debugDOM} from '../../../../shared/utils/debugTrace';
 import type {VirtualNode, ElementVNode} from '@/vdom/types';
 import {toRaw} from '@/reactivity';
 import {
@@ -172,6 +173,7 @@ function patchSameFragment(
         patchHiddenFragment(oldVNode, newVNode, oldElm, oldIsHidden, parentElement, nextSiblingNode, refs);
     } else if (oldIsHidden && oldElm?.nodeType === Node.COMMENT_NODE) {
         parentElement.replaceChild(createElm(newVNode, refs, isSvgParent(parentElement)) as DocumentFragment, oldElm);
+        debugDOM('replaceChild');
         newVNode.elm = undefined;
     } else if (!oldIsHidden) {
         updateChildren(parentElement, oldVNode.children ?? [], newVNode.children ?? [], refs, nextSiblingNode);
@@ -179,6 +181,7 @@ function patchSameFragment(
     } else {
         removeVNode(oldVNode, parentElement, refs);
         parentElement.insertBefore(createElm(newVNode, refs, isSvgParent(parentElement)) as DocumentFragment, nextSiblingNode);
+        debugDOM('insertBefore');
         newVNode.elm = undefined;
     }
 }
@@ -205,14 +208,17 @@ function patchElementWithReplacement(
     if (entry?.element.parentNode === parentElement) {
         if (hasWatchedPropsChanged(entry, newVNode.props)) {
             parentElement.removeChild(entry.element);
+            debugDOM('removeChild');
             clearElmRefsRecursive(oldVNode, refs);
             parentElement.insertBefore(createElm(newVNode, refs, isSvgParent(parentElement)), nextSiblingNode);
+            debugDOM('insertBefore');
         } else {
             newVNode.elm = entry.element;
         }
     } else {
         clearElmRefsRecursive(oldVNode, refs);
         parentElement.insertBefore(createElm(newVNode, refs, isSvgParent(parentElement)), nextSiblingNode);
+        debugDOM('insertBefore');
     }
 }
 
@@ -245,8 +251,10 @@ function patchSameVNode(
         const newContent = createElm(newVNode, refs, isSvgParent(parentElement));
         if (oldElm.parentNode === parentElement) {
             parentElement.replaceChild(newContent, oldElm);
+            debugDOM('replaceChild');
         } else {
             parentElement.insertBefore(newContent, nextSiblingNode);
+            debugDOM('insertBefore');
         }
         return;
     }
@@ -262,6 +270,7 @@ function patchSameVNode(
     }
 
     parentElement.insertBefore(createElm(newVNode, refs, isSvgParent(parentElement)), nextSiblingNode);
+    debugDOM('insertBefore');
 }
 
 /**
@@ -303,6 +312,7 @@ export function patch(
             const newIsHidden = isVNodeHidden(newVNode);
             const newContent = createElm(newVNode, refs, isSvgParent(parentElement));
             parentElement.insertBefore(newContent, nextSiblingNode);
+            debugDOM('insertBefore');
             newVNode.elm = newIsHidden ? newContent : undefined;
         }
         return;
@@ -315,6 +325,7 @@ export function patch(
             removeVNode(oldVNode, parentElement, refs);
         }
         parentElement.insertBefore(createElm(newVNode, refs, isSvgParent(parentElement)), nextSiblingNode);
+        debugDOM('insertBefore');
     }
 }
 
@@ -342,19 +353,23 @@ function patchHiddenFragment(
         removeVNode(oldVNode, parentElement, refs);
         const placeholder = createElm(newVNode, refs, isSvgParent(parentElement));
         parentElement.insertBefore(placeholder, nextSiblingNode);
+        debugDOM('insertBefore');
         newVNode.elm = placeholder;
     } else if (oldElm?.nodeType === Node.COMMENT_NODE) {
         const message = `hidden fragment _k=${newVNode.key ?? `err-H2H`}`;
         if (oldElm.nodeValue !== message) {
             oldElm.nodeValue = message;
+            debugDOM('nodeValue');
         }
     } else {
         if (oldElm?.parentNode === parentElement) {
             parentElement.removeChild(oldElm);
+            debugDOM('removeChild');
         }
         clearElmRefsRecursive(oldVNode, refs);
         const placeholder = createElm(newVNode, refs, isSvgParent(parentElement));
         parentElement.insertBefore(placeholder, nextSiblingNode);
+        debugDOM('insertBefore');
         newVNode.elm = placeholder;
     }
 }
@@ -381,18 +396,22 @@ function patchHiddenElement(
         const placeholder = createElm(newVNode, refs, isSvgParent(parentElement));
         if (oldElm.parentNode === parentElement) {
             parentElement.replaceChild(placeholder, oldElm);
+            debugDOM('replaceChild');
         } else {
             parentElement.insertBefore(placeholder, nextSiblingNode);
+            debugDOM('insertBefore');
         }
         newVNode.elm = placeholder;
     } else if (oldElm?.nodeType === Node.COMMENT_NODE) {
         const message = `hidden node _k=${newVNode.key ?? `err-elemH2H`}`;
         if (oldElm.nodeValue !== message) {
             oldElm.nodeValue = message;
+            debugDOM('nodeValue');
         }
     } else if (!oldElm) {
         const placeholder = createElm(newVNode, refs, isSvgParent(parentElement));
         parentElement.insertBefore(placeholder, nextSiblingNode);
+        debugDOM('insertBefore');
         newVNode.elm = placeholder;
     }
 }
@@ -423,6 +442,7 @@ function createElm(vnode: VirtualNode, refs: Record<string, Node> | null, isSvg?
             if (vnode.children) {
                 for (const child of vnode.children) {
                     fragmentDoc.appendChild(createElm(child, refs, isSvg));
+                    debugDOM('appendChild');
                 }
             }
             return fragmentDoc;
@@ -457,6 +477,7 @@ function createElementNode(elVNode: ElementVNode, refs: Record<string, Node> | n
     } else if (elVNode.children) {
         for (const child of elVNode.children) {
             elementNode.appendChild(createElm(child, refs, childSvg));
+            debugDOM('appendChild');
         }
     }
     syncSelectValue(elementNode, elVNode.props);
@@ -507,6 +528,7 @@ function removeVNode(vnodeToRemove: VirtualNode | null, parentElement: Node, ref
         }
     } else if (vnodeToRemove.elm?.parentNode === parentElement) {
         parentElement.removeChild(vnodeToRemove.elm);
+        debugDOM('removeChild');
     }
 
     clearElmRefsRecursive(vnodeToRemove, refs);
@@ -535,6 +557,7 @@ function addVNodes(
         if (childVNode) {
             const createdDomMaterial = createElm(childVNode, refs, isSvgParent(parentElement));
             parentElement.insertBefore(createdDomMaterial, referenceNode);
+            debugDOM('insertBefore');
 
             if (childVNode._type === "fragment" && !isVNodeHidden(childVNode)) {
                 childVNode.elm = undefined;
@@ -601,6 +624,7 @@ function patchElementVNode(
     if (newVNode.html != null) {
         if (oldVNode.children && oldVNode.children.length > 0) {
             domElement.textContent = '';
+            debugDOM('textContent');
         }
         if (oldVNode.html !== newVNode.html) {
             domElement.innerHTML = newVNode.html;
@@ -639,6 +663,7 @@ function patchVNode(
             const message = `hidden node _k=${newVNode.key ?? "no-key"}`;
             if (domElement.nodeValue !== message) {
                 domElement.nodeValue = message;
+                debugDOM('nodeValue');
             }
         }
         return;
@@ -647,10 +672,12 @@ function patchVNode(
     if (newVNode._type === "text") {
         if (oldVNode.text !== newVNode.text) {
             domElement.nodeValue = newVNode.text ?? "";
+            debugDOM('nodeValue');
         }
     } else if (newVNode._type === "comment") {
         if (oldVNode.text !== newVNode.text) {
             domElement.nodeValue = newVNode.text ?? "";
+            debugDOM('nodeValue');
         }
     } else if (newVNode._type === "element") {
         patchElementVNode(domElement as HTMLElement, oldVNode, newVNode, refs);
@@ -684,6 +711,7 @@ function patchAndRelocateToEnd(
     const referenceForMove = getFirstDomElementRecursive(oldEndVNode)?.nextSibling ?? overallInsertBeforeNode;
     if (domToMove) {
         parentElement.insertBefore(domToMove, referenceForMove);
+        debugDOM('insertBefore');
     }
 }
 
@@ -711,6 +739,7 @@ function patchAndRelocateToStart(
     const domToMove = newVNode.elm ?? getFirstDomElementRecursive(newVNode);
     if (domToMove) {
         parentElement.insertBefore(domToMove, referenceForPatch ?? overallInsertBeforeNode);
+        debugDOM('insertBefore');
     }
 }
 
@@ -797,6 +826,7 @@ function resolveKeyedChild(
         const domToActuallyMove = newStartVNode.elm ?? getFirstDomElementRecursive(newStartVNode);
         if (domToActuallyMove && (referenceForInsert !== domToActuallyMove)) {
             parentElement.insertBefore(domToActuallyMove, referenceForInsert ?? overallInsertBeforeNode);
+            debugDOM('insertBefore');
         }
         return;
     }
@@ -963,6 +993,7 @@ function removeStaleProps(
             delete refs[oldProps[propName] as string];
         } else if (!isReservedProp(propName)) {
             htmlElement.removeAttribute(propName);
+            debugDOM('removeAttribute');
         }
     }
 }
@@ -1012,11 +1043,15 @@ function isControlledProp(propName: string, props: PropsRecord): boolean {
  * @param enabled - Whether to keep the attribute present.
  */
 function setBooleanAttribute(element: HTMLElement, name: string, enabled: boolean): void {
-    element.toggleAttribute(name, enabled);
+    if (element.hasAttribute(name) !== enabled) {
+        element.toggleAttribute(name, enabled);
+        debugDOM(enabled ? 'setAttribute' : 'removeAttribute');
+    }
     if (name === "checked" && element.tagName === "INPUT") {
         const input = element as HTMLInputElement;
         if (input.checked !== enabled) {
             input.checked = enabled;
+            debugDOM('checked');
         }
     }
 }
@@ -1054,19 +1089,26 @@ function applyAttributeValue(htmlElement: HTMLElement, propName: string, newValu
         if (formValue) {
             clearFormValue(htmlElement as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement);
         }
+        debugDOM('removeAttribute');
         return;
     }
 
     if (formValue) {
         if ((htmlElement as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement).value !== String(newValue)) {
             (htmlElement as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement).value = String(newValue);
+            debugDOM('value');
         }
         return;
     }
 
     if (typeof newValue === "object") {
         try {
-            htmlElement.setAttribute(propName, JSON.stringify(newValue));
+            const serialised = JSON.stringify(newValue);
+            if (htmlElement.getAttribute(propName) === serialised) {
+                return;
+            }
+            htmlElement.setAttribute(propName, serialised);
+            debugDOM('setAttribute');
         } catch (error) {
             console.warn('[renderer] Failed to JSON.stringify prop, falling back to String():', {
                 propName,
@@ -1074,11 +1116,17 @@ function applyAttributeValue(htmlElement: HTMLElement, propName: string, newValu
                 error
             });
             htmlElement.setAttribute(propName, String(newValue));
+            debugDOM('setAttribute');
         }
         return;
     }
 
-    htmlElement.setAttribute(propName, String(newValue));
+    const text = String(newValue);
+    if (htmlElement.getAttribute(propName) === text) {
+        return;
+    }
+    htmlElement.setAttribute(propName, text);
+    debugDOM('setAttribute');
 }
 
 /**
@@ -1176,9 +1224,11 @@ function reconcileClassAttribute(htmlElement: HTMLElement, newProps: PropsRecord
     if (finalClass.trim()) {
         if (htmlElement.getAttribute('class') !== finalClass.trim()) {
             htmlElement.setAttribute("class", finalClass.trim());
+            debugDOM('setAttribute');
         }
     } else {
         htmlElement.removeAttribute("class");
+        debugDOM('removeAttribute');
     }
 }
 
@@ -1229,12 +1279,14 @@ function reconcileStyleAttribute(htmlElement: HTMLElement, newProps: PropsRecord
     if (!boundStyle) {
         appliedStyles.delete(htmlElement);
         htmlElement.removeAttribute("style");
+        debugDOM('removeAttribute');
         return;
     }
     if (showsBoundStyle(htmlElement, boundStyle)) {
         return;
     }
     htmlElement.style.cssText = boundStyle;
+    debugDOM('setAttribute');
     appliedStyles.set(htmlElement, {bound: boundStyle, serialised: htmlElement.getAttribute('style')});
 }
 

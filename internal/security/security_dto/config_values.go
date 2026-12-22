@@ -41,6 +41,13 @@ type SecurityHeadersValues struct {
 	// CrossOriginResourcePolicy sets the CORP header.
 	CrossOriginResourcePolicy string
 
+	// CrossOriginEmbedderPolicy sets the COEP header; empty disables it.
+	CrossOriginEmbedderPolicy string
+
+	// CrossOriginEmbedderPolicyPaths limits the COEP header to these URL path
+	// prefixes; empty applies it to every route.
+	CrossOriginEmbedderPolicyPaths []string
+
 	// PermissionsPolicy sets the Permissions-Policy header.
 	PermissionsPolicy string
 

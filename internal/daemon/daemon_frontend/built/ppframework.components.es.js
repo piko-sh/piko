@@ -109,6 +109,263 @@ const animationBehaviour = component => {
 
 registerBehaviour("animation", animationBehaviour);
 
+const runtimeKey = /* @__PURE__ */ Symbol.for("piko.debug.trace.runtime/1");
+
+const runtimes = globalThis;
+
+const traceRuntime = runtimes[runtimeKey] ??= {
+  active: void 0
+};
+
+const HIGH_SURROGATE_START = 55296;
+
+const HIGH_SURROGATE_END = 56319;
+
+function truncateText(value, maxLength) {
+  if (value.length <= maxLength) {
+    return value;
+  }
+  let end = Math.max(0, maxLength);
+  const lastCode = value.charCodeAt(end - 1);
+  if (end > 0 && lastCode >= HIGH_SURROGATE_START && lastCode <= HIGH_SURROGATE_END) {
+    end--;
+  }
+  return value.slice(0, end);
+}
+
+function debugTracer() {
+  return traceRuntime.active;
+}
+
+function debugSpan(name, detail) {
+  const tracer = debugTracer();
+  if (!tracer) {
+    return void 0;
+  }
+  const start = performance.now();
+  const context = tracer.captureContext() ?? null;
+  return () => {
+    tracer.recordSpan(name, performance.now() - start, detail, context);
+  };
+}
+
+function debugMark(name, detail) {
+  debugTracer()?.recordSpan(name, 0, detail);
+}
+
+function debugBind(callback) {
+  const tracer = debugTracer();
+  if (!tracer) {
+    return callback;
+  }
+  const context = tracer.captureContext();
+  return function(...args) {
+    return tracer.withContext(context, () => callback.apply(this, args));
+  };
+}
+
+function debugDOM(kind, count = 1) {
+  debugTracer()?.countDOM(kind, count);
+}
+
+function debugDOMSpan(component) {
+  return debugTracer()?.beginDOM(component);
+}
+
+const MAX_STATE_NODES = 128;
+
+const MAX_STATE_KEYS = 64;
+
+const MAX_STATE_DEPTH = 3;
+
+const MAX_STATE_STRING = 256;
+
+const MAX_STATE_KEY = 128;
+
+function copyPrimitive(walk, input) {
+  if (typeof input === "string") {
+    if (input.length > MAX_STATE_STRING) {
+      walk.truncated = true;
+    }
+    return truncateText(input, MAX_STATE_STRING);
+  }
+  if (input === null || input === void 0 || typeof input === "number" || typeof input === "boolean") {
+    return input;
+  }
+  return `[${typeof input}]`;
+}
+
+function copyObject(walk, input, depth) {
+  const result = /* @__PURE__ */ Object.create(null);
+  const keys = Object.getOwnPropertyNames(input);
+  if (keys.length > MAX_STATE_KEYS) {
+    walk.truncated = true;
+  }
+  for (const key of keys.slice(0, MAX_STATE_KEYS)) {
+    if (walk.budget <= 0) {
+      walk.truncated = true;
+      break;
+    }
+    const descriptor = Object.getOwnPropertyDescriptor(input, key);
+    result[truncateText(key, MAX_STATE_KEY)] = descriptor && "value" in descriptor ? visitValue(walk, descriptor.value, depth + 1) : "[accessor]";
+  }
+  return result;
+}
+
+function visitValue(walk, input, depth) {
+  if (--walk.budget < 0) {
+    walk.truncated = true;
+    return "[budget]";
+  }
+  if (input === null || typeof input !== "object") {
+    return copyPrimitive(walk, input);
+  }
+  if (walk.seen.has(input)) {
+    return "[circular]";
+  }
+  if (depth >= MAX_STATE_DEPTH) {
+    walk.truncated = true;
+    return "[object]";
+  }
+  walk.seen.add(input);
+  try {
+    return copyObject(walk, input, depth);
+  } catch {
+    return "[uninspectable]";
+  }
+}
+
+function snapshotState(value) {
+  const walk = {
+    budget: MAX_STATE_NODES,
+    truncated: false,
+    seen: /* @__PURE__ */ new WeakSet
+  };
+  const state = visitValue(walk, value, 0);
+  return {
+    schema: "piko.component-state/1",
+    state: state,
+    truncated: walk.truncated,
+    limits: {
+      nodes: MAX_STATE_NODES,
+      keys: MAX_STATE_KEYS,
+      depth: MAX_STATE_DEPTH,
+      string: MAX_STATE_STRING
+    },
+    getters_executed: false
+  };
+}
+
+const arrayMutatorMethods = [ "push", "pop", "shift", "unshift", "splice", "sort", "reverse" ];
+
+const REACTIVE_RAW = /* @__PURE__ */ Symbol.for("piko.reactivity.rawTarget");
+
+function toRaw(value) {
+  if (value === null || typeof value !== "object") {
+    return value;
+  }
+  const raw = value[REACTIVE_RAW];
+  return raw === void 0 ? value : raw;
+}
+
+function makeReactive(target, context, parentProp) {
+  if (typeof target !== "object" || target === null) {
+    return target;
+  }
+  if (target instanceof Node || isNonReactiveBuiltin(target)) {
+    return target;
+  }
+  if (Array.isArray(target)) {
+    return createArrayProxy(target, context, parentProp);
+  }
+  return createObjectProxy(target, context);
+}
+
+function isNonReactiveBuiltin(value) {
+  return value instanceof Date || value instanceof RegExp || value instanceof Map || value instanceof Set || value instanceof WeakMap || value instanceof WeakSet || value instanceof Promise;
+}
+
+function mustReturnRawValue(target, prop) {
+  const descriptor = Object.getOwnPropertyDescriptor(target, prop);
+  return descriptor?.configurable === false && descriptor.writable === false;
+}
+
+function createArrayProxy(arr, context, parentProp) {
+  return new Proxy(arr, {
+    get(target, prop, receiver) {
+      if (prop === REACTIVE_RAW) {
+        return target;
+      }
+      const value = Reflect.get(target, prop, receiver);
+      if (typeof prop === "string" && arrayMutatorMethods.includes(prop) && typeof value === "function") {
+        return function(...args) {
+          const result = value.apply(target, args);
+          if (context?.changedPropsSet && parentProp) {
+            context.changedPropsSet.add(parentProp);
+          }
+          if (context?.scheduleRender) {
+            debugMark("reactive.change", prop);
+            context.scheduleRender();
+          }
+          return result;
+        };
+      }
+      if (typeof value === "object" && value !== null && !(value instanceof Node)) {
+        if (mustReturnRawValue(target, prop)) {
+          return value;
+        }
+        return makeReactive(value, context, parentProp);
+      }
+      return value;
+    },
+    set(target, prop, value) {
+      target[prop] = value;
+      if (context?.changedPropsSet && parentProp) {
+        context.changedPropsSet.add(parentProp);
+      }
+      if (context?.scheduleRender) {
+        debugMark("reactive.change", typeof prop === "string" ? prop : parentProp);
+        context.scheduleRender();
+      }
+      return true;
+    }
+  });
+}
+
+function createObjectProxy(target, context) {
+  return new Proxy(target, {
+    get(proxyTarget, prop, receiver) {
+      if (prop === REACTIVE_RAW) {
+        return proxyTarget;
+      }
+      const value = Reflect.get(proxyTarget, prop, receiver);
+      if (typeof value === "object" && value !== null && !(value instanceof Node)) {
+        if (mustReturnRawValue(proxyTarget, prop)) {
+          return value;
+        }
+        const propKey = typeof prop === "string" ? prop : String(prop);
+        return makeReactive(value, context, propKey);
+      }
+      return value;
+    },
+    set(proxyTarget, prop, value) {
+      const oldVal = proxyTarget[prop];
+      if (oldVal === value && typeof value !== "object") {
+        return true;
+      }
+      proxyTarget[prop] = value;
+      if (context?.changedPropsSet && typeof prop === "string") {
+        context.changedPropsSet.add(prop);
+      }
+      if (context?.scheduleRender) {
+        debugMark("reactive.change", typeof prop === "string" ? prop : void 0);
+        context.scheduleRender();
+      }
+      return true;
+    }
+  });
+}
+
 function getPiko() {
   return window.piko;
 }
@@ -257,113 +514,6 @@ function normaliseChildren(children) {
 
 function isDef(x) {
   return x != null;
-}
-
-const arrayMutatorMethods = [ "push", "pop", "shift", "unshift", "splice", "sort", "reverse" ];
-
-const REACTIVE_RAW = /* @__PURE__ */ Symbol.for("piko.reactivity.rawTarget");
-
-function toRaw(value) {
-  if (value === null || typeof value !== "object") {
-    return value;
-  }
-  const raw = value[REACTIVE_RAW];
-  return raw === void 0 ? value : raw;
-}
-
-function makeReactive(target, context, parentProp) {
-  if (typeof target !== "object" || target === null) {
-    return target;
-  }
-  if (target instanceof Node || isNonReactiveBuiltin(target)) {
-    return target;
-  }
-  if (Array.isArray(target)) {
-    return createArrayProxy(target, context, parentProp);
-  }
-  return createObjectProxy(target, context);
-}
-
-function isNonReactiveBuiltin(value) {
-  return value instanceof Date || value instanceof RegExp || value instanceof Map || value instanceof Set || value instanceof WeakMap || value instanceof WeakSet || value instanceof Promise;
-}
-
-function mustReturnRawValue(target, prop) {
-  const descriptor = Object.getOwnPropertyDescriptor(target, prop);
-  return descriptor?.configurable === false && descriptor.writable === false;
-}
-
-function createArrayProxy(arr, context, parentProp) {
-  return new Proxy(arr, {
-    get(target, prop, receiver) {
-      if (prop === REACTIVE_RAW) {
-        return target;
-      }
-      const value = Reflect.get(target, prop, receiver);
-      if (typeof prop === "string" && arrayMutatorMethods.includes(prop) && typeof value === "function") {
-        return function(...args) {
-          const result = value.apply(target, args);
-          if (context?.changedPropsSet && parentProp) {
-            context.changedPropsSet.add(parentProp);
-          }
-          if (context?.scheduleRender) {
-            context.scheduleRender();
-          }
-          return result;
-        };
-      }
-      if (typeof value === "object" && value !== null && !(value instanceof Node)) {
-        if (mustReturnRawValue(target, prop)) {
-          return value;
-        }
-        return makeReactive(value, context, parentProp);
-      }
-      return value;
-    },
-    set(target, prop, value) {
-      target[prop] = value;
-      if (context?.changedPropsSet && parentProp) {
-        context.changedPropsSet.add(parentProp);
-      }
-      if (context?.scheduleRender) {
-        context.scheduleRender();
-      }
-      return true;
-    }
-  });
-}
-
-function createObjectProxy(target, context) {
-  return new Proxy(target, {
-    get(proxyTarget, prop, receiver) {
-      if (prop === REACTIVE_RAW) {
-        return proxyTarget;
-      }
-      const value = Reflect.get(proxyTarget, prop, receiver);
-      if (typeof value === "object" && value !== null && !(value instanceof Node)) {
-        if (mustReturnRawValue(proxyTarget, prop)) {
-          return value;
-        }
-        const propKey = typeof prop === "string" ? prop : String(prop);
-        return makeReactive(value, context, propKey);
-      }
-      return value;
-    },
-    set(proxyTarget, prop, value) {
-      const oldVal = proxyTarget[prop];
-      if (oldVal === value && typeof value !== "object") {
-        return true;
-      }
-      proxyTarget[prop] = value;
-      if (context?.changedPropsSet && typeof prop === "string") {
-        context.changedPropsSet.add(prop);
-      }
-      if (context?.scheduleRender) {
-        context.scheduleRender();
-      }
-      return true;
-    }
-  });
 }
 
 function isUndef(x) {
@@ -529,6 +679,7 @@ function patchSameFragment(oldVNode, newVNode, oldElm, parentElement, nextSiblin
     patchHiddenFragment(oldVNode, newVNode, oldElm, oldIsHidden, parentElement, nextSiblingNode, refs);
   } else if (oldIsHidden && oldElm?.nodeType === Node.COMMENT_NODE) {
     parentElement.replaceChild(createElm(newVNode, refs, isSvgParent(parentElement)), oldElm);
+    debugDOM("replaceChild");
     newVNode.elm = void 0;
   } else if (!oldIsHidden) {
     updateChildren(parentElement, oldVNode.children ?? [], newVNode.children ?? [], refs, nextSiblingNode);
@@ -536,6 +687,7 @@ function patchSameFragment(oldVNode, newVNode, oldElm, parentElement, nextSiblin
   } else {
     removeVNode(oldVNode, parentElement, refs);
     parentElement.insertBefore(createElm(newVNode, refs, isSvgParent(parentElement)), nextSiblingNode);
+    debugDOM("insertBefore");
     newVNode.elm = void 0;
   }
 }
@@ -545,14 +697,17 @@ function patchElementWithReplacement(oldVNode, newVNode, oldElm, parentElement, 
   if (entry?.element.parentNode === parentElement) {
     if (hasWatchedPropsChanged(entry, newVNode.props)) {
       parentElement.removeChild(entry.element);
+      debugDOM("removeChild");
       clearElmRefsRecursive(oldVNode, refs);
       parentElement.insertBefore(createElm(newVNode, refs, isSvgParent(parentElement)), nextSiblingNode);
+      debugDOM("insertBefore");
     } else {
       newVNode.elm = entry.element;
     }
   } else {
     clearElmRefsRecursive(oldVNode, refs);
     parentElement.insertBefore(createElm(newVNode, refs, isSvgParent(parentElement)), nextSiblingNode);
+    debugDOM("insertBefore");
   }
 }
 
@@ -566,8 +721,10 @@ function patchSameVNode(oldVNode, newVNode, oldElm, parentElement, nextSiblingNo
     const newContent = createElm(newVNode, refs, isSvgParent(parentElement));
     if (oldElm.parentNode === parentElement) {
       parentElement.replaceChild(newContent, oldElm);
+      debugDOM("replaceChild");
     } else {
       parentElement.insertBefore(newContent, nextSiblingNode);
+      debugDOM("insertBefore");
     }
     return;
   }
@@ -580,6 +737,7 @@ function patchSameVNode(oldVNode, newVNode, oldElm, parentElement, nextSiblingNo
     return;
   }
   parentElement.insertBefore(createElm(newVNode, refs, isSvgParent(parentElement)), nextSiblingNode);
+  debugDOM("insertBefore");
 }
 
 function patch(oldVNode, newVNode, refs, parentElement, nextSiblingNode) {
@@ -603,6 +761,7 @@ function patch(oldVNode, newVNode, refs, parentElement, nextSiblingNode) {
       const newIsHidden = isVNodeHidden(newVNode);
       const newContent = createElm(newVNode, refs, isSvgParent(parentElement));
       parentElement.insertBefore(newContent, nextSiblingNode);
+      debugDOM("insertBefore");
       newVNode.elm = newIsHidden ? newContent : void 0;
     }
     return;
@@ -614,6 +773,7 @@ function patch(oldVNode, newVNode, refs, parentElement, nextSiblingNode) {
       removeVNode(oldVNode, parentElement, refs);
     }
     parentElement.insertBefore(createElm(newVNode, refs, isSvgParent(parentElement)), nextSiblingNode);
+    debugDOM("insertBefore");
   }
 }
 
@@ -622,19 +782,23 @@ function patchHiddenFragment(oldVNode, newVNode, oldElm, oldIsHidden, parentElem
     removeVNode(oldVNode, parentElement, refs);
     const placeholder = createElm(newVNode, refs, isSvgParent(parentElement));
     parentElement.insertBefore(placeholder, nextSiblingNode);
+    debugDOM("insertBefore");
     newVNode.elm = placeholder;
   } else if (oldElm?.nodeType === Node.COMMENT_NODE) {
     const message = `hidden fragment _k=${newVNode.key ?? `err-H2H`}`;
     if (oldElm.nodeValue !== message) {
       oldElm.nodeValue = message;
+      debugDOM("nodeValue");
     }
   } else {
     if (oldElm?.parentNode === parentElement) {
       parentElement.removeChild(oldElm);
+      debugDOM("removeChild");
     }
     clearElmRefsRecursive(oldVNode, refs);
     const placeholder = createElm(newVNode, refs, isSvgParent(parentElement));
     parentElement.insertBefore(placeholder, nextSiblingNode);
+    debugDOM("insertBefore");
     newVNode.elm = placeholder;
   }
 }
@@ -644,18 +808,22 @@ function patchHiddenElement(_oldVNode, newVNode, oldElm, parentElement, nextSibl
     const placeholder = createElm(newVNode, refs, isSvgParent(parentElement));
     if (oldElm.parentNode === parentElement) {
       parentElement.replaceChild(placeholder, oldElm);
+      debugDOM("replaceChild");
     } else {
       parentElement.insertBefore(placeholder, nextSiblingNode);
+      debugDOM("insertBefore");
     }
     newVNode.elm = placeholder;
   } else if (oldElm?.nodeType === Node.COMMENT_NODE) {
     const message = `hidden node _k=${newVNode.key ?? `err-elemH2H`}`;
     if (oldElm.nodeValue !== message) {
       oldElm.nodeValue = message;
+      debugDOM("nodeValue");
     }
   } else if (!oldElm) {
     const placeholder = createElm(newVNode, refs, isSvgParent(parentElement));
     parentElement.insertBefore(placeholder, nextSiblingNode);
+    debugDOM("insertBefore");
     newVNode.elm = placeholder;
   }
 }
@@ -680,6 +848,7 @@ function createElm(vnode, refs, isSvg) {
       if (vnode.children) {
         for (const child of vnode.children) {
           fragmentDoc.appendChild(createElm(child, refs, isSvg));
+          debugDOM("appendChild");
         }
       }
       return fragmentDoc;
@@ -706,6 +875,7 @@ function createElementNode(elVNode, refs, isSvg) {
   } else if (elVNode.children) {
     for (const child of elVNode.children) {
       elementNode.appendChild(createElm(child, refs, childSvg));
+      debugDOM("appendChild");
     }
   }
   syncSelectValue(elementNode, elVNode.props);
@@ -742,6 +912,7 @@ function removeVNode(vnodeToRemove, parentElement, refs = null) {
     }
   } else if (vnodeToRemove.elm?.parentNode === parentElement) {
     parentElement.removeChild(vnodeToRemove.elm);
+    debugDOM("removeChild");
   }
   clearElmRefsRecursive(vnodeToRemove, refs);
 }
@@ -752,6 +923,7 @@ function addVNodes(parentElement, referenceNode, vnodesToAdd, startIndex, endInd
     if (childVNode) {
       const createdDomMaterial = createElm(childVNode, refs, isSvgParent(parentElement));
       parentElement.insertBefore(createdDomMaterial, referenceNode);
+      debugDOM("insertBefore");
       if (childVNode._type === "fragment" && !isVNodeHidden(childVNode)) {
         childVNode.elm = void 0;
       }
@@ -795,6 +967,7 @@ function patchElementVNode(domElement, oldVNode, newVNode, refs) {
   if (newVNode.html != null) {
     if (oldVNode.children && oldVNode.children.length > 0) {
       domElement.textContent = "";
+      debugDOM("textContent");
     }
     if (oldVNode.html !== newVNode.html) {
       domElement.innerHTML = newVNode.html;
@@ -819,6 +992,7 @@ function patchVNode(domElement, oldVNode, newVNode, refs) {
       const message = `hidden node _k=${newVNode.key ?? "no-key"}`;
       if (domElement.nodeValue !== message) {
         domElement.nodeValue = message;
+        debugDOM("nodeValue");
       }
     }
     return;
@@ -826,10 +1000,12 @@ function patchVNode(domElement, oldVNode, newVNode, refs) {
   if (newVNode._type === "text") {
     if (oldVNode.text !== newVNode.text) {
       domElement.nodeValue = newVNode.text ?? "";
+      debugDOM("nodeValue");
     }
   } else if (newVNode._type === "comment") {
     if (oldVNode.text !== newVNode.text) {
       domElement.nodeValue = newVNode.text ?? "";
+      debugDOM("nodeValue");
     }
   } else if (newVNode._type === "element") {
     patchElementVNode(domElement, oldVNode, newVNode, refs);
@@ -843,6 +1019,7 @@ function patchAndRelocateToEnd(oldVNode, newVNode, nextOldSibling, oldEndVNode, 
   const referenceForMove = getFirstDomElementRecursive(oldEndVNode)?.nextSibling ?? overallInsertBeforeNode;
   if (domToMove) {
     parentElement.insertBefore(domToMove, referenceForMove);
+    debugDOM("insertBefore");
   }
 }
 
@@ -852,6 +1029,7 @@ function patchAndRelocateToStart(oldVNode, newVNode, oldStartVNode, refs, parent
   const domToMove = newVNode.elm ?? getFirstDomElementRecursive(newVNode);
   if (domToMove) {
     parentElement.insertBefore(domToMove, referenceForPatch ?? overallInsertBeforeNode);
+    debugDOM("insertBefore");
   }
 }
 
@@ -883,6 +1061,7 @@ function resolveKeyedChild(oldChildren, oldKeyToIdxMap, newStartVNode, oldStartV
     const domToActuallyMove = newStartVNode.elm ?? getFirstDomElementRecursive(newStartVNode);
     if (domToActuallyMove && referenceForInsert !== domToActuallyMove) {
       parentElement.insertBefore(domToActuallyMove, referenceForInsert ?? overallInsertBeforeNode);
+      debugDOM("insertBefore");
     }
     return;
   }
@@ -993,6 +1172,7 @@ function removeStaleProps(htmlElement, oldProps, newProps, refs) {
       delete refs[oldProps[propName]];
     } else if (!isReservedProp(propName)) {
       htmlElement.removeAttribute(propName);
+      debugDOM("removeAttribute");
     }
   }
 }
@@ -1020,11 +1200,15 @@ function isControlledProp(propName, props) {
 }
 
 function setBooleanAttribute(element, name, enabled) {
-  element.toggleAttribute(name, enabled);
+  if (element.hasAttribute(name) !== enabled) {
+    element.toggleAttribute(name, enabled);
+    debugDOM(enabled ? "setAttribute" : "removeAttribute");
+  }
   if (name === "checked" && element.tagName === "INPUT") {
     const input = element;
     if (input.checked !== enabled) {
       input.checked = enabled;
+      debugDOM("checked");
     }
   }
 }
@@ -1048,17 +1232,24 @@ function applyAttributeValue(htmlElement, propName, newValue) {
     if (formValue) {
       clearFormValue(htmlElement);
     }
+    debugDOM("removeAttribute");
     return;
   }
   if (formValue) {
     if (htmlElement.value !== String(newValue)) {
       htmlElement.value = String(newValue);
+      debugDOM("value");
     }
     return;
   }
   if (typeof newValue === "object") {
     try {
-      htmlElement.setAttribute(propName, JSON.stringify(newValue));
+      const serialised = JSON.stringify(newValue);
+      if (htmlElement.getAttribute(propName) === serialised) {
+        return;
+      }
+      htmlElement.setAttribute(propName, serialised);
+      debugDOM("setAttribute");
     } catch (error) {
       console.warn("[renderer] Failed to JSON.stringify prop, falling back to String():", {
         propName: propName,
@@ -1066,10 +1257,16 @@ function applyAttributeValue(htmlElement, propName, newValue) {
         error: error
       });
       htmlElement.setAttribute(propName, String(newValue));
+      debugDOM("setAttribute");
     }
     return;
   }
-  htmlElement.setAttribute(propName, String(newValue));
+  const text = String(newValue);
+  if (htmlElement.getAttribute(propName) === text) {
+    return;
+  }
+  htmlElement.setAttribute(propName, text);
+  debugDOM("setAttribute");
 }
 
 function applyPropValue(htmlElement, propName, oldValue, newValue, refs) {
@@ -1122,9 +1319,11 @@ function reconcileClassAttribute(htmlElement, newProps) {
   if (finalClass.trim()) {
     if (htmlElement.getAttribute("class") !== finalClass.trim()) {
       htmlElement.setAttribute("class", finalClass.trim());
+      debugDOM("setAttribute");
     }
   } else {
     htmlElement.removeAttribute("class");
+    debugDOM("removeAttribute");
   }
 }
 
@@ -1142,12 +1341,14 @@ function reconcileStyleAttribute(htmlElement, newProps) {
   if (!boundStyle) {
     appliedStyles.delete(htmlElement);
     htmlElement.removeAttribute("style");
+    debugDOM("removeAttribute");
     return;
   }
   if (showsBoundStyle(htmlElement, boundStyle)) {
     return;
   }
   htmlElement.style.cssText = boundStyle;
+  debugDOM("setAttribute");
   appliedStyles.set(htmlElement, {
     bound: boundStyle,
     serialised: htmlElement.getAttribute("style")
@@ -1589,7 +1790,16 @@ function createSlotManager(options) {
   };
 }
 
-function createLifecycleManager() {
+function runCallbacks(spanName, component, callbacks, ...args) {
+  const end = debugSpan(spanName, component);
+  try {
+    callbacks.forEach(callback => callback(...args));
+  } finally {
+    end?.();
+  }
+}
+
+function createLifecycleManager(component) {
   const onConnectedCallbacks = [];
   const onDisconnectedCallbacks = [];
   const onBeforeRenderCallbacks = [];
@@ -1621,22 +1831,22 @@ function createLifecycleManager() {
         return;
       }
       connectedOnce = true;
-      onConnectedCallbacks.forEach(cb => cb());
+      runCallbacks("lifecycle.connected", component, onConnectedCallbacks);
     },
     executeDisconnected() {
-      onDisconnectedCallbacks.forEach(cb => cb());
+      runCallbacks("lifecycle.disconnected", component, onDisconnectedCallbacks);
     },
     executeBeforeRender() {
-      onBeforeRenderCallbacks.forEach(cb => cb());
+      runCallbacks("lifecycle.before-render", component, onBeforeRenderCallbacks);
     },
     executeAfterRender() {
-      onAfterRenderCallbacks.forEach(cb => cb());
+      runCallbacks("lifecycle.after-render", component, onAfterRenderCallbacks);
     },
     executeUpdated(changedProperties) {
-      onUpdatedCallbacks.forEach(cb => cb(changedProperties));
+      runCallbacks("lifecycle.updated", component, onUpdatedCallbacks, changedProperties);
     },
     executeCleanups() {
-      onCleanupCallbacks.forEach(cb => cb());
+      runCallbacks("lifecycle.cleanup", component, onCleanupCallbacks);
       onCleanupCallbacks.length = 0;
     },
     resetConnectedState() {
@@ -1891,14 +2101,27 @@ function reflectChangedProps(ctx) {
 }
 
 function executeRender(ctx) {
-  const {getShadowRoot: getShadowRoot, isConnected: isConnected, renderVDOM: renderVDOM, refs: refs, lifecycleManager: lifecycleManager, onRenderComplete: onRenderComplete} = ctx.options;
+  const {getShadowRoot: getShadowRoot, isConnected: isConnected, renderVDOM: renderVDOM, refs: refs, lifecycleManager: lifecycleManager, onRenderComplete: onRenderComplete, componentName: componentName} = ctx.options;
   const shadowRoot = getShadowRoot();
   if (!shadowRoot || !isConnected()) {
     return ctx.oldVDOM;
   }
   lifecycleManager.executeBeforeRender();
-  const newVirtualTree = renderVDOM();
-  patch(ctx.oldVDOM, newVirtualTree, refs, shadowRoot, null);
+  const vdomSpan = debugSpan("render.vdom", componentName);
+  let newVirtualTree;
+  try {
+    newVirtualTree = renderVDOM();
+  } finally {
+    vdomSpan?.();
+  }
+  const patchSpan = debugSpan("render.patch", componentName);
+  const domSpan = debugDOMSpan(componentName ?? "");
+  try {
+    patch(ctx.oldVDOM, newVirtualTree, refs, shadowRoot, null);
+  } finally {
+    domSpan?.();
+    patchSpan?.();
+  }
   reflectChangedProps(ctx);
   lifecycleManager.executeAfterRender();
   onRenderComplete?.();
@@ -1917,6 +2140,7 @@ function createRenderScheduler(options) {
   };
   return {
     scheduleRender() {
+      debugMark(renderScheduled ? "render.coalesced" : "render.schedule", options.componentName);
       if (options.isInitialising()) {
         pendingAfterInit = true;
         return;
@@ -1926,13 +2150,15 @@ function createRenderScheduler(options) {
       }
       if (!renderScheduled) {
         renderScheduled = true;
-        queueMicrotask(() => {
+        const queuedSpan = debugSpan("render.queue");
+        queueMicrotask(debugBind(() => {
+          queuedSpan?.();
           renderScheduled = false;
           if (options.isConnected()) {
             oldVDOM = executeRender(ctx);
             options.lifecycleManager.executeConnected();
           }
-        });
+        }));
       }
     },
     render() {
@@ -1952,6 +2178,118 @@ function createRenderScheduler(options) {
     },
     hasPendingAfterInit() {
       return pendingAfterInit;
+    }
+  };
+}
+
+const PAGE_STATE_ISLAND_ID = "piko-page-state";
+
+const PAGE_STATE_VERSION = 1;
+
+const MAX_PAGE_STATE_BYTES = 1024 * 1024;
+
+const parsedIslands = /* @__PURE__ */ new WeakMap;
+
+const warnedReasons = /* @__PURE__ */ new Set;
+
+function warnOnce(reason) {
+  if (warnedReasons.has(reason)) {
+    return;
+  }
+  warnedReasons.add(reason);
+  console.warn(`PageStateService: ${reason}`);
+}
+
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+const UNSAFE_KEYS = /* @__PURE__ */ new Set([ "__proto__", "constructor", "prototype" ]);
+
+function parseIsland(element) {
+  const text = element.textContent ?? "";
+  if (text.length === 0) {
+    return null;
+  }
+  if (text.length > MAX_PAGE_STATE_BYTES) {
+    warnOnce(`the initial-state island is ${text.length} bytes, over the ${MAX_PAGE_STATE_BYTES} limit; ignored`);
+    return null;
+  }
+  let raw;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    warnOnce("the initial-state island is not JSON; ignored");
+    return null;
+  }
+  if (!isRecord(raw) || typeof raw.v !== "number") {
+    warnOnce("the initial-state island has no version; ignored");
+    return null;
+  }
+  if (raw.v !== PAGE_STATE_VERSION) {
+    warnOnce(`the initial-state island is version ${raw.v}, this client reads ${PAGE_STATE_VERSION}; ignored`);
+    return null;
+  }
+  const island = {
+    v: raw.v
+  };
+  if (isRecord(raw.page)) {
+    island.page = raw.page;
+  }
+  if (isRecord(raw.components)) {
+    const components = {};
+    for (const [tag, slice] of Object.entries(raw.components)) {
+      if (isRecord(slice)) {
+        components[tag] = slice;
+      }
+    }
+    island.components = components;
+  }
+  return island;
+}
+
+function readIsland(doc) {
+  if (!doc) {
+    return null;
+  }
+  const element = doc.getElementById(PAGE_STATE_ISLAND_ID);
+  if (!element) {
+    return null;
+  }
+  if (parsedIslands.has(element)) {
+    return parsedIslands.get(element) ?? null;
+  }
+  const island = parseIsland(element);
+  parsedIslands.set(element, island);
+  return island;
+}
+
+function createPageStateService(options = {}) {
+  const doc = options.document ?? (typeof document !== "undefined" ? document : void 0);
+  return {
+    read() {
+      return readIsland(doc);
+    },
+    getPageState() {
+      return readIsland(doc)?.page;
+    },
+    applyComponentState(tagName, state) {
+      const slice = readIsland(doc)?.components?.[tagName.toLowerCase()];
+      if (!slice) {
+        return 0;
+      }
+      let applied = 0;
+      for (const [key, value] of Object.entries(slice)) {
+        if (UNSAFE_KEYS.has(key) || value === void 0) {
+          continue;
+        }
+        if (!Object.prototype.hasOwnProperty.call(state, key)) {
+          continue;
+        }
+        state[key] = value;
+        applied++;
+      }
+      return applied;
     }
   };
 }
@@ -1984,6 +2322,7 @@ const _PPElement = class _PPElement extends HTMLElement {
     this._stateManager = createStateManager({
       tagName: this.tagName
     });
+    this._pageStateService = createPageStateService();
     this._formAssociation = createFormAssociation({
       host: this,
       formAssociated: constructor.formAssociated
@@ -2002,7 +2341,7 @@ const _PPElement = class _PPElement extends HTMLElement {
       getShadowRoot: () => this.shadowRoot,
       tagName: this.tagName
     });
-    this._lifecycleManager = createLifecycleManager();
+    this._lifecycleManager = createLifecycleManager(this.localName);
     this._attributeSyncService = createAttributeSyncService({
       host: this,
       propTypeRegistry: this._propTypeRegistry,
@@ -2010,6 +2349,7 @@ const _PPElement = class _PPElement extends HTMLElement {
       getDefaults: () => this._getDefaults()
     });
     this._renderScheduler = createRenderScheduler({
+      componentName: this.localName,
       getShadowRoot: () => this.shadowRoot,
       isConnected: () => this.isConnected,
       isInitialising: () => this._attributeSyncService.isInitialising(),
@@ -2061,6 +2401,9 @@ const _PPElement = class _PPElement extends HTMLElement {
   }
   get effectiveDisabled() {
     return Boolean(this.state?.disabled) || this._formDisabled;
+  }
+  [/* @__PURE__ */ Symbol.for("piko.debug.state")]() {
+    return snapshotState(toRaw(this._stateManager.getState()));
   }
   get state() {
     return this._stateManager.getState();
@@ -2118,6 +2461,7 @@ const _PPElement = class _PPElement extends HTMLElement {
           state[propName] = defaults[propName];
         }
       }
+      this._pageStateService.applyComponentState(this.tagName.toLowerCase(), state);
     }
     this._attributeSyncService.syncAllAttributesToState();
     if (this._formAssociation.isFormAssociated()) {

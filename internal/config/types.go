@@ -594,6 +594,22 @@ type SecurityHeadersConfig struct {
 	// "same-origin".
 	CrossOriginResourcePolicy *string `json:"crossOriginResourcePolicy" yaml:"crossOriginResourcePolicy" default:"same-origin" env:"PIKO_SECURITY_CORP" flag:"crossOriginResourcePolicy" usage:"Cross-Origin-Resource-Policy header value."`
 
+	// CrossOriginEmbedderPolicy sets the Cross-Origin-Embedder-Policy header. Valid values
+	// are "require-corp" or "credentialless". Default: "" (not set).
+	//
+	// Together with the default Cross-Origin-Opener-Policy of "same-origin" this makes a
+	// page cross-origin isolated, which browsers require before they expose
+	// SharedArrayBuffer and shared WebAssembly memory (threaded Wasm components). Every
+	// subresource the page loads must then opt in through CORP or CORS, so the header is
+	// opt-in and can be limited to the routes that need it with
+	// CrossOriginEmbedderPolicyPaths.
+	CrossOriginEmbedderPolicy *string `json:"crossOriginEmbedderPolicy" yaml:"crossOriginEmbedderPolicy" default:"" env:"PIKO_SECURITY_COEP" flag:"crossOriginEmbedderPolicy" usage:"Cross-Origin-Embedder-Policy header value (require-corp or credentialless); empty disables it." validate:"omitempty,oneof=require-corp credentialless"`
+
+	// CrossOriginEmbedderPolicyPaths lists the URL path prefixes that receive the
+	// Cross-Origin-Embedder-Policy header. When empty, every route receives it once
+	// CrossOriginEmbedderPolicy is set.
+	CrossOriginEmbedderPolicyPaths []string `json:"crossOriginEmbedderPolicyPaths" yaml:"crossOriginEmbedderPolicyPaths" env:"PIKO_SECURITY_COEP_PATHS" usage:"URL path prefixes that receive the Cross-Origin-Embedder-Policy header; empty means every route."`
+
 	// PermissionsPolicy sets the Permissions-Policy header (formerly Feature-Policy) which
 	// controls which browser features can be used. Default: "" (not set).
 	PermissionsPolicy *string `json:"permissionsPolicy" yaml:"permissionsPolicy" default:"" env:"PIKO_SECURITY_PERMISSIONS_POLICY" flag:"permissionsPolicy" usage:"Permissions-Policy header value."`

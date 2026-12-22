@@ -192,9 +192,10 @@ func (builder *HTTPRouterBuilder) setupStaticRoutes(
 		daemon_frontend.RuntimeVersion(),
 		cacheControlForMode(noCache, cacheControlImmutable),
 		routerConfig.CoreRuntimeBuild,
+		routerConfig.FrameworkAssets,
 	)
-	router.Get(routerConfig.DistServePath+"/*", frontendHandler.ServeHTTP)
-	router.Get(daemon_frontend.RuntimeRecoveryURL, serveRuntimeRecovery)
+	mountFrameworkRoutes(router, routerConfig.DistServePath, frontendHandler)
+	router.Get(daemon_frontend.RuntimeRecoveryURL, frontendHandler.serveRuntimeRecovery)
 	router.Get("/theme.css", builder.serveTheme(registryService))
 	router.Get("/sitemap.xml", builder.serveSitemapArtefact(registryService, "sitemap.xml", sitemapCacheControl))
 	router.Get("/sitemap-{number}.xml", builder.serveSitemapChunk(registryService, sitemapCacheControl))
@@ -204,6 +205,13 @@ func (builder *HTTPRouterBuilder) setupStaticRoutes(
 	router.Get("/_piko/video/{artefactID}/master.m3u8", builder.serveVideoMasterPlaylist(registryService, noCache))
 	router.Get("/_piko/video/{artefactID}/{quality}/manifest.m3u8", builder.serveVideoVariantPlaylist(registryService, noCache))
 	router.Get("/_piko/video/{artefactID}/{quality}/{chunk}", builder.serveVideoChunk(registryService))
+
+	if routerConfig.GoScriptProducts != nil {
+		router.Get("/_piko/gs/*", routerConfig.GoScriptProducts.ServeHTTP)
+	}
+	if routerConfig.GoScriptCatalogue != nil {
+		router.Get("/_piko/dev/gs", routerConfig.GoScriptCatalogue.ServeHTTP)
+	}
 
 	if publicDownloadHandler != nil {
 		router.Get("/_piko/storage/public/*", publicDownloadHandler.ServeHTTP)
@@ -430,6 +438,9 @@ type variantResolutionContext struct {
 	// storage key (true) rather than its stable logical ID (false). It selects the cache
 	// policy: a content-addressed URL is immutable-safe, a stable URL must revalidate.
 	foundByStorageKey bool
+
+	// explicitVariant marks a logical URL that names a specific variant.
+	explicitVariant bool
 }
 
 // serveArtefact returns an HTTP handler that serves artefact content.
@@ -488,6 +499,7 @@ func (builder *HTTPRouterBuilder) serveArtefact(
 			variantGenerator:  variantGenerator,
 			disableHTTPCache:  disableHTTPCache,
 			foundByStorageKey: lookup.foundByStorageKey,
+			explicitVariant:   variantParam != "",
 		}
 
 		variant := builder.resolveVariant(ctx, vrc, lookup, artefactID, variantParam)
@@ -608,6 +620,11 @@ func (builder *HTTPRouterBuilder) resolveVariantByArtefactID(
 	baseVariantID := variantSource
 	if variantParam != "" {
 		baseVariantID = variantParam
+	} else if builder.selectVariant(artefact, variantTranspiledJS) != nil {
+		// A TypeScript asset is registered under its ".js" ID, so a request without a
+		// variant parameter gets its JavaScript output and never the TypeScript source,
+		// which a browser would refuse to run as a module.
+		baseVariantID = variantTranspiledJS
 	}
 
 	variant := builder.selectVariant(artefact, baseVariantID)
@@ -1062,9 +1079,7 @@ func writeStaticVariantResponse(
 
 	blobStream, err := registryService.GetVariantData(ctx, variant)
 	if err != nil {
-		l.ReportError(ctx, span, err, "Failed to get blob stream for variant",
-			logger_domain.String(logFieldVariantID, variant.VariantID))
-		http.Error(w, errMessageInternalServer, http.StatusInternalServerError)
+		writeVariantDataError(ctx, w, span, err, "", variant.VariantID)
 		return
 	}
 	defer func() { _ = blobStream.Close() }()
@@ -1310,16 +1325,16 @@ func serveVariantResponse(
 		return
 	}
 
-	blobStream, err := vrc.registryService.GetVariantData(ctx, bestVariant)
+	blobStream, servedVariant, err := openVariantData(ctx, vrc.registryService, bestVariant, requestedVariant)
 	if err != nil {
-		l.ReportError(ctx, vrc.span, err, "Failed to get blob stream for variant",
-			logger_domain.String(logFieldArtefactID, artefact.ID),
-			logger_domain.String(logFieldVariantID, bestVariant.VariantID),
-		)
-		http.Error(vrc.w, errMessageInternalServer, http.StatusInternalServerError)
+		writeVariantDataError(ctx, vrc.w, vrc.span, err, artefact.ID, bestVariant.VariantID)
 		return
 	}
 	defer func() { _ = blobStream.Close() }()
+	if servedVariant != bestVariant {
+		bestVariant = servedVariant
+		etag = bestVariant.MetadataTags.Get(registry_dto.TagEtag)
+	}
 
 	httpResponseSize.Record(ctx, bestVariant.SizeBytes)
 
@@ -1341,6 +1356,69 @@ func serveVariantResponse(
 	if _, err := io.Copy(vrc.w, blobStream); err != nil {
 		l.Warn(ctx, "Error while streaming artefact to client", logger_domain.String(logFieldError, err.Error()))
 	}
+}
+
+// openVariantData opens the bytes of preferred, falling back to fallback when the
+// preferred variant's blob is missing. A compressed sibling whose blob was collected (by
+// a dev rebuild, or a blob store pruned under a running server) must not fail a request
+// the uncompressed variant can still answer.
+//
+// Takes registryService (registry_domain.RegistryService) which reads blobs.
+// Takes preferred (*registry_dto.Variant) which is the variant chosen for the request.
+// Takes fallback (*registry_dto.Variant) which is served when preferred's blob is
+// missing; it may equal preferred.
+//
+// Returns io.ReadCloser which streams the served variant.
+// Returns *registry_dto.Variant which is the variant that is served.
+// Returns error which wraps registry_domain.ErrBlobNotFound when neither blob exists.
+func openVariantData(
+	ctx context.Context,
+	registryService registry_domain.RegistryService,
+	preferred *registry_dto.Variant,
+	fallback *registry_dto.Variant,
+) (io.ReadCloser, *registry_dto.Variant, error) {
+	stream, err := registryService.GetVariantData(ctx, preferred)
+	if err == nil {
+		return stream, preferred, nil
+	}
+	if !errors.Is(err, registry_domain.ErrBlobNotFound) || fallback == nil || fallback == preferred {
+		return nil, nil, err
+	}
+	_, l := logger_domain.From(ctx, log)
+	l.Warn(ctx, "A variant's blob is missing; serving the uncompressed variant instead",
+		logger_domain.String(logFieldVariantID, preferred.VariantID),
+		logger_domain.String("fallbackVariantID", fallback.VariantID))
+	stream, fallbackErr := registryService.GetVariantData(ctx, fallback)
+	if fallbackErr != nil {
+		return nil, nil, errors.Join(err, fallbackErr)
+	}
+	return stream, fallback, nil
+}
+
+// writeVariantDataError answers a request whose variant bytes cannot be read: 404 with
+// no-store when the blob is missing, which a reload after the next build recovers from,
+// and 500 for any other failure.
+//
+// Takes w (http.ResponseWriter) which receives the error.
+// Takes span (trace.Span) which records it.
+// Takes err (error) which is the read failure.
+// Takes artefactID (string) which names the artefact, or "".
+// Takes variantID (string) which names the variant.
+func writeVariantDataError(ctx context.Context, w http.ResponseWriter, span trace.Span, err error, artefactID, variantID string) {
+	_, l := logger_domain.From(ctx, log)
+	if errors.Is(err, registry_domain.ErrBlobNotFound) {
+		l.Warn(ctx, "A variant's blob is missing; answering 404 until it is rebuilt",
+			logger_domain.String(logFieldArtefactID, artefactID),
+			logger_domain.String(logFieldVariantID, variantID))
+		span.SetStatus(codes.Error, "variant blob missing")
+		w.Header().Set("Cache-Control", "no-store")
+		http.Error(w, "Not Found", http.StatusNotFound)
+		return
+	}
+	l.ReportError(ctx, span, err, "Failed to get blob stream for variant",
+		logger_domain.String(logFieldArtefactID, artefactID),
+		logger_domain.String(logFieldVariantID, variantID))
+	http.Error(w, errMessageInternalServer, http.StatusInternalServerError)
 }
 
 // findBestCompressedVariant selects the encoding of base to serve for the client's

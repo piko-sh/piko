@@ -12,6 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// This project stands against fascism, authoritarianism, and all forms of
+// oppression. We built this to empower people, not to enable those who would
+// strip others of their rights and dignity.
+
 //go:build !unix
 
 package browser
@@ -32,5 +36,5 @@ func configureServerProcessGroup(_ *exec.Cmd) {}
 //
 // Returns error when the process cannot be killed.
 func killServerProcessTree(command *exec.Cmd) error {
-	return command.Process.Kill()
+	return ignoreFinishedProcess(command.Process.Kill())
 }

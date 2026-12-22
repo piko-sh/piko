@@ -29,7 +29,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/config"
-	"piko.sh/piko/internal/config/config_domain"
+	"piko.sh/piko/internal/config/website"
 	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 )
 
@@ -44,29 +44,29 @@ func (f fixedManifestProvider) Load(context.Context) (*pagecontract_dto.Manifest
 
 func TestResolveWebsiteConfig_ReadsConfigJSONWithItsFingerprint(t *testing.T) {
 	baseDir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(baseDir, config_domain.WebsiteConfigFileName), []byte(`{"name":"File Site"}`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(baseDir, website.FileName), []byte(`{"name":"File Site"}`), 0o600))
 	c := newResolvedContainer(t, baseDir)
 
 	websiteConfig, fingerprint, err := c.resolveWebsiteConfig(t.Context())
 
 	require.NoError(t, err)
 	assert.Equal(t, "File Site", websiteConfig.Name)
-	want, err := config_domain.WebsiteConfigFingerprint(config.WebsiteConfig{Name: "File Site"})
+	want, err := website.Fingerprint(config.WebsiteConfig{Name: "File Site"})
 	require.NoError(t, err)
 	assert.Equal(t, want, fingerprint)
 }
 
 func TestResolveWebsiteConfig_AppliesTheSizeLimitAndValidation(t *testing.T) {
 	baseDir := t.TempDir()
-	path := filepath.Join(baseDir, config_domain.WebsiteConfigFileName)
+	path := filepath.Join(baseDir, website.FileName)
 
 	require.NoError(t, os.WriteFile(path, []byte(`{"name":"A rather long website name"}`), 0o600))
 	_, _, err := newResolvedContainer(t, baseDir, WithWebsiteConfigMaxBytes(8)).resolveWebsiteConfig(t.Context())
-	require.ErrorIs(t, err, config_domain.ErrWebsiteConfigTooLarge)
+	require.ErrorIs(t, err, website.ErrTooLarge)
 
 	require.NoError(t, os.WriteFile(path, []byte(`{"i18n":{"strategy":"sideways"}}`), 0o600))
 	_, _, err = newResolvedContainer(t, baseDir).resolveWebsiteConfig(t.Context())
-	require.ErrorIs(t, err, config_domain.ErrInvalidWebsiteConfig)
+	require.ErrorIs(t, err, website.ErrInvalid)
 }
 
 func TestWebsiteConfigCheckingManifestProvider_PassesTheManifestThrough(t *testing.T) {

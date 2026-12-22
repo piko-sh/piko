@@ -109,6 +109,9 @@ type workspace struct {
 	// conn is the JSON-RPC connection for sending notifications to the client.
 	conn jsonrpc2.Conn
 
+	// goScript supplies the diagnostics of lang="gs" component scripts; nil skips them.
+	goScript GoScriptLanguagePort
+
 	// coordinator manages analysis across the whole project.
 	coordinator ProjectBuilder
 
@@ -289,6 +292,9 @@ func (w *workspace) Close(ctx context.Context) error {
 type workspaceDependencies struct {
 	// Coordinator manages document coordination across the workspace.
 	Coordinator ProjectBuilder
+
+	// GoScript supplies the diagnostics of lang="gs" component scripts.
+	GoScript GoScriptLanguagePort
 
 	// TypeFacts provides a type inspector for each analysis.
 	TypeFacts TypeFactsInspectorPort
@@ -1625,6 +1631,7 @@ func newWorkspace(dependencies workspaceDependencies, rootURI protocol.DocumentU
 	w := &workspace{
 		documents:           make(map[protocol.DocumentURI]*document),
 		coordinator:         dependencies.Coordinator,
+		goScript:            dependencies.GoScript,
 		typeFacts:           dependencies.TypeFacts,
 		memoryBudget:        dependencies.MemoryBudget,
 		componentFacts:      dependencies.ComponentFacts,

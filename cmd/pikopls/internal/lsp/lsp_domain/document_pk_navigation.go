@@ -437,7 +437,7 @@ func (d *document) findHandlerDefinition(handlerName string) ([]protocol.Locatio
 		return nil, nil
 	}
 
-	clientScript, found := sfcResult.ClientScript()
+	clientScript, found := sfcResult.JavaScriptScript()
 	if !found || clientScript.Content == "" {
 		return nil, nil
 	}

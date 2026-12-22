@@ -62,7 +62,9 @@ func TestDispatcherConfig_EffectiveLimits(t *testing.T) {
 		wantBacklog      int
 		wantRetryBackoff time.Duration
 		wantAbandonGrace time.Duration
+		wantMaintenance  time.Duration
 		wantReruns       int
+		wantTracked      int
 	}{
 		{
 			name:             "zero values fall back to the defaults",
@@ -70,33 +72,43 @@ func TestDispatcherConfig_EffectiveLimits(t *testing.T) {
 			wantBacklog:      defaultOverflowLimit,
 			wantRetryBackoff: defaultMaxRetryBackoff,
 			wantAbandonGrace: defaultExecutorAbandonGrace,
+			wantMaintenance:  defaultMaintenancePassTimeout,
 			wantReruns:       defaultMaxPendingReruns,
+			wantTracked:      defaultMaxStartupSweepTracked,
 		},
 		{
 			name: "negative values fall back to the defaults",
 			config: DispatcherConfig{
-				OverflowLimit:        -1,
-				MaxRetryBackoff:      -time.Second,
-				ExecutorAbandonGrace: -time.Second,
-				MaxPendingReruns:     -1,
+				OverflowLimit:          -1,
+				MaxRetryBackoff:        -time.Second,
+				ExecutorAbandonGrace:   -time.Second,
+				MaintenancePassTimeout: -time.Second,
+				MaxPendingReruns:       -1,
+				MaxStartupSweepTracked: -1,
 			},
 			wantBacklog:      defaultOverflowLimit,
 			wantRetryBackoff: defaultMaxRetryBackoff,
 			wantAbandonGrace: defaultExecutorAbandonGrace,
+			wantMaintenance:  defaultMaintenancePassTimeout,
 			wantReruns:       defaultMaxPendingReruns,
+			wantTracked:      defaultMaxStartupSweepTracked,
 		},
 		{
 			name: "positive values are used as configured",
 			config: DispatcherConfig{
-				OverflowLimit:        7,
-				MaxRetryBackoff:      time.Minute,
-				ExecutorAbandonGrace: time.Second,
-				MaxPendingReruns:     3,
+				OverflowLimit:          7,
+				MaxRetryBackoff:        time.Minute,
+				ExecutorAbandonGrace:   time.Second,
+				MaintenancePassTimeout: time.Hour,
+				MaxPendingReruns:       3,
+				MaxStartupSweepTracked: 5,
 			},
 			wantBacklog:      7,
 			wantRetryBackoff: time.Minute,
 			wantAbandonGrace: time.Second,
+			wantMaintenance:  time.Hour,
 			wantReruns:       3,
+			wantTracked:      5,
 		},
 		{
 			name:             "the production defaults are set explicitly",
@@ -104,7 +116,9 @@ func TestDispatcherConfig_EffectiveLimits(t *testing.T) {
 			wantBacklog:      defaultOverflowLimit,
 			wantRetryBackoff: defaultMaxRetryBackoff,
 			wantAbandonGrace: defaultExecutorAbandonGrace,
+			wantMaintenance:  defaultMaintenancePassTimeout,
 			wantReruns:       defaultMaxPendingReruns,
+			wantTracked:      defaultMaxStartupSweepTracked,
 		},
 	}
 
@@ -115,7 +129,9 @@ func TestDispatcherConfig_EffectiveLimits(t *testing.T) {
 			assert.Equal(t, tc.wantBacklog, tc.config.EffectiveOverflowLimit())
 			assert.Equal(t, tc.wantRetryBackoff, tc.config.EffectiveMaxRetryBackoff())
 			assert.Equal(t, tc.wantAbandonGrace, tc.config.EffectiveExecutorAbandonGrace())
+			assert.Equal(t, tc.wantMaintenance, tc.config.EffectiveMaintenancePassTimeout())
 			assert.Equal(t, tc.wantReruns, tc.config.EffectiveMaxPendingReruns())
+			assert.Equal(t, tc.wantTracked, tc.config.EffectiveMaxStartupSweepTracked())
 		})
 	}
 }

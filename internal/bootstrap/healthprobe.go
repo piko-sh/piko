@@ -137,7 +137,7 @@ func createHealthProbeService(c *Container) (healthprobe_domain.Service, error) 
 	config := c.serverConfig
 	checkTimeout := time.Duration(deref(config.HealthProbe.CheckTimeoutSeconds, defaultCheckTimeoutSeconds)) * time.Second
 
-	registerServiceProbes(c, registry)
+	registerServiceProbes(c, registry, serviceProbes)
 
 	registerDirectProbes(c, registry)
 
@@ -154,10 +154,11 @@ func createHealthProbeService(c *Container) (healthprobe_domain.Service, error) 
 //
 // Takes c (*Container) which provides access to service instances.
 // Takes registry (healthprobe_domain.Registry) which receives probe registrations.
-func registerServiceProbes(c *Container, registry healthprobe_domain.Registry) {
+// Takes registrations ([]probeRegistration) which lists the services to check.
+func registerServiceProbes(c *Container, registry healthprobe_domain.Registry, registrations []probeRegistration) {
 	ctx, l := logger_domain.From(c.GetAppContext(), log)
 
-	for _, reg := range serviceProbes {
+	for _, reg := range registrations {
 		service, err := reg.getter(c)
 		if err != nil {
 			if reg.required {

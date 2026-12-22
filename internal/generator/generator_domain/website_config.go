@@ -20,14 +20,14 @@ package generator_domain
 
 import (
 	"piko.sh/piko/internal/config"
-	"piko.sh/piko/internal/config/config_domain"
+	"piko.sh/piko/internal/config/website"
 	"piko.sh/piko/internal/i18n/i18n_domain"
 )
 
 var (
 	// ErrInvalidWebsiteConfig reports an unsafe locale code or an unknown i18n routing
 	// strategy.
-	ErrInvalidWebsiteConfig = config_domain.ErrInvalidWebsiteConfig
+	ErrInvalidWebsiteConfig = website.ErrInvalid
 )
 
 // IsI18nEnabled reports whether i18nConfig activates locale routing for <piko:a> links.
@@ -61,7 +61,7 @@ func WithWebsiteConfig(websiteConfig config.WebsiteConfig) GeneratorServiceOptio
 // bootstrap resolved in every manifest the generator builds, so the server can warn when
 // it starts with a different configuration.
 //
-// Takes fingerprint (string) which is config_domain.WebsiteConfigFingerprint of the
+// Takes fingerprint (string) which is website.Fingerprint of the
 // resolved configuration.
 //
 // Returns GeneratorServiceOption which configures the service.

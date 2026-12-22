@@ -65,3 +65,36 @@ func TestCreateNotificationService_RejectsAnUnknownDefaultProvider(t *testing.T)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "setting default notification provider")
 }
+
+func TestCreateNotificationService_DefaultsToStdoutProvider(t *testing.T) {
+	c := newShutdownScopedContainer(t)
+
+	service, err := c.createNotificationService()
+
+	require.NoError(t, err)
+	require.NotNil(t, service)
+	assert.True(t, c.hasNotificationDispatcher)
+	assert.NotNil(t, c.GetNotificationDispatcher())
+}
+
+func TestCreateNotificationService_UsesRegisteredProviders(t *testing.T) {
+	c := newShutdownScopedContainer(t)
+	c.AddNotificationProvider("console", driver_providers.NewStdoutProvider())
+	c.SetNotificationDefaultProvider("console")
+
+	service, err := c.createNotificationService()
+
+	require.NoError(t, err)
+	require.NotNil(t, service)
+	assert.Equal(t, "console", c.notificationDefaultProvider)
+}
+
+func TestGetNotificationService_ReturnsTheCachedResultOnEveryCall(t *testing.T) {
+	c := newShutdownScopedContainer(t)
+
+	first, firstErr := c.GetNotificationService()
+	second, secondErr := c.GetNotificationService()
+
+	assert.Equal(t, firstErr, secondErr)
+	assert.Equal(t, first, second)
+}

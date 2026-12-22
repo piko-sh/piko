@@ -185,6 +185,14 @@ type watermillTaskDispatcher struct {
 	// was in use.
 	reruns *rerunCoalescer
 
+	// dispatching holds the IDs of new tasks this dispatcher is storing and publishing
+	// right now. Sweeps skip them: such a task is not lost, and its requirement check may
+	// still decide it must not run.
+	dispatching idSet
+
+	// startupSweep tracks the startup sweep and the new tasks it must skip.
+	startupSweep startupSweepState
+
 	// heldWake signals the held-task publisher that deferred tasks are waiting.
 	heldWake chan struct{}
 
@@ -579,13 +587,14 @@ func (d *watermillTaskDispatcher) publishRerun(ctx context.Context, task *orches
 // Takes leased (bool) which reports whether Start registered this node's lease.
 func (d *watermillTaskDispatcher) startBackgroundLoops(ctx context.Context, heartbeat, leased bool) {
 	heldAtStart := d.heldIDs()
+	startedAt := d.beginStartupSweep()
 	d.startPublishing(ctx)
 	if d.localTransport {
 		d.wg.Go(d.runOverflowPublisher)
 	} else {
 		d.wg.Go(d.runHeldPublisher)
 	}
-	d.wg.Go(func() { d.runSweepLoop(heldAtStart) })
+	d.wg.Go(func() { d.runSweepLoop(heldAtStart, startedAt) })
 
 	if d.Config.RecoveryInterval > 0 && !d.Config.SkipRecovery {
 		d.wg.Go(d.runRecoveryLoop)
@@ -644,19 +653,20 @@ func (d *watermillTaskDispatcher) dispatch(
 
 	d.ApplyDefaults(task)
 
+	if d.trackNewDispatch(task) {
+		defer d.untrackDispatch(task.ID)
+	}
+
 	created, err := d.persistOrUpdateTask(ctx, task)
 	if err != nil {
 		return fmt.Errorf("persisting task %q: %w", task.ID, err)
 	}
 
-	if required != nil {
-		err := d.confirmRequired(ctx, task, required)
+	if err := d.confirmRequired(ctx, task, required); err != nil {
 		if errors.Is(err, errTaskAlreadyClaimed) {
 			return nil
 		}
-		if err != nil {
-			return err
-		}
+		return err
 	}
 
 	if created && task.DeduplicationKey != "" {
@@ -752,7 +762,7 @@ func (d *watermillTaskDispatcher) persistOrUpdateTask(ctx context.Context, task 
 //
 // Takes task (*orchestrator_domain.Task) which is the claimed task.
 // Takes required (orchestrator_domain.DispatchRequirement) which confirms the work is
-// still needed.
+// still needed, or nil when the task needs no check.
 //
 // Returns error wrapping ErrTaskNotRequired when the claim was released, or
 // errTaskAlreadyClaimed when the task moved on before it could be released, so it must
@@ -762,6 +772,9 @@ func (d *watermillTaskDispatcher) confirmRequired(
 	task *orchestrator_domain.Task,
 	required orchestrator_domain.DispatchRequirement,
 ) error {
+	if required == nil {
+		return nil
+	}
 	ctx, l := logger_domain.From(ctx, log)
 	stillRequired, err := required(ctx)
 	if err != nil {

@@ -22,6 +22,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"sync"
 
@@ -30,8 +31,10 @@ import (
 	"piko.sh/piko/internal/cache/cache_dto"
 	"piko.sh/piko/internal/limitutil"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/orchestrator/orchestrator_dal"
 	orchestrator_otter "piko.sh/piko/internal/orchestrator/orchestrator_dal/otter"
 	"piko.sh/piko/internal/orchestrator/orchestrator_domain"
+	"piko.sh/piko/internal/registry/registry_dal"
 	registry_otter "piko.sh/piko/internal/registry/registry_dal/otter"
 	"piko.sh/piko/internal/registry/registry_dto"
 	"piko.sh/piko/internal/wal/wal_adapters/driven_disk"
@@ -73,6 +76,9 @@ type Config struct {
 	// 100,000 if zero or negative.
 	RegistryCapacity int64
 
+	// MaxPendingHints limits queued garbage collection hints. Zero uses the registry default.
+	MaxPendingHints int
+
 	// OrchestratorCapacity is the maximum number of orchestrator tasks to store. Defaults to
 	// 100,000 if zero or negative.
 	OrchestratorCapacity int64
@@ -104,42 +110,21 @@ type PersistenceProviderConfig struct {
 
 // Provider implements the persistence port using an in-memory otter cache.
 type Provider struct {
-	// registryDAL provides data access for the registry.
-	registryDAL any
+	*connection
+	changing chan struct{}
+	config   Config
+	mu       sync.RWMutex
+}
 
-	// orchestratorDAL provides data access for orchestration operations.
-	orchestratorDAL any
-
-	// registryDALFactory provides registry data access layer instances.
-	registryDALFactory *otterRegistryDALFactory
-
-	// orchestratorDALFactory is the orchestrator DAL factory; initialised by Connect.
-	orchestratorDALFactory *otterOrchestratorDALFactory
-
-	// ownerLock is the lock on the persistence directory while this process owns it.
-	ownerLock *ownerLock
-
-	// persistentCaches holds caches created with WAL persistence. These must be closed
-	// separately from the DALs because DALs that receive injected caches (ownsCache=false)
-	// do not close them.
+// connection owns the handles of one successful recovery. A failed attempt
+// closes its own handles and never publishes either factory.
+type connection struct {
+	registry         *otterRegistryDALFactory
+	orchestrator     *otterOrchestratorDALFactory
+	ownerLock        *ownerLock
 	persistentCaches []interface{ Close(context.Context) error }
-
-	// config holds the provider settings including cache capacities and persistence options.
-	config Config
-
-	// ownerPID is the process that owns the persistence directory when this process runs as
-	// a secondary, or zero when it is unknown.
-	ownerPID int
-
-	// mu guards access to connected and cache fields.
-	mu sync.RWMutex
-
-	// connected indicates whether the provider has an active connection.
-	connected bool
-
-	// secondary marks a process that reads a persistence snapshot without writing to its
-	// owner's directory.
-	secondary bool
+	ownerPID         int
+	secondary        bool
 }
 
 // NewProvider creates a new Otter persistence provider.
@@ -149,9 +134,12 @@ type Provider struct {
 // Returns *Provider which is the uninitialised provider. Call Connect to establish the
 // caches.
 func NewProvider(config Config) *Provider {
-	provider := Provider{}
+	if config.Persistence != nil {
+		config.Persistence = new(*config.Persistence)
+	}
+	provider := &Provider{}
 	provider.config = config
-	return &provider
+	return provider
 }
 
 // Connect opens the registry and task caches unless the provider is already connected.
@@ -160,95 +148,77 @@ func NewProvider(config Config) *Provider {
 //
 // Concurrency: The provider serialises connection attempts.
 func (p *Provider) Connect(ctx context.Context) error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-
-	if p.connected {
+	ctx, l := logger_domain.From(ctx, log)
+	if err := p.beginChange(ctx); err != nil {
+		return err
+	}
+	defer p.finishChange()
+	if err := context.Cause(ctx); err != nil {
+		return err
+	}
+	if p.connection != nil {
 		return nil
 	}
 
 	registryCapacity := limitutil.PositiveOr(p.config.RegistryCapacity, defaultRegistryCapacity)
 	orchestratorCapacity := limitutil.PositiveOr(p.config.OrchestratorCapacity, defaultOrchestratorCapacity)
-
-	var registryOpts []registry_otter.Option
-	orchestratorOpts := []orchestrator_otter.Option{orchestrator_otter.WithClock(p.config.Clock)}
-
-	if p.persistenceEnabled() {
-		if err := p.electOwner(ctx); err != nil {
-			return err
-		}
-		registryCache, orchCache, err := p.createPersistentCaches(ctx, registryCapacity)
-		if err != nil {
-			_ = p.ownerLock.release()
-			p.ownerLock = nil
-			return fmt.Errorf("creating persistent caches: %w", err)
-		}
-		registryOpts = append(registryOpts, registry_otter.WithCache(registryCache))
-		p.persistentCaches = []interface{ Close(context.Context) error }{registryCache}
-		if orchCache != nil {
-			orchestratorOpts = append(orchestratorOpts, orchestrator_otter.WithCache(orchCache))
-			p.persistentCaches = append(p.persistentCaches, orchCache)
-		}
+	if registryCapacity > math.MaxInt || orchestratorCapacity > math.MaxInt {
+		return errors.New("cache capacity exceeds the platform entry limit")
 	}
 
-	if err := p.createDALs(ctx, registryCapacity, orchestratorCapacity, registryOpts, orchestratorOpts); err != nil {
-		return err
+	next := &connection{}
+	if err := p.open(ctx, next, registryCapacity, orchestratorCapacity); err != nil {
+		return errors.Join(err, next.close(context.WithoutCancel(ctx)))
 	}
 
-	p.connected = true
+	p.mu.Lock()
+	p.connection = next
+	p.mu.Unlock()
 
-	_, l := logger_domain.From(ctx, log)
 	l.Internal(ctx, "Otter persistence provider connected",
 		logger_domain.Int64("registry_capacity", registryCapacity),
 		logger_domain.Int64("orchestrator_capacity", orchestratorCapacity),
 		logger_domain.Bool("persistence_enabled", p.persistenceEnabled()))
-
 	return nil
 }
 
-// Close releases resources held by the provider.
-//
-// Returns error which is always nil for in-memory storage.
-//
-// Safe for concurrent use.
+// Close detaches the factories together before releasing their resources.
 func (p *Provider) Close(ctx context.Context) error {
+	if err := p.beginChange(ctx); err != nil {
+		return err
+	}
+	defer p.finishChange()
 	p.mu.Lock()
-	defer p.mu.Unlock()
-
-	if !p.connected {
+	old := p.connection
+	p.connection = nil
+	p.mu.Unlock()
+	if old == nil {
 		return nil
 	}
+	return old.close(context.WithoutCancel(ctx))
+}
 
-	ctx, l := logger_domain.From(ctx, log)
-
-	if closer, ok := p.registryDAL.(interface{ Close() error }); ok {
-		if err := closer.Close(); err != nil {
-			l.Warn(ctx, "Error closing registry DAL", logger_domain.Error(err))
+func (c *connection) close(ctx context.Context) error {
+	var errs []error
+	if c.orchestrator != nil {
+		if err := c.orchestrator.dal.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("closing orchestrator DAL: %w", err))
 		}
 	}
-
-	if closer, ok := p.orchestratorDAL.(interface{ Close() error }); ok {
-		if err := closer.Close(); err != nil {
-			l.Warn(ctx, "Error closing orchestrator DAL", logger_domain.Error(err))
+	if c.registry != nil {
+		if err := c.registry.dal.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("closing registry DAL: %w", err))
 		}
 	}
-
-	for _, cache := range p.persistentCaches {
-		_ = cache.Close(context.WithoutCancel(ctx))
+	for _, cache := range c.persistentCaches {
+		if err := cache.Close(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("closing persistent cache: %w", err))
+		}
 	}
-	p.persistentCaches = nil
-
-	p.registryDAL = nil
-	p.orchestratorDAL = nil
-	p.connected = false
-	if err := p.ownerLock.release(); err != nil {
-		l.Warn(ctx, "Error releasing the persistence directory's owner lock", logger_domain.Error(err))
+	if err := c.ownerLock.release(); err != nil {
+		errs = append(errs, fmt.Errorf("releasing persistence directory: %w", err))
 	}
-	p.ownerLock = nil
-	p.secondary = false
-
-	l.Internal(ctx, "Otter persistence provider closed")
-	return nil
+	return errors.Join(errs...)
 }
 
 // Checkpoint flushes a durable snapshot of every persistent cache.
@@ -256,17 +226,25 @@ func (p *Provider) Close(ctx context.Context) error {
 // Returns the joined error of every cache that failed to flush, so a failed generation
 // seed surfaces loudly instead of silently producing an empty binary.
 //
-// Concurrency: safe for concurrent use; holds the provider write lock while flushing.
+// Checkpoints finish before a concurrent shutdown closes the caches.
 func (p *Provider) Checkpoint(ctx context.Context) error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-
-	if !p.connected {
+	if err := p.beginChange(ctx); err != nil {
+		return err
+	}
+	defer p.finishChange()
+	if err := context.Cause(ctx); err != nil {
+		return err
+	}
+	if p.connection == nil {
 		return nil
 	}
 
 	var errs []error
 	for _, cache := range p.persistentCaches {
+		if err := context.Cause(ctx); err != nil {
+			errs = append(errs, err)
+			break
+		}
 		if checkpointer, ok := cache.(interface{ Checkpoint(context.Context) error }); ok {
 			if err := checkpointer.Checkpoint(ctx); err != nil {
 				errs = append(errs, err)
@@ -292,7 +270,7 @@ func (p *Provider) HealthCheck(_ context.Context) error {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 
-	if !p.connected {
+	if p.connection == nil {
 		return errProviderNotConnected
 	}
 	return nil
@@ -310,7 +288,7 @@ func (p *Provider) GetHealthDetails(_ context.Context) map[string]any {
 
 	return map[string]any{
 		"provider":              "otter",
-		"connected":             p.connected,
+		"connected":             p.connection != nil,
 		"registry_capacity":     p.config.RegistryCapacity,
 		"orchestrator_capacity": p.config.OrchestratorCapacity,
 	}
@@ -333,10 +311,10 @@ func (p *Provider) RegistryDALFactory() (RegistryDALFactory, error) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 
-	if p.registryDALFactory == nil {
-		return nil, errors.New("otter: RegistryDALFactory called before Connect")
+	if p.connection == nil {
+		return nil, errProviderNotConnected
 	}
-	return p.registryDALFactory, nil
+	return p.registry, nil
 }
 
 // OrchestratorDALFactory returns a factory for creating Orchestrator data access layers.
@@ -349,10 +327,10 @@ func (p *Provider) OrchestratorDALFactory() (OrchestratorDALFactory, error) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 
-	if p.orchestratorDALFactory == nil {
-		return nil, errors.New("otter: OrchestratorDALFactory called before Connect")
+	if p.connection == nil {
+		return nil, errProviderNotConnected
 	}
-	return p.orchestratorDALFactory, nil
+	return p.orchestrator, nil
 }
 
 // IsSecondary reports whether another process owns the persistence directory, so this
@@ -364,7 +342,7 @@ func (p *Provider) OrchestratorDALFactory() (OrchestratorDALFactory, error) {
 func (p *Provider) IsSecondary() bool {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	return p.secondary
+	return p.connection != nil && p.secondary
 }
 
 // WriteRegistrySnapshot saves the current registry under dir in the persistence format.
@@ -376,11 +354,16 @@ func (p *Provider) IsSecondary() bool {
 //
 // Returns error when persistence is not active or the snapshot cannot be written.
 //
-// Concurrency: The provider holds a read lock until the snapshot is written.
+// Shutdown waits for an active snapshot to finish.
 func (p *Provider) WriteRegistrySnapshot(ctx context.Context, dir string) error {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	if len(p.persistentCaches) == 0 {
+	if err := p.beginChange(ctx); err != nil {
+		return err
+	}
+	defer p.finishChange()
+	if err := context.Cause(ctx); err != nil {
+		return err
+	}
+	if p.connection == nil || len(p.persistentCaches) == 0 {
 		return errProviderNotConnected
 	}
 	cache, ok := p.persistentCaches[0].(interface {
@@ -396,11 +379,41 @@ func (p *Provider) WriteRegistrySnapshot(ctx context.Context, dir string) error 
 	if err != nil {
 		return fmt.Errorf("creating registry snapshot under %s: %w", dir, err)
 	}
-	defer func() { _ = snapshot.Close() }()
+	var saveErr, closeErr error
 	if err := snapshot.Save(ctx, cache.SnapshotEntries()); err != nil {
-		return fmt.Errorf("writing registry snapshot under %s: %w", dir, err)
+		saveErr = fmt.Errorf("writing registry snapshot under %s: %w", dir, err)
 	}
-	return nil
+	if err := snapshot.Close(); err != nil {
+		closeErr = fmt.Errorf("closing registry snapshot under %s: %w", dir, err)
+	}
+	return errors.Join(saveErr, closeErr)
+}
+
+// beginChange serialises recovery, snapshots and shutdown. Readers see the
+// published connection while the next operation waits for disk I/O.
+func (p *Provider) beginChange(ctx context.Context) error {
+	for {
+		p.mu.Lock()
+		done := p.changing
+		if done == nil {
+			p.changing = make(chan struct{})
+			p.mu.Unlock()
+			return nil
+		}
+		p.mu.Unlock()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		}
+	}
+}
+
+func (p *Provider) finishChange() {
+	p.mu.Lock()
+	close(p.changing)
+	p.changing = nil
+	p.mu.Unlock()
 }
 
 // electOwner claims the persistence directory or loads a read-only copy when another
@@ -408,18 +421,18 @@ func (p *Provider) WriteRegistrySnapshot(ctx context.Context, dir string) error 
 //
 // Returns error when the directory's lock cannot be taken for any other reason.
 //
-// Caller must hold p.mu.
-func (p *Provider) electOwner(ctx context.Context) error {
+// The candidate connection has yet to be published.
+func (p *Provider) electOwner(ctx context.Context, next *connection) error {
 	lock, ownerPID, err := acquireOwnerLock(p.walDir())
 	switch {
 	case err == nil:
-		p.ownerLock = lock
-		p.secondary = false
+		next.ownerLock = lock
+		next.secondary = false
 		return nil
 	case errors.Is(err, errOwnerLockHeld):
-		p.secondary = true
-		p.ownerPID = ownerPID
-		_, l := logger_domain.From(ctx, log)
+		next.secondary = true
+		next.ownerPID = ownerPID
+		ctx, l := logger_domain.From(ctx, log)
 		l.Notice(ctx, "Another piko instance owns .piko; running with an in-memory copy and writing nothing to it",
 			logger_domain.Int("owner_pid", ownerPID),
 			logger_domain.String("dir", p.walDir()))
@@ -429,51 +442,44 @@ func (p *Provider) electOwner(ctx context.Context) error {
 	}
 }
 
-// createDALs creates the registry and orchestrator DALs and their factories, rebuilding
-// their indexes from the persisted state when persistence is enabled.
-//
-// Takes registryCapacity (int64) which sets the maximum number of registry artefacts.
-// Takes orchestratorCapacity (int64) which sets the maximum number of orchestrator tasks.
-// Takes registryOpts ([]registry_otter.Option) which configures the registry DAL.
-// Takes orchestratorOpts ([]orchestrator_otter.Option) which configures the orchestrator
-// DAL.
-//
-// Returns error when either DAL cannot be created.
-//
-// Caller must hold p.mu.
-func (p *Provider) createDALs(
-	ctx context.Context,
-	registryCapacity, orchestratorCapacity int64,
-	registryOpts []registry_otter.Option,
-	orchestratorOpts []orchestrator_otter.Option,
-) error {
-	registryDAL, err := registry_otter.NewOtterDAL(registry_otter.Config{
-		Capacity: registryCapacity,
-	}, registryOpts...)
-	if err != nil {
-		return fmt.Errorf("creating registry DAL: %w", err)
-	}
-	p.registryDAL = registryDAL
-
+func (p *Provider) open(ctx context.Context, next *connection, registryCapacity, orchestratorCapacity int64) error {
+	orchestratorOpts := []orchestrator_otter.Option{orchestrator_otter.WithClock(p.config.Clock)}
 	if p.persistenceEnabled() {
-		rebuildIndexes(ctx, registryDAL)
+		if err := p.electOwner(ctx, next); err != nil {
+			return err
+		}
+		registry, tasks, err := p.createPersistentCaches(ctx, registryCapacity, next)
+		if err != nil {
+			return fmt.Errorf("creating persistent caches: %w", err)
+		}
+		next.persistentCaches = append(next.persistentCaches, registry)
+		if tasks != nil {
+			next.persistentCaches = append(next.persistentCaches, tasks)
+			orchestratorOpts = append(orchestratorOpts, orchestrator_otter.WithCache(tasks))
+		}
+		recovered, restoreErr := registry_otter.Restore(ctx, registry, p.config.MaxPendingHints)
+		if restoreErr != nil {
+			return fmt.Errorf("restoring registry: %w", restoreErr)
+		}
+		next.registry = &otterRegistryDALFactory{dal: recovered}
+	} else {
+		registry, err := registry_otter.NewOtterDAL(registry_otter.Config{Capacity: registryCapacity, MaxPendingHints: p.config.MaxPendingHints})
+		if err != nil {
+			return fmt.Errorf("creating registry DAL: %w", err)
+		}
+		next.registry = &otterRegistryDALFactory{dal: registry}
 	}
-
-	orchestratorDAL, err := orchestrator_otter.NewOtterDAL(orchestrator_otter.Config{
+	orchestrator, err := orchestrator_otter.NewOtterDAL(orchestrator_otter.Config{
 		Capacity: orchestratorCapacity,
 	}, orchestratorOpts...)
 	if err != nil {
 		return fmt.Errorf("creating orchestrator DAL: %w", err)
 	}
-	p.orchestratorDAL = orchestratorDAL
-
-	if p.persistenceEnabled() {
-		rebuildIndexes(ctx, orchestratorDAL)
+	next.orchestrator = &otterOrchestratorDALFactory{dal: orchestrator}
+	if p.persistenceEnabled() && !next.secondary {
+		rebuildIndexes(ctx, orchestrator)
 	}
-
-	p.registryDALFactory = &otterRegistryDALFactory{dal: registryDAL}
-	p.orchestratorDALFactory = &otterOrchestratorDALFactory{dal: orchestratorDAL}
-	return nil
+	return context.Cause(ctx)
 }
 
 // walDir returns the persistence directory.
@@ -503,7 +509,7 @@ func (p *Provider) persistenceEnabled() bool {
 // Returns cache_domain.ProviderPort[string, *orchestrator_domain.Task] which is the
 // WAL-backed task cache, or nil on a secondary, whose queue lives only in memory.
 // Returns error when cache creation fails.
-func (p *Provider) createPersistentCaches(ctx context.Context, registryCapacity int64) (
+func (p *Provider) createPersistentCaches(ctx context.Context, registryCapacity int64, next *connection) (
 	registryCache cache_domain.ProviderPort[string, *registry_dto.ArtefactMeta],
 	orchCache cache_domain.ProviderPort[string, *orchestrator_domain.Task],
 	err error,
@@ -525,7 +531,7 @@ func (p *Provider) createPersistentCaches(ctx context.Context, registryCapacity 
 			WALConfig:  buildWALConfig(walDir, "registry", syncMode, snapshotThreshold),
 			KeyCodec:   StringKeyCodec{},
 			ValueCodec: config.artefactCodec(),
-			ReadOnly:   p.secondary,
+			ReadOnly:   next.secondary,
 
 			QuarantineCorrupt: false,
 		},
@@ -539,7 +545,7 @@ func (p *Provider) createPersistentCaches(ctx context.Context, registryCapacity 
 			"run `piko build` to rebuild it", registryDir, err)
 	}
 
-	if p.secondary {
+	if next.secondary {
 		return registryCache, nil, nil
 	}
 
@@ -550,7 +556,7 @@ func (p *Provider) createPersistentCaches(ctx context.Context, registryCapacity 
 			WALConfig:  buildWALConfig(walDir, "orchestrator", syncMode, snapshotThreshold),
 			KeyCodec:   StringKeyCodec{},
 			ValueCodec: config.taskCodec(),
-			ReadOnly:   p.secondary,
+			ReadOnly:   next.secondary,
 
 			QuarantineCorrupt: true,
 		},
@@ -558,8 +564,8 @@ func (p *Provider) createPersistentCaches(ctx context.Context, registryCapacity 
 
 	orchCache, err = cache_adapters_otter.OtterProviderFactory(orchestratorOpts)
 	if err != nil {
-		_ = registryCache.Close(ctx)
-		return nil, nil, fmt.Errorf("creating orchestrator cache with WAL: %w", err)
+		return nil, nil, errors.Join(fmt.Errorf("creating orchestrator cache with WAL: %w", err),
+			registryCache.Close(context.WithoutCancel(ctx)))
 	}
 
 	return registryCache, orchCache, nil
@@ -569,7 +575,7 @@ func (p *Provider) createPersistentCaches(ctx context.Context, registryCapacity 
 // implements the RegistryDALFactory interface.
 type otterRegistryDALFactory struct {
 	// dal holds the registry data access layer instance.
-	dal any
+	dal registry_dal.RegistryDALWithTx
 }
 
 // NewRegistryDAL returns the shared otter registry DAL.
@@ -584,7 +590,7 @@ func (f *otterRegistryDALFactory) NewRegistryDAL() (any, error) {
 // implements OrchestratorDALFactory.
 type otterOrchestratorDALFactory struct {
 	// dal holds the cached OrchestratorDAL instance.
-	dal any
+	dal orchestrator_dal.OrchestratorDALWithTx
 }
 
 // NewOrchestratorDAL returns the shared otter orchestrator DAL.

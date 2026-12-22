@@ -15,54 +15,95 @@
 // This project stands against fascism, authoritarianism, and all forms of
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
-
 package bootstrap
 
 import (
-	"context"
+	"path/filepath"
 	"testing"
-	"time"
 
-	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
 	"piko.sh/piko/internal/orchestrator/orchestrator_domain"
+	"piko.sh/piko/internal/profiler"
 )
 
-type schedulingOrchestratorService struct {
-	orchestrator_domain.OrchestratorService
+func TestDaemon_DevelopmentModeAssemblesFromABuiltProject(t *testing.T) {
+	skipFullBuildInShortMode(t)
+
+	testCases := []struct {
+		name            string
+		options         []Option
+		wantDevHandlers bool
+	}{
+		{name: "plain"},
+		{name: "hot reload only", options: []Option{WithDevHotreload()}},
+		{
+			name:            "dev widget with monitoring",
+			options:         []Option{WithDevWidget(), WithDevHotreload(), WithMonitoring()},
+			wantDevHandlers: true,
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			directory := writeBuildTestProject(t, map[string]string{"pages/index.pk": buildTestPage})
+			container, deps := newBuildTestContainer(t, directory, testCase.options...)
+			require.NoError(t, BuildProject(t.Context(), GenerateModeManifest, container))
+
+			daemon, err := Daemon(t.Context(), runModeDev, container, deps)
+
+			require.NoError(t, err)
+			require.NotNil(t, daemon)
+			require.NoError(t, AwaitInitialTasks(t.Context(), container))
+			require.NotNil(t, daemon.GetHandler())
+			require.NotNil(t, container.seoProductionMode)
+			assert.False(t, *container.seoProductionMode)
+			assert.NotNil(t, container.GetEmailTemplateService())
+			assert.DirExists(t, filepath.Join(directory, "dist", "ts"))
+		})
+	}
 }
 
-func (*schedulingOrchestratorService) GetTaskDispatcher() orchestrator_domain.TaskDispatcher {
-	return nil
-}
+func TestDaemon_DevelopmentModeNeedsAManifest(t *testing.T) {
+	directory := writeBuildTestProject(t, map[string]string{"pages/index.pk": buildTestPage})
+	container, deps := newBuildTestContainer(t, directory,
+		WithOrchestratorService(&orchestrator_domain.MockOrchestratorService{}))
 
-func (*schedulingOrchestratorService) Schedule(context.Context, *orchestrator_domain.Task, time.Time) (*orchestrator_domain.WorkflowReceipt, error) {
-	return nil, nil
-}
-
-func TestBuildDevDaemon_AssemblesAWatchingDaemon(t *testing.T) {
-	baseDir := newTestProject(t, map[string]string{"pages/index.pk": testProjectIndexPage})
-	buildTestProject(t, baseDir)
-	c := newResolvedContainer(t, baseDir, WithDevWidget(), WithDevHotreload())
-
-	daemon, err := Daemon(context.Background(), runModeDev, c, &Dependencies{AppRouter: chi.NewRouter()})
-
-	require.NoError(t, err)
-	assert.NotNil(t, daemon)
-	waitForInitialTasks(t, c)
-	require.NotNil(t, c.seoProductionMode)
-	assert.False(t, *c.seoProductionMode)
-}
-
-func TestBuildDevDaemon_FailsWithoutAGeneratedManifest(t *testing.T) {
-	baseDir := newTestProject(t, map[string]string{"pages/index.pk": testProjectIndexPage})
-	c := newResolvedContainer(t, baseDir, WithOrchestratorService(&schedulingOrchestratorService{}))
-
-	daemon, err := Daemon(context.Background(), runModeDev, c, &Dependencies{AppRouter: chi.NewRouter()})
+	daemon, err := Daemon(t.Context(), runModeDev, container, deps)
 
 	require.Error(t, err)
+	assert.Contains(t, err.Error(), "building dev mode templater")
 	assert.Nil(t, daemon)
-	assert.Contains(t, err.Error(), "piko generate all")
+}
+
+func TestDaemon_DevelopmentModeRejectsUnreadableTLSFiles(t *testing.T) {
+	skipFullBuildInShortMode(t)
+
+	directory := writeBuildTestProject(t, map[string]string{"pages/index.pk": buildTestPage})
+	container, deps := newBuildTestContainer(t, directory,
+		WithTLS(
+			WithTLSCertFile(filepath.Join(directory, "missing.crt")),
+			WithTLSKeyFile(filepath.Join(directory, "missing.key")),
+		),
+	)
+	require.NoError(t, BuildProject(t.Context(), GenerateModeManifest, container))
+
+	daemon, err := Daemon(t.Context(), runModeDev, container, deps)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "initialising server TLS")
+	assert.Nil(t, daemon)
+}
+
+func TestEnableDevProfilingPortFallback(t *testing.T) {
+	t.Parallel()
+
+	withoutProfiling := NewContainer()
+	enableDevProfilingPortFallback(withoutProfiling)
+	assert.Nil(t, withoutProfiling.GetProfilingConfig())
+
+	withProfiling := NewContainer()
+	withProfiling.profilingConfig = &profiler.Config{AutoNextPort: false}
+	enableDevProfilingPortFallback(withProfiling)
+	assert.True(t, withProfiling.GetProfilingConfig().AutoNextPort)
 }

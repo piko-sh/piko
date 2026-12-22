@@ -31,6 +31,7 @@ import (
 	"piko.sh/piko/internal/collection/collection_dto"
 	"piko.sh/piko/internal/markdown/markdown_dto"
 	"piko.sh/piko/internal/templater/templater_dto"
+	"piko.sh/piko/wdk/runtime"
 )
 
 type collectionTestPage struct {
@@ -213,4 +214,157 @@ func TestQuickSearch_ReturnsMatchingItems(t *testing.T) {
 	linkedResults, err := SearchCollectionLink(reflect.TypeFor[collectionTestPage](), request, "docs", "start")
 	require.NoError(t, err)
 	assert.Equal(t, 1, linkedResults.Len())
+}
+
+// collectionPage is the page shape the collection tests decode into.
+type collectionPage struct {
+	// Title is the page title.
+	Title string
+}
+
+func TestGetDataDecodesThePage(t *testing.T) {
+	t.Parallel()
+
+	request := collectionRequest(t, map[string]any{"page": map[string]any{"Title": "Hello"}})
+
+	assert.Equal(t, "Hello", GetData[collectionPage](request).Title)
+
+	linked := GetDataLink(reflect.TypeFor[collectionPage](), request)
+	require.True(t, linked.IsValid())
+	assert.Equal(t, "Hello", linked.Interface().(collectionPage).Title)
+}
+
+func TestGetDataWithoutCollectionDataIsZero(t *testing.T) {
+	t.Parallel()
+
+	request := collectionRequest(t, nil)
+
+	assert.Equal(t, collectionPage{}, GetData[collectionPage](request))
+	assert.Equal(t, collectionPage{}, GetDataLink(reflect.TypeFor[collectionPage](), request).Interface())
+}
+
+func TestGetSections(t *testing.T) {
+	t.Parallel()
+
+	request := collectionRequest(t, map[string]any{
+		"page": map[string]any{
+			"Sections": []any{
+				map[string]any{"Title": "Intro", "Slug": "intro", "Level": 2},
+				map[string]any{"Title": "Detail", "Slug": "detail", "Level": 3},
+				map[string]any{"Title": "Deep", "Slug": "deep", "Level": 4},
+			},
+		},
+	})
+
+	sections := GetSections(request)
+	require.Len(t, sections, 3)
+	assert.Equal(t, "intro", sections[0].Slug)
+	assert.Equal(t, 3, sections[1].Level)
+
+	tree := GetSectionsTree(request)
+	require.Len(t, tree, 1, "lower levels nest under the first heading")
+	assert.Equal(t, "Intro", tree[0].Title)
+	require.Len(t, tree[0].Children, 1)
+	assert.Equal(t, "Detail", tree[0].Children[0].Title)
+
+	limited := GetSectionsTree(request, WithMinLevel(3), WithMaxLevel(3))
+	require.Len(t, limited, 1, "only level three headings are kept")
+	assert.Equal(t, "Detail", limited[0].Title)
+	assert.Empty(t, limited[0].Children)
+
+	assert.Nil(t, GetSections(collectionRequest(t, nil)), "a request without collection data has no sections")
+}
+
+func TestQueryBuilders(t *testing.T) {
+	t.Parallel()
+
+	filter := NewFilter("status", FilterOpEquals, "published")
+	assert.Equal(t, "status", filter.Field)
+	assert.Equal(t, FilterOpEquals, filter.Operator)
+	assert.Equal(t, "published", filter.Value)
+
+	other := NewFilter("featured", FilterOpExists, nil)
+	assert.Equal(t, "AND", And(filter, other).Logic)
+	assert.Equal(t, "OR", Or(filter, other).Logic)
+	assert.Len(t, Or(filter, other).Filters, 2)
+
+	sortOption := NewSortOption("date", SortDesc)
+	assert.Equal(t, "date", sortOption.Field)
+	assert.Equal(t, SortDesc, sortOption.Order)
+
+	pagination := NewPaginationOptions(10, 20)
+	assert.Equal(t, 10, pagination.Limit)
+	assert.Equal(t, 20, pagination.Offset)
+}
+
+func TestNavigationHelpers(t *testing.T) {
+	t.Parallel()
+
+	navigationConfig := DefaultNavigationConfig()
+	groups := BuildNavigationFromMetadata(t.Context(), []map[string]any{}, navigationConfig)
+
+	require.NotNil(t, groups)
+	assert.Empty(t, groups.Groups, "no items build no navigation groups")
+}
+
+func TestSearchCollection(t *testing.T) {
+	t.Parallel()
+
+	options := []SearchOption{
+		WithSearchFields(SearchField{Name: "Title", Weight: 2}),
+		WithFuzzyThreshold(0.4),
+		WithSearchLimit(5),
+		WithSearchOffset(1),
+		WithMinScore(0.1),
+		WithCaseSensitive(true),
+		WithSearchMode("fast"),
+	}
+
+	t.Run("an empty query returns nothing", func(t *testing.T) {
+		t.Parallel()
+
+		request := collectionRequest(t, nil)
+		results, err := SearchCollection[collectionPage](request, "docs", "", options...)
+		require.NoError(t, err)
+		assert.Empty(t, results)
+
+		linked, err := SearchCollectionLink(reflect.TypeFor[collectionPage](), request, "docs", "", options...)
+		require.NoError(t, err)
+		assert.Zero(t, linked.Len())
+
+		items, err := QuickSearch[collectionPage](request, "docs", "")
+		require.NoError(t, err)
+		assert.Empty(t, items)
+
+		quickLinked, err := QuickSearchLink(reflect.TypeFor[collectionPage](), request, "docs", "")
+		require.NoError(t, err)
+		assert.Zero(t, quickLinked.Len())
+	})
+
+	t.Run("collection data that is not a map is reported", func(t *testing.T) {
+		t.Parallel()
+
+		request := collectionRequest(t, "not a map")
+
+		_, err := SearchCollection[collectionPage](request, "docs", "hello", options...)
+		require.ErrorIs(t, err, runtime.ErrCollectionDataNotMap)
+
+		_, err = QuickSearch[collectionPage](request, "docs", "hello")
+		require.ErrorIs(t, err, runtime.ErrCollectionDataNotMap)
+
+		_, err = SearchCollectionLink(reflect.TypeFor[collectionPage](), request, "docs", "hello", options...)
+		require.ErrorIs(t, err, runtime.ErrCollectionDataNotMap)
+
+		_, err = QuickSearchLink(reflect.TypeFor[collectionPage](), request, "docs", "hello")
+		require.ErrorIs(t, err, runtime.ErrCollectionDataNotMap)
+	})
+}
+
+func TestGetAllCollectionItemsForAnUnknownCollection(t *testing.T) {
+	t.Parallel()
+
+	items, err := GetAllCollectionItems(t.Context(), "collection-that-does-not-exist")
+
+	assert.Error(t, err)
+	assert.Empty(t, items)
 }

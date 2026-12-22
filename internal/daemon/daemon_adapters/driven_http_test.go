@@ -22,6 +22,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"maps"
@@ -32,7 +33,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/andybalholm/brotli"
 	"github.com/go-chi/chi/v5"
+	"github.com/klauspost/compress/gzip"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/trace/noop"
@@ -1455,7 +1458,6 @@ func TestStaticRoutes_DevModeKeepsVersionedURLsButRevalidates(t *testing.T) {
 	handler := mountStaticRoutes(t, &daemon_domain.RouterConfig{
 		DistServePath:     "/_piko/dist",
 		ArtefactServePath: "/_piko/assets",
-		WatchMode:         true,
 		DisableHTTPCache:  true,
 	}, &registry_domain.MockRegistryService{})
 
@@ -1690,6 +1692,21 @@ func TestServeStaticArtefactHandler_Failures(t *testing.T) {
 			wantStatus: http.StatusInternalServerError,
 		},
 		{
+			name: "variant blob is missing",
+			registry: &registry_domain.MockRegistryService{
+				GetArtefactFunc: func(context.Context, string) (*registry_dto.ArtefactMeta, error) {
+					return &registry_dto.ArtefactMeta{
+						ID:             "theme.css",
+						ActualVariants: []registry_dto.Variant{{VariantID: variantSource}},
+					}, nil
+				},
+				GetVariantDataFunc: func(context.Context, *registry_dto.Variant) (io.ReadCloser, error) {
+					return nil, registry_domain.ErrBlobNotFound
+				},
+			},
+			wantStatus: http.StatusNotFound,
+		},
+		{
 			name: "variant data cannot be read",
 			registry: &registry_domain.MockRegistryService{
 				GetArtefactFunc: func(context.Context, string) (*registry_dto.ArtefactMeta, error) {
@@ -1887,6 +1904,45 @@ func TestServeArtefact_ResolvesVariantsByArtefactID(t *testing.T) {
 	}
 }
 
+func TestServeArtefact_TypeScriptAssetServesItsJavaScriptOutput(t *testing.T) {
+	t.Parallel()
+
+	tsArtefact := &registry_dto.ArtefactMeta{
+		ID:     "lib/util.js",
+		Status: registry_dto.VariantStatusReady,
+		ActualVariants: []registry_dto.Variant{
+			{VariantID: variantSource, MimeType: "video/mp2t", StorageKey: "store/util.ts", Status: registry_dto.VariantStatusReady},
+			{VariantID: variantTranspiledJS, MimeType: "application/javascript", StorageKey: "store/util.js", Status: registry_dto.VariantStatusReady},
+		},
+	}
+	registry := &registry_domain.MockRegistryService{
+		GetArtefactFunc: func(_ context.Context, id string) (*registry_dto.ArtefactMeta, error) {
+			if id == tsArtefact.ID {
+				return tsArtefact, nil
+			}
+			return nil, registry_domain.ErrArtefactNotFound
+		},
+		FindArtefactByVariantStorageKeyFunc: func(context.Context, string) (*registry_dto.ArtefactMeta, error) {
+			return nil, registry_domain.ErrArtefactNotFound
+		},
+		GetVariantDataFunc: func(_ context.Context, variant *registry_dto.Variant) (io.ReadCloser, error) {
+			return io.NopCloser(strings.NewReader(variant.VariantID)), nil
+		},
+	}
+	generator := &daemon_domain.MockOnDemandVariantGenerator{
+		ParseProfileNameFunc: func(string) *daemon_domain.ParsedImageProfile { return nil },
+	}
+	handler := mountArtefactRoute(t, registry, generator)
+
+	recorder := serveRoute(t, handler, "/_piko/assets/lib/util.js", nil)
+	assert.Equal(t, http.StatusOK, recorder.Code)
+	assert.Equal(t, "application/javascript", recorder.Header().Get("Content-Type"))
+	assert.Equal(t, variantTranspiledJS, recorder.Body.String(), "a module import gets the JavaScript, not the TypeScript source")
+
+	recorder = serveRoute(t, handler, "/_piko/assets/lib/util.js?v=source", nil)
+	assert.Equal(t, variantSource, recorder.Body.String(), "the source stays reachable by name")
+}
+
 func versionedBundleURL(fileName string) string {
 	return "/_piko/dist/" + versionSegmentFor(fileName) + "/" + fileName
 }
@@ -2060,6 +2116,55 @@ func TestHotEditServesTheEditInEveryEncoding(t *testing.T) {
 	}
 }
 
+func TestServeVariantResponse_FallsBackWhenACompressedBlobIsMissing(t *testing.T) {
+	t.Parallel()
+
+	artefact, chains := hotEditedComponentArtefact()
+	requested := chains.runtime[1]
+	compressed := chains.runtime[4].StorageKey
+	status, body := serveWithMissingBlobs(t, artefact, &requested, "br", map[string]bool{compressed: true})
+
+	assert.Equal(t, http.StatusOK, status)
+	assert.Equal(t, requested.StorageKey, body, "the uncompressed variant answers when the brotli blob was collected")
+}
+
+func TestServeVariantResponse_AnswersNotFoundWhenEveryBlobIsMissing(t *testing.T) {
+	t.Parallel()
+
+	artefact, chains := hotEditedComponentArtefact()
+	requested := chains.runtime[1]
+	missing := map[string]bool{chains.runtime[4].StorageKey: true, requested.StorageKey: true}
+	status, _ := serveWithMissingBlobs(t, artefact, &requested, "br", missing)
+
+	assert.Equal(t, http.StatusNotFound, status, "a missing blob is a 404 a reload recovers from, never a 500")
+}
+
+func serveWithMissingBlobs(
+	t *testing.T,
+	artefact *registry_dto.ArtefactMeta,
+	requested *registry_dto.Variant,
+	acceptEncoding string,
+	missing map[string]bool,
+) (int, string) {
+	t.Helper()
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/_piko/assets/"+requested.StorageKey, nil)
+	request.Header.Set("Accept-Encoding", acceptEncoding)
+	recorder := httptest.NewRecorder()
+	registryService := &registry_domain.MockRegistryService{
+		GetVariantDataFunc: func(_ context.Context, variant *registry_dto.Variant) (io.ReadCloser, error) {
+			if missing[variant.StorageKey] {
+				return nil, fmt.Errorf("retrieving variant %q data: %w", variant.VariantID, registry_domain.ErrBlobNotFound)
+			}
+			return io.NopCloser(strings.NewReader(variant.StorageKey)), nil
+		},
+	}
+	_, span := noop.NewTracerProvider().Tracer("test").Start(t.Context(), "serve")
+	serveVariantResponse(t.Context(), variantResolutionContext{
+		span: span, w: recorder, r: request, registryService: registryService, foundByStorageKey: true,
+	}, artefact, requested)
+	return recorder.Code, recorder.Body.String()
+}
+
 func serveForTest(t *testing.T, artefact *registry_dto.ArtefactMeta, requested *registry_dto.Variant, acceptEncoding string) string {
 	t.Helper()
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/_piko/assets/"+requested.StorageKey, nil)
@@ -2214,4 +2319,311 @@ func TestBackgroundGenerationRebuildsAnOutdatedVariant(t *testing.T) {
 
 	assert.Equal(t, []string{"image_w480_webp"}, generated,
 		"only the variant made from the replaced source is regenerated")
+}
+
+const (
+	// coreURLPath is the URL the framework core is served at.
+	coreURLPath = daemon_frontend.CoreServeURL
+)
+
+// coreResponse holds the parts of a response for the core's URL that the tests check.
+type coreResponse struct {
+	// encoding is the Content-Encoding header.
+	encoding string
+
+	// cacheControl is the Cache-Control header.
+	cacheControl string
+
+	// vary is the Vary header.
+	vary string
+
+	// etag is the ETag header.
+	etag string
+
+	// contentType is the Content-Type header.
+	contentType string
+
+	// body holds the response body as sent, without decompression.
+	body []byte
+
+	// status is the HTTP status code.
+	status int
+}
+
+func variantAssets(t *testing.T, minified bool) *daemon_frontend.FrameworkAssets {
+	t.Helper()
+	assets := daemon_frontend.NewFrameworkAssets(minified, daemon_frontend.ContentAddressed)
+	require.NoError(t, assets.InitAssetStore(t.Context()))
+	assets.SetSRIEnabled(true)
+	return assets
+}
+
+// fetchCore requests the core's URL with the given Accept-Encoding and returns the
+// response as sent, without transparent decompression.
+func fetchCore(t *testing.T, serverURL, acceptEncoding string) coreResponse {
+	t.Helper()
+
+	return fetchFrontend(t, serverURL, http.MethodGet, coreURLPath, map[string]string{"Accept-Encoding": acceptEncoding})
+}
+
+// fetchFrontend sends a request to urlPath with the given headers and returns the
+// response as sent, without transparent decompression.
+func fetchFrontend(t *testing.T, serverURL, method, urlPath string, headers map[string]string) coreResponse {
+	t.Helper()
+
+	request, err := http.NewRequestWithContext(t.Context(), method, serverURL+urlPath, nil)
+	require.NoError(t, err)
+	for name, value := range headers {
+		request.Header.Set(name, value)
+	}
+
+	client := &http.Client{Transport: &http.Transport{DisableCompression: true}}
+	t.Cleanup(client.CloseIdleConnections)
+
+	response, err := client.Do(request)
+	require.NoError(t, err)
+	defer func() { _ = response.Body.Close() }()
+
+	body, err := io.ReadAll(response.Body)
+	require.NoError(t, err)
+
+	return coreResponse{
+		encoding:     response.Header.Get("Content-Encoding"),
+		cacheControl: response.Header.Get("Cache-Control"),
+		vary:         response.Header.Get("Vary"),
+		etag:         response.Header.Get("ETag"),
+		contentType:  response.Header.Get("Content-Type"),
+		body:         body,
+		status:       response.StatusCode,
+	}
+}
+
+// mustGetAsset returns the embedded asset at assetPath, failing the test when it is
+// missing.
+func mustGetAsset(t *testing.T, assetPath string) *daemon_frontend.EmbeddedAsset {
+	t.Helper()
+
+	asset, found := testFrontendAssets.GetAsset(t.Context(), assetPath)
+	require.True(t, found, "missing embedded asset %s", assetPath)
+	return asset
+}
+
+// decodeBrotli decompresses a Brotli-encoded body.
+func decodeBrotli(t *testing.T, body []byte) []byte {
+	t.Helper()
+
+	decoded, err := io.ReadAll(brotli.NewReader(bytes.NewReader(body)))
+	require.NoError(t, err)
+	return decoded
+}
+
+// decodeGzip decompresses a gzip-encoded body.
+func decodeGzip(t *testing.T, body []byte) []byte {
+	t.Helper()
+
+	reader, err := gzip.NewReader(bytes.NewReader(body))
+	require.NoError(t, err)
+	decoded, err := io.ReadAll(reader)
+	require.NoError(t, err)
+	return decoded
+}
+
+func TestServeArtefact_RetainedStorageKeyKeepsExactBytes(t *testing.T) {
+	t.Parallel()
+	const old = "generated/bundle_old.js"
+	registry := contentAddressedRegistry(old, "application/javascript", "")
+	artifact, err := registry.FindArtefactByVariantStorageKeyFunc(t.Context(), old)
+	require.NoError(t, err)
+	artifact.ActualVariants[0].ContentHash = "old"
+	newer := artifact.ActualVariants[0]
+	newer.ContentHash = "new"
+	newer.StorageKey = "generated/bundle_new.js"
+	artifact.ActualVariants = append([]registry_dto.Variant{newer}, artifact.ActualVariants...)
+	encoded := registry_dto.Variant{VariantID: "source_br", StorageKey: "new.br",
+		Transform: registry_dto.VariantTransform{ParentVariantID: "source", ParentContentHash: "new"}}
+	encoded.MetadataTags.Set(registry_dto.TagContentEncoding, "br")
+	artifact.ActualVariants = append(artifact.ActualVariants, encoded)
+	registry.GetVariantDataFunc = func(_ context.Context, v *registry_dto.Variant) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader(v.StorageKey)), nil
+	}
+	handler := mountProdAssetHandler(t, registry)
+	for _, encoding := range []string{"identity", "br"} {
+		req := httptest.NewRequest(http.MethodGet, "/_piko/assets/"+old, nil)
+		req.Header.Set(headerAcceptEncoding, encoding)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code)
+		assert.Equal(t, old, rec.Body.String())
+		assert.Empty(t, rec.Header().Get(headerContentEncoding))
+	}
+}
+
+// newFrontendServerWithAssets serves the framework routes for assets with the core runtime
+// build that matches their selection, as the container wires them, without a runtime
+// version, so only content-addressed and unversioned URLs answer.
+func newFrontendServerWithAssets(t *testing.T, assets *daemon_frontend.FrameworkAssets, build daemon_frontend.CoreRuntimeBuild) *httptest.Server {
+	t.Helper()
+
+	router := chi.NewRouter()
+	mountFrameworkRoutes(router, daemon_frontend.DefaultDistPath,
+		newEmbeddedFrontendHandler("", cacheControlImmutable, build, assets))
+	server := httptest.NewServer(router)
+	t.Cleanup(server.Close)
+	return server
+}
+
+// buildFor returns the core runtime build whose selection variantAssets(minified) makes.
+func buildFor(minified bool) daemon_frontend.CoreRuntimeBuild {
+	if minified {
+		return daemon_frontend.CoreRuntimeBuildProduction
+	}
+	return daemon_frontend.CoreRuntimeBuildDevelopment
+}
+
+func TestConfiguredFrameworkMountServesCompiledSpecifiers(t *testing.T) {
+	assets := daemon_frontend.NewFrameworkAssetsAt(true, daemon_frontend.ContentAddressed, "/static/scripts")
+	require.NoError(t, assets.InitAssetStore(t.Context()))
+	router := chi.NewRouter()
+	mountFrameworkRoutes(router, "/static/scripts/",
+		newEmbeddedFrontendHandler("", cacheControlImmutable, daemon_frontend.CoreRuntimeBuildProduction, assets))
+	server := httptest.NewServer(router)
+	t.Cleanup(server.Close)
+
+	const stable = daemon_frontend.CoreServeURL
+	target := assets.PageURL(stable)
+	require.True(t, strings.HasPrefix(target, "/static/scripts/"), "the immutable URL is under the configured mount: %s", target)
+	alias := fetchFrontend(t, server.URL, http.MethodGet, stable, map[string]string{"Accept-Encoding": "identity"})
+	immutable := fetchFrontend(t, server.URL, http.MethodGet, target, map[string]string{"Accept-Encoding": "identity"})
+	require.Equal(t, http.StatusOK, alias.status)
+	require.Equal(t, http.StatusOK, immutable.status)
+	require.Equal(t, alias.body, immutable.body, "the compiled specifier and the page's immutable URL send the same bytes")
+	require.Equal(t, cacheControlNoCache, alias.cacheControl)
+	require.Equal(t, cacheControlImmutable, immutable.cacheControl)
+}
+
+// Every immutable URL keeps its bytes and ETag whichever build the server selects.
+func TestImmutableFrameworkVariants(t *testing.T) {
+	for _, minified := range []bool{false, true} {
+		server := newFrontendServerWithAssets(t, variantAssets(t, minified), buildFor(minified))
+		for _, bundle := range daemon_frontend.FrameworkVariants() {
+			response := fetchFrontend(t, server.URL, http.MethodGet, bundle.ImmutableURL, map[string]string{"Accept-Encoding": "identity"})
+			require.Equal(t, http.StatusOK, response.status, bundle.ImmutableURL)
+			require.Equal(t, bundle.Integrity, daemon_frontend.ComputeSRIHash(response.body), bundle.ImmutableURL)
+			require.Equal(t, cacheControlImmutable, response.cacheControl)
+			cached := fetchFrontend(t, server.URL, http.MethodGet, bundle.ImmutableURL, map[string]string{"Accept-Encoding": "identity", "If-None-Match": response.etag})
+			require.Equal(t, http.StatusNotModified, cached.status)
+			require.Equal(t, cacheControlImmutable, cached.cacheControl)
+		}
+		missing := fetchFrontend(t, server.URL, http.MethodGet, "/_piko/dist/ppframework.core.0000000000000000.es.js", nil)
+		require.Equal(t, http.StatusNotFound, missing.status)
+	}
+}
+
+// TestServeEmbeddedFrontendRequests checks the handler's answers for HEAD requests,
+// module bundles, unknown files and paths that try to leave the embedded directory.
+func TestServeEmbeddedFrontendRequests(t *testing.T) {
+	server := newFrontendServerWithAssets(t, variantAssets(t, false), daemon_frontend.CoreRuntimeBuildDevelopment)
+
+	testCases := []struct {
+		name             string
+		method           string
+		urlPath          string
+		wantCacheControl string
+		wantStatus       int
+		wantBody         bool
+	}{
+		{name: "HEAD on the core sends headers only", method: http.MethodHead, urlPath: coreURLPath,
+			wantStatus: http.StatusOK, wantCacheControl: cacheControlNoCache, wantBody: false},
+		{name: "module bundle revalidates", method: http.MethodGet, urlPath: "/_piko/dist/ppframework.components.es.js",
+			wantStatus: http.StatusOK, wantCacheControl: cacheControlNoCache, wantBody: true},
+		{name: "unknown file is not found", method: http.MethodGet, urlPath: "/_piko/dist/ppframework.core.unknown.es.js",
+			wantStatus: http.StatusNotFound, wantBody: true},
+		{name: "encoded parent path is not found", method: http.MethodGet, urlPath: "/_piko/dist/..%2F..%2Fgo.mod",
+			wantStatus: http.StatusNotFound, wantBody: true},
+		{name: "parent path inside the directory is not found", method: http.MethodGet,
+			urlPath: "/_piko/dist/x/../../built/ppframework.core.es.js.sri", wantStatus: http.StatusNotFound, wantBody: true},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			response := fetchFrontend(t, server.URL, testCase.method, testCase.urlPath, map[string]string{"Accept-Encoding": "identity"})
+
+			assert.Equal(t, testCase.wantStatus, response.status)
+			if testCase.wantCacheControl != "" {
+				assert.Equal(t, testCase.wantCacheControl, response.cacheControl)
+			}
+			if !testCase.wantBody {
+				assert.Empty(t, response.body)
+			}
+		})
+	}
+}
+
+// TestServeEmbeddedFrontendRevalidatesAfterVariantSwitch checks that a browser holding
+// the other build's ETag gets the new bytes rather than a 304, so it never runs a cached
+// core whose integrity hash no longer matches the page.
+func TestServeEmbeddedFrontendRevalidatesAfterVariantSwitch(t *testing.T) {
+	server := newFrontendServerWithAssets(t, variantAssets(t, false), daemon_frontend.CoreRuntimeBuildDevelopment)
+	previous := fetchFrontend(t, server.URL, http.MethodGet, coreURLPath, map[string]string{"Accept-Encoding": "identity"})
+	require.Equal(t, http.StatusOK, previous.status)
+
+	notModified := fetchFrontend(t, server.URL, http.MethodGet, coreURLPath, map[string]string{
+		"Accept-Encoding": "identity",
+		"If-None-Match":   previous.etag,
+	})
+	assert.Equal(t, http.StatusNotModified, notModified.status, "an unchanged build revalidates to a 304")
+	assert.Contains(t, notModified.vary, "Accept-Encoding", "a 304 must carry the same Vary header as the full response")
+
+	server = newFrontendServerWithAssets(t, variantAssets(t, true), daemon_frontend.CoreRuntimeBuildProduction)
+	switched := fetchFrontend(t, server.URL, http.MethodGet, coreURLPath, map[string]string{
+		"Accept-Encoding": "identity",
+		"If-None-Match":   previous.etag,
+	})
+	assert.Equal(t, http.StatusOK, switched.status, "the old build's ETag must not match the new build")
+	assert.NotEqual(t, previous.etag, switched.etag)
+	assert.True(t, bytes.Equal(mustGetAsset(t, "built/ppframework.core.min.es.js").Content, switched.body))
+}
+
+// TestServeEmbeddedFrontendServesSelectedCore checks that the core's URL serves the build
+// the run mode selects, in every encoding, with that build's ETag, and that the integrity
+// hash rendered pages use is the hash of the bytes served.
+func TestServeEmbeddedFrontendServesSelectedCore(t *testing.T) {
+	testCases := []struct {
+		name          string
+		expectedAsset string
+		minified      bool
+	}{
+		{name: "unminified core in development", minified: false, expectedAsset: daemon_frontend.CoreAssetPath},
+		{name: "production core in production", minified: true, expectedAsset: "built/ppframework.core.min.es.js"},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			assets := variantAssets(t, testCase.minified)
+			server := newFrontendServerWithAssets(t, assets, buildFor(testCase.minified))
+
+			expected := mustGetAsset(t, testCase.expectedAsset)
+
+			identity := fetchCore(t, server.URL, "identity")
+			assert.Equal(t, http.StatusOK, identity.status)
+			assert.Empty(t, identity.encoding)
+			assert.Equal(t, expected.ETag, identity.etag)
+			assert.Equal(t, expected.MimeType, identity.contentType)
+			assert.Equal(t, cacheControlNoCache, identity.cacheControl)
+			assert.True(t, bytes.Equal(expected.Content, identity.body), "identity body is not %s", testCase.expectedAsset)
+
+			brotliResponse := fetchCore(t, server.URL, "br, gzip")
+			assert.Equal(t, "br", brotliResponse.encoding)
+			assert.Equal(t, mustGetAsset(t, testCase.expectedAsset+".br").ETag, brotliResponse.etag)
+			assert.True(t, bytes.Equal(expected.Content, decodeBrotli(t, brotliResponse.body)), "brotli body does not decode to %s", testCase.expectedAsset)
+
+			gzipResponse := fetchCore(t, server.URL, "gzip")
+			assert.Equal(t, "gzip", gzipResponse.encoding)
+			assert.Equal(t, mustGetAsset(t, testCase.expectedAsset+".gz").ETag, gzipResponse.etag)
+			assert.True(t, bytes.Equal(expected.Content, decodeGzip(t, gzipResponse.body)), "gzip body does not decode to %s", testCase.expectedAsset)
+
+			assert.Equal(t, daemon_frontend.ComputeSRIHash(identity.body), assets.GetSRIHash(daemon_frontend.CoreAssetPath),
+				"the core's SRI hash must be the hash of the bytes served at its URL")
+		})
+	}
 }

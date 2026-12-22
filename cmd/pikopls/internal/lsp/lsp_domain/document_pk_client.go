@@ -56,7 +56,7 @@ func (d *document) parseClientScript() (*js_ast.AST, bool) {
 		return nil, false
 	}
 
-	clientScript, found := sfcResult.ClientScript()
+	clientScript, found := sfcResult.JavaScriptScript()
 	if !found || clientScript.Content == "" {
 		return nil, false
 	}

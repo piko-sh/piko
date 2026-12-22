@@ -166,3 +166,68 @@ func TestSetSpamDetectService_TakesPrecedence(t *testing.T) {
 	require.NoError(t, err)
 	assert.Same(t, override, service)
 }
+
+type stubSpamDetector struct {
+	spamdetect_domain.Detector
+	name string
+}
+
+func (d *stubSpamDetector) Name() string { return d.name }
+
+func (*stubSpamDetector) Signals() []spamdetect_dto.Signal { return nil }
+
+func (*stubSpamDetector) Priority() spamdetect_dto.DetectorPriority {
+	return spamdetect_dto.DetectorPriority(0)
+}
+
+func (*stubSpamDetector) Mode() spamdetect_dto.DetectorMode { return spamdetect_dto.DetectorMode(0) }
+
+func (*stubSpamDetector) Close(context.Context) error { return nil }
+
+type stubSpamFeedbackStore struct{}
+
+func (stubSpamFeedbackStore) ReportSpam(context.Context, *spamdetect_dto.SubmissionRecord) error {
+	return nil
+}
+
+func (stubSpamFeedbackStore) ReportHam(context.Context, *spamdetect_dto.SubmissionRecord) error {
+	return nil
+}
+
+type stubSpamDetectService struct {
+	spamdetect_domain.SpamDetectServicePort
+}
+
+func TestGetSpamDetectService_BuildsFromRegisteredDetectors(t *testing.T) {
+	c := newShutdownScopedContainer(t)
+	c.AddSpamDetector("stub", &stubSpamDetector{name: "stub"})
+	c.SetSpamDetectFeedbackStore(stubSpamFeedbackStore{})
+
+	service, err := c.GetSpamDetectService()
+
+	require.NoError(t, err)
+	require.NotNil(t, service)
+	assert.True(t, service.IsEnabled(t.Context()))
+	assert.Equal(t, []string{"stub"}, service.GetDetectors(t.Context()))
+}
+
+func TestGetSpamDetectService_FailsForNilDetector(t *testing.T) {
+	c := newShutdownScopedContainer(t)
+	c.AddSpamDetector("broken", nil)
+
+	service, err := c.GetSpamDetectService()
+
+	require.ErrorContains(t, err, `registering spam detection detector "broken"`)
+	require.ErrorIs(t, err, spamdetect_dto.ErrDetectorNil)
+	assert.Nil(t, service)
+}
+
+func TestCreateDefaultSpamDetectService_KeepsExistingService(t *testing.T) {
+	c := newShutdownScopedContainer(t)
+	provided := &stubSpamDetectService{}
+	c.spamdetectService = provided
+
+	c.createDefaultSpamDetectService()
+
+	assert.Same(t, provided, c.spamdetectService)
+}

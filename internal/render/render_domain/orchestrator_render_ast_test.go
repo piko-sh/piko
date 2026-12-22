@@ -1166,6 +1166,7 @@ func TestRenderAST_FragmentVsFullPage(t *testing.T) {
 				"shared content",
 			},
 			wantNotContain: []string{
+				`type="importmap"`,
 				"<!DOCTYPE html>",
 			},
 		},
@@ -1173,6 +1174,7 @@ func TestRenderAST_FragmentVsFullPage(t *testing.T) {
 			name:       "full page mode includes DOCTYPE",
 			isFragment: false,
 			wantContains: []string{
+				`type="importmap"`,
 				"<!DOCTYPE html>",
 				"shared content",
 				"</html>",
@@ -1183,6 +1185,7 @@ func TestRenderAST_FragmentVsFullPage(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			ro := NewTestOrchestratorBuilder().Build()
+			ro.frameworkAssets = daemon_frontend.NewFrameworkAssets(false, daemon_frontend.ContentAddressed)
 
 			localTemplate := &ast_domain.TemplateAST{
 				RootNodes: template.RootNodes,

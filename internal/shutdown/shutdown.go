@@ -74,6 +74,13 @@ type Manager struct {
 	// clock provides time operations for timeout calculations.
 	clock clock.Clock
 
+	// notifySignals returns a context that is cancelled when a shutdown signal
+	// arrives. Defaults to signal.NotifyContext.
+	notifySignals func(ctx context.Context, signals ...os.Signal) (context.Context, context.CancelFunc)
+
+	// exit ends the process with the given status code. Defaults to os.Exit.
+	exit func(code int)
+
 	// cleanupFuncs holds the functions to run during shutdown.
 	cleanupFuncs []namedCleanup
 
@@ -104,6 +111,8 @@ func NewManager(opts ...ManagerOption) *Manager {
 		funcsLock:         sync.RWMutex{},
 		cleanupInProgress: atomic.Bool{},
 		clock:             clock.RealClock(),
+		notifySignals:     signal.NotifyContext,
+		exit:              os.Exit,
 	}
 	for _, opt := range opts {
 		opt(m)
@@ -161,7 +170,7 @@ func (m *Manager) ListenAndShutdown(totalTimeout time.Duration) {
 
 	l.Internal(ctx, "Setting up shutdown signal handlers")
 
-	signalCtx, cancelSignal := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	signalCtx, cancelSignal := m.notifySignals(ctx, os.Interrupt, syscall.SIGTERM)
 	<-signalCtx.Done()
 
 	cause := context.Cause(signalCtx)
@@ -183,7 +192,7 @@ func (m *Manager) ListenAndShutdown(totalTimeout time.Duration) {
 	_ = os.Stderr.Sync()
 
 	cancelSignal()
-	os.Exit(0)
+	m.exit(0)
 }
 
 // ListenAndShutdownWithSignal waits for a signal and then runs cleanup.
@@ -225,7 +234,11 @@ func (m *Manager) ListenAndShutdownWithSignal(ctx context.Context, totalTimeout 
 // Takes totalTimeout (time.Duration) which specifies the maximum time allowed for all
 // cleanup functions to complete.
 //
-// Safe for concurrent use. Acquires the internal lock briefly to copy the list of cleanup
+// Each registered function runs at most once. Cleanup takes the registered functions and
+// clears the list in one locked step, so a later call (for example Close after a failed
+// start has already cleaned up) does not run them again.
+//
+// Safe for concurrent use. Acquires the internal lock briefly to take the list of cleanup
 // functions before executing them.
 func (m *Manager) Cleanup(parentCtx context.Context, totalTimeout time.Duration) {
 	ctx, span, l := log.Span(parentCtx, "shutdown.Cleanup",
@@ -238,10 +251,10 @@ func (m *Manager) Cleanup(parentCtx context.Context, totalTimeout time.Duration)
 	defer m.cleanupInProgress.Store(false)
 
 	m.funcsLock.Lock()
-	functionCount := len(m.cleanupFuncs)
-	funcs := make([]namedCleanup, functionCount)
-	copy(funcs, m.cleanupFuncs)
+	funcs := m.cleanupFuncs
+	m.cleanupFuncs = make([]namedCleanup, 0)
 	m.funcsLock.Unlock()
+	functionCount := len(funcs)
 
 	l.Internal(ctx, "Starting cleanup process", logger_domain.Int("functionCount", functionCount))
 
@@ -404,4 +417,12 @@ func Cleanup(ctx context.Context, totalTimeout time.Duration) {
 // This is a convenience function that delegates to defaultManager.Reset().
 func Reset() {
 	defaultManager.Reset()
+}
+
+// Count returns the number of cleanup functions registered on the global default manager.
+// Intended for testing and diagnostics.
+//
+// Returns int which is the current count of cleanup functions.
+func Count() int {
+	return defaultManager.Count()
 }

@@ -19,6 +19,7 @@
 package browser_provider_chromedp
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -28,7 +29,9 @@ import (
 )
 
 const (
-	// PikoFrameworkURL is the URL where the Piko framework JavaScript bundle is served.
+	// PikoFrameworkURL is the URL where the Piko framework JavaScript bundle is served. It
+	// repeats daemon_frontend.CoreServeURL so this package does not embed every frontend
+	// bundle; a test keeps the two equal.
 	PikoFrameworkURL = "/_piko/dist/ppframework.core.es.js"
 )
 
@@ -51,7 +54,7 @@ func PikoBusEmit(ctx *ActionContext, eventName string, detail map[string]any) er
 		tmplKeyDetailJSON: string(detailJSON),
 	})
 
-	err = chromedp.Run(ctx.Ctx, chromedp.Evaluate(js, nil))
+	err = runPikoScript(ctx, "PikoBusEmit", js, nil)
 	if err != nil {
 		return fmt.Errorf("emitting Piko bus event: %w", err)
 	}
@@ -73,7 +76,7 @@ func PikoBusWaitForEvent(ctx *ActionContext, eventName string, timeout time.Dura
 		"TimeoutMS":      timeout.Milliseconds(),
 	})
 
-	err := chromedp.Run(ctx.Ctx, chromedp.Evaluate(jsSetup, nil))
+	err := runPikoScript(ctx, "PikoBusWaitForEvent", jsSetup, nil)
 	if err != nil {
 		return nil, fmt.Errorf("setting up event listener: %w", err)
 	}
@@ -81,8 +84,12 @@ func PikoBusWaitForEvent(ctx *ActionContext, eventName string, timeout time.Dura
 	var result any
 	jsWait := scripts.MustGet("piko_event_promise.js")
 
-	err = chromedp.Run(ctx.Ctx,
-		chromedp.Evaluate(jsWait, &result, chromedp.EvalAsValue),
+	waitBudget := timeout + DefaultActionTimeout
+	waitCtx, cancel := context.WithTimeoutCause(ctx.Ctx, waitBudget,
+		fmt.Errorf("PikoBusWaitForEvent exceeded %s timeout", waitBudget))
+	defer cancel()
+	err = chromedp.Run(waitCtx,
+		chromedp.Evaluate(jsWait, &result, chromedp.EvalAsValue, AwaitPromise),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("waiting for Piko bus event '%s': %w", eventName, err)
@@ -142,11 +149,11 @@ func PikoWaitForPartialReload(ctx *ActionContext, partialName string, timeout ti
 // Returns error when the state cannot be retrieved.
 func PikoGetPartialState(ctx *ActionContext, partialName string) (map[string]any, error) {
 	js := scripts.MustExecute("piko_get_partial_state.js.tmpl", map[string]any{
-		"PartialName": partialName,
+		tmplKeyPartialName: partialName,
 	})
 
 	var result any
-	err := chromedp.Run(ctx.Ctx, chromedp.Evaluate(js, &result, chromedp.EvalAsValue))
+	err := runPikoScript(ctx, "PikoGetPartialState", js, &result, chromedp.EvalAsValue)
 	if err != nil {
 		return nil, fmt.Errorf("getting Piko partial state: %w", err)
 	}
@@ -191,7 +198,7 @@ func PikoCheckBusEventReceived(ctx *ActionContext, eventName string) (bool, erro
 func PikoSetupEventLog(ctx *ActionContext) error {
 	js := scripts.MustGet("piko_setup_event_log.js")
 
-	err := chromedp.Run(ctx.Ctx, chromedp.Evaluate(js, nil))
+	err := runPikoScript(ctx, "PikoSetupEventLog", js, nil)
 	if err != nil {
 		return fmt.Errorf("setting up Piko event log: %w", err)
 	}
@@ -256,7 +263,7 @@ func PikoDispatchFragmentMorph(ctx *ActionContext, selector, newHTML string) err
 		"NewHTML":       newHTML,
 	})
 
-	err := chromedp.Run(ctx.Ctx, chromedp.Evaluate(js, nil))
+	err := runPikoScript(ctx, "PikoDispatchFragmentMorph", js, nil)
 	if err != nil {
 		return fmt.Errorf("dispatching Piko fragment morph: %w", err)
 	}

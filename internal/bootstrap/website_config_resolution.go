@@ -23,7 +23,7 @@ import (
 	"fmt"
 
 	"piko.sh/piko/internal/config"
-	"piko.sh/piko/internal/config/config_domain"
+	"piko.sh/piko/internal/config/website"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/pagecontract/pagecontract_domain"
 	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
@@ -73,7 +73,7 @@ func (c *Container) resolveWebsiteConfig(ctx context.Context) (config.WebsiteCon
 	if err != nil {
 		return config.WebsiteConfig{}, "", err
 	}
-	fingerprint, err := config_domain.WebsiteConfigFingerprint(websiteConfig)
+	fingerprint, err := website.Fingerprint(websiteConfig)
 	if err != nil {
 		return config.WebsiteConfig{}, "", err
 	}
@@ -86,18 +86,18 @@ func (c *Container) resolveWebsiteConfig(ctx context.Context) (config.WebsiteCon
 // Returns error when config.json cannot be read or either configuration is invalid.
 func (c *Container) readWebsiteConfig(ctx context.Context) (config.WebsiteConfig, error) {
 	if c.websiteConfigOverride != nil {
-		return config_domain.ResolveWebsiteConfig(ctx, c.websiteConfigOverride, nil)
+		return website.Resolve(ctx, c.websiteConfigOverride, nil)
 	}
 	projectRoot, err := c.createSandbox("website config", deref(c.serverConfig.Paths.BaseDir, "."), safedisk.ModeReadOnly)
 	if err != nil {
-		return config.WebsiteConfig{}, fmt.Errorf("opening the project root for %s: %w", config_domain.WebsiteConfigFileName, err)
+		return config.WebsiteConfig{}, fmt.Errorf("opening the project root for %s: %w", website.FileName, err)
 	}
 	defer func() { _ = projectRoot.Close() }()
-	var options []config_domain.WebsiteConfigOption
+	var options []website.Option
 	if c.websiteConfigMaxBytes > 0 {
-		options = append(options, config_domain.WithWebsiteConfigMaxBytes(c.websiteConfigMaxBytes))
+		options = append(options, website.WithMaxBytes(c.websiteConfigMaxBytes))
 	}
-	return config_domain.ResolveWebsiteConfig(ctx, nil, projectRoot, options...)
+	return website.Resolve(ctx, nil, projectRoot, options...)
 }
 
 // checkWebsiteConfigFingerprint wraps a manifest provider to warn when the build and

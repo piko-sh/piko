@@ -547,3 +547,78 @@ func TestGenerateSecureToken(t *testing.T) {
 	assert.NotEmpty(t, first)
 	assert.NotEqual(t, first, second)
 }
+
+func TestSecurityHeadersMiddleware_COEP(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name     string
+		path     string
+		expected string
+		config   SecurityHeadersValues
+	}{
+		{
+			name:   "off by default",
+			path:   "/",
+			config: SecurityHeadersValues{CrossOriginOpenerPolicy: "same-origin"},
+		},
+		{
+			name:     "require-corp on every route without paths",
+			path:     "/anything",
+			config:   SecurityHeadersValues{CrossOriginEmbedderPolicy: "require-corp"},
+			expected: "require-corp",
+		},
+		{
+			name:     "credentialless on every route without paths",
+			path:     "/",
+			config:   SecurityHeadersValues{CrossOriginEmbedderPolicy: "credentialless"},
+			expected: "credentialless",
+		},
+		{
+			name: "opted-in route receives header",
+			path: "/editor/main",
+			config: SecurityHeadersValues{
+				CrossOriginEmbedderPolicy:      "require-corp",
+				CrossOriginEmbedderPolicyPaths: []string{"/docs", "/editor"},
+			},
+			expected: "require-corp",
+		},
+		{
+			name: "other route does not receive header",
+			path: "/blog/post",
+			config: SecurityHeadersValues{
+				CrossOriginEmbedderPolicy:      "require-corp",
+				CrossOriginEmbedderPolicyPaths: []string{"/editor"},
+			},
+		},
+		{
+			name: "paths without policy stay off",
+			path: "/editor",
+			config: SecurityHeadersValues{
+				CrossOriginEmbedderPolicyPaths: []string{"/editor"},
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			m := NewSecurityHeadersMiddleware(tc.config, false, security_dto.CSPRuntimeConfig{}, ReportingValues{})
+			handler := m.Handler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusOK)
+			}))
+			w := httptest.NewRecorder()
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, tc.path, nil)
+
+			handler.ServeHTTP(w, r)
+
+			_, present := w.Header()["Cross-Origin-Embedder-Policy"]
+			if tc.expected == "" {
+				assert.False(t, present, "COEP should be absent")
+				return
+			}
+			assert.Equal(t, tc.expected, w.Header().Get("Cross-Origin-Embedder-Policy"))
+		})
+	}
+}

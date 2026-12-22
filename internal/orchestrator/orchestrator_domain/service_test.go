@@ -896,13 +896,13 @@ func TestServiceClock_SharesTheDispatcherClock(t *testing.T) {
 		"the real clock is the fallback")
 }
 
-func TestService_RunAfterStopReturnsWithoutStarting(t *testing.T) {
+func TestService_RunAfterStopStartsNothing(t *testing.T) {
 	t.Parallel()
 
 	service := mustCastToOrchestratorService(t, NewService(t.Context(), NewFakeTaskStore(), nil,
-		WithSchedulerInterval(10*time.Second),
 		WithTaskDispatcher(NewMockTaskDispatcher()),
 	))
+
 	service.Stop()
 
 	returned := make(chan struct{})
@@ -913,12 +913,13 @@ func TestService_RunAfterStopReturnsWithoutStarting(t *testing.T) {
 
 	select {
 	case <-returned:
-	case <-t.Context().Done():
-		require.FailNow(t, "Run started a service that was already stopped")
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "Run after Stop must return at once")
 	}
+	assert.Nil(t, service.runCtx, "Run after Stop must not set a run context")
 }
 
-func TestService_StopRacingRunNeverPanics(t *testing.T) {
+func TestService_StopRacingRunWaitsForEveryLoop(t *testing.T) {
 	t.Parallel()
 
 	for range 20 {
@@ -926,12 +927,18 @@ func TestService_StopRacingRunNeverPanics(t *testing.T) {
 			WithSchedulerInterval(10*time.Second),
 			WithTaskDispatcher(NewMockTaskDispatcher()),
 		))
-		running := make(chan struct{})
+
+		returned := make(chan struct{})
 		go func() {
-			defer close(running)
 			service.Run(t.Context())
+			close(returned)
 		}()
 		service.Stop()
-		<-running
+
+		select {
+		case <-returned:
+		case <-time.After(5 * time.Second):
+			require.FailNow(t, "Run must return once Stop has been called")
+		}
 	}
 }

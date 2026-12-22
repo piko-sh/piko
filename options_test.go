@@ -22,13 +22,16 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	goast "go/ast"
 	"go/parser"
 	"go/token"
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -37,12 +40,15 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"piko.sh/piko/internal/analytics/analytics_domain"
 	"piko.sh/piko/internal/bootstrap"
 	"piko.sh/piko/internal/cache/cache_domain"
 	"piko.sh/piko/internal/capabilities"
+	"piko.sh/piko/internal/captcha/captcha_domain"
 	"piko.sh/piko/internal/config/config_domain"
 	"piko.sh/piko/internal/crypto/crypto_domain"
 	"piko.sh/piko/internal/daemon/daemon_domain"
+	"piko.sh/piko/internal/daemon/daemon_dto"
 	"piko.sh/piko/internal/email/email_domain"
 	"piko.sh/piko/internal/email/email_dto"
 	"piko.sh/piko/internal/events/events_domain"
@@ -50,12 +56,16 @@ import (
 	"piko.sh/piko/internal/i18n/i18n_domain"
 	"piko.sh/piko/internal/image/image_domain"
 	"piko.sh/piko/internal/llm/llm_domain"
+	"piko.sh/piko/internal/logger/logger_dto"
 	"piko.sh/piko/internal/markdown/markdown_domain"
+	"piko.sh/piko/internal/monitoring/monitoring_adapters"
 	"piko.sh/piko/internal/monitoring/monitoring_domain"
+	"piko.sh/piko/internal/notification/notification_domain"
 	"piko.sh/piko/internal/orchestrator/orchestrator_domain"
 	"piko.sh/piko/internal/pml/pml_domain"
 	"piko.sh/piko/internal/registry/registry_domain"
 	"piko.sh/piko/internal/shutdown"
+	"piko.sh/piko/internal/spamdetect/spamdetect_domain"
 	"piko.sh/piko/internal/storage/storage_domain"
 	"piko.sh/piko/internal/templater/templater_dto"
 	"piko.sh/piko/internal/video/video_domain"
@@ -223,7 +233,7 @@ func resolvedServerConfig(t *testing.T, opts ...Option) *bootstrap.ServerConfig 
 	server := New(append([]Option{WithBaseDir(t.TempDir())}, opts...)...)
 	require.NoError(t, server.Setup())
 	t.Cleanup(server.Close)
-	return server.Container.GetServerConfig()
+	return server.container.Load().GetServerConfig()
 }
 
 func assertPointsTo[T any](t *testing.T, want T, got *T) {
@@ -1133,7 +1143,7 @@ func TestWithWebsiteConfigMaxBytes_RejectsLargerConfigFiles(t *testing.T) {
 
 			if testCase.wantErr {
 				require.Error(t, err)
-				assert.Nil(t, server.Container)
+				assert.Nil(t, server.container.Load())
 				return
 			}
 			require.NoError(t, err)
@@ -1549,4 +1559,871 @@ func TestSchemaAccessorConstants_CoverAccessorsAll(t *testing.T) {
 		SchemaAccessorIter |
 		SchemaAccessorCounts
 	assert.Equal(t, SchemaAccessorsAll, combined)
+}
+
+const (
+	// maxFingerprintDepth bounds how deep fingerprint follows nested values.
+	maxFingerprintDepth = 24
+)
+
+// stubConfigResolver is a non-nil ConfigResolver for options that only store it.
+type stubConfigResolver struct {
+	ConfigResolver
+}
+
+// stubCacheProvider is a non-nil cache_domain.Provider for options that only store it.
+type stubCacheProvider struct {
+	cache_domain.Provider
+}
+
+// stubEncryptionProvider is a non-nil crypto_domain.EncryptionProvider for options that only store it.
+type stubEncryptionProvider struct {
+	crypto_domain.EncryptionProvider
+}
+
+// stubCaptchaProvider is a non-nil captcha_domain.CaptchaProvider for options that only store it.
+type stubCaptchaProvider struct {
+	captcha_domain.CaptchaProvider
+}
+
+// stubEmailProvider is a non-nil email_domain.EmailProviderPort for options that only store it.
+type stubEmailProvider struct {
+	email_domain.EmailProviderPort
+}
+
+// stubDeadLetterQueue is a non-nil email_domain.DeadLetterPort for options that only store it.
+type stubDeadLetterQueue struct {
+	email_domain.DeadLetterPort
+}
+
+// stubLLMProvider is a non-nil llm_domain.LLMProviderPort for options that only store it.
+type stubLLMProvider struct {
+	llm_domain.LLMProviderPort
+}
+
+// stubEmbeddingProvider is a non-nil llm_domain.EmbeddingProviderPort for options that only store it.
+type stubEmbeddingProvider struct {
+	llm_domain.EmbeddingProviderPort
+}
+
+// stubImageTransformer is a non-nil image_domain.TransformerPort for options that only store it.
+type stubImageTransformer struct {
+	image_domain.TransformerPort
+}
+
+// stubVideoTranscoder is a non-nil video_domain.TranscoderPort for options that only store it.
+type stubVideoTranscoder struct {
+	video_domain.TranscoderPort
+}
+
+// stubNotificationProvider is a non-nil notification_domain.NotificationProviderPort for options that only store it.
+type stubNotificationProvider struct {
+	notification_domain.NotificationProviderPort
+}
+
+// stubWatchdogNotifier is a non-nil WatchdogNotifier for options that only store it.
+type stubWatchdogNotifier struct {
+	WatchdogNotifier
+}
+
+// stubWatchdogProfileUploader is a non-nil WatchdogProfileUploader for options that only store it.
+type stubWatchdogProfileUploader struct {
+	WatchdogProfileUploader
+}
+
+// stubStorageProvider is a non-nil storage_domain.StorageProviderPort for options that only store it.
+type stubStorageProvider struct {
+	storage_domain.StorageProviderPort
+}
+
+// stubAuthProvider is a non-nil AuthProvider for options that only store it.
+type stubAuthProvider struct {
+	AuthProvider
+}
+
+// stubAnalyticsCollector is a non-nil analytics_domain.Collector for options that only store it.
+type stubAnalyticsCollector struct {
+	analytics_domain.Collector
+}
+
+// stubSpamDetector is a non-nil spamdetect_domain.Detector for options that only store it.
+type stubSpamDetector struct {
+	spamdetect_domain.Detector
+}
+
+// stubSpamFeedbackStore is a non-nil spamdetect_domain.FeedbackStore for options that only store it.
+type stubSpamFeedbackStore struct {
+	spamdetect_domain.FeedbackStore
+}
+
+// stubHealthProbe is a non-nil HealthProbe for options that only store it.
+type stubHealthProbe struct {
+	HealthProbe
+}
+
+func (*stubAnalyticsCollector) Name() string {
+	return "stub-collector"
+}
+
+func (*stubHealthProbe) Name() string {
+	return "stub-probe"
+}
+
+// optionCase pairs an option under test with a descriptive name.
+type optionCase struct {
+	option Option
+	name   string
+}
+
+// subOptionCase builds the value a sub-option configures, with or without the sub-option
+// applied, so the test can check that the sub-option changes it.
+type subOptionCase struct {
+	build func(withSubOption bool) any
+	name  string
+}
+
+// TestSubOptionsConfigureTheContainer is not parallel for the same reason as
+// TestOptionsConfigureTheContainer.
+func TestSubOptionsConfigureTheContainer(t *testing.T) {
+	shutdown.Reset()
+	t.Cleanup(shutdown.Reset)
+
+	for _, testCase := range subOptionCases() {
+		t.Run(testCase.name, func(t *testing.T) {
+			base := fingerprint(t, testCase.build(false))
+			require.Equal(t, base, fingerprint(t, testCase.build(false)),
+				"the value must be configured the same way every time")
+			configured := fingerprint(t, testCase.build(true))
+			assert.NotEqual(t, base, configured, "the %s sub-option must change what it configures", testCase.name)
+		})
+	}
+}
+
+func TestProviderOptionsIgnoreIncompleteRegistrations(t *testing.T) {
+	t.Parallel()
+
+	fresh := fingerprint(t, bootstrap.NewContainer())
+
+	testCases := []optionCase{
+		{name: "captcha provider without a name", option: WithCaptchaProvider("", &stubCaptchaProvider{})},
+		{name: "captcha provider without a provider", option: WithCaptchaProvider("turnstile", nil)},
+		{name: "spam detector without a name", option: WithSpamDetector("", &stubSpamDetector{})},
+		{name: "spam detector without a detector", option: WithSpamDetector("gibberish", nil)},
+		{name: "custom health probe without a probe", option: WithCustomHealthProbe(nil)},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			configured := fingerprint(t, bootstrap.NewContainer(testCase.option))
+			assert.Equal(t, fresh, configured, "%s must leave the container unchanged", testCase.name)
+		})
+	}
+}
+
+func TestWithJSONProviderActivatesTheProvider(t *testing.T) {
+	t.Parallel()
+
+	provider := &recordingJSONProvider{}
+	bootstrap.NewContainer(WithJSONProvider(provider))
+
+	assert.Equal(t, 1, provider.activations, "the provider must be activated exactly once when the option is applied")
+}
+
+func TestCSPOptions(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a raw policy string is used verbatim", func(t *testing.T) {
+		t.Parallel()
+		container := bootstrap.NewContainer(WithCSPString("default-src 'none'"))
+		policy, set := container.GetCSPPolicyString()
+		assert.True(t, set)
+		assert.Equal(t, "default-src 'none'", policy)
+		assert.Equal(t, "default-src 'none'", container.GetCSPPolicy())
+	})
+
+	t.Run("the configure function shapes the policy", func(t *testing.T) {
+		t.Parallel()
+		container := bootstrap.NewContainer(WithCSP(func(builder *CSPBuilder) {
+			builder.DefaultSrc(CSPSelf)
+		}))
+		assert.Contains(t, container.GetCSPPolicy(), "default-src 'self'")
+	})
+
+	t.Run("a nil configure function still installs an empty builder", func(t *testing.T) {
+		t.Parallel()
+		container := bootstrap.NewContainer(WithCSP(nil))
+		assert.NotNil(t, container.GetCSPConfig())
+	})
+
+	presets := []optionCase{
+		{name: "piko default", option: WithPikoDefaultCSP()},
+		{name: "strict", option: WithStrictCSP()},
+		{name: "relaxed", option: WithRelaxedCSP()},
+		{name: "api", option: WithAPICSP()},
+	}
+	for _, preset := range presets {
+		t.Run("the "+preset.name+" preset produces a policy", func(t *testing.T) {
+			t.Parallel()
+			container := bootstrap.NewContainer(preset.option)
+			require.NotNil(t, container.GetCSPConfig())
+			assert.NotEmpty(t, container.GetCSPPolicy())
+		})
+	}
+
+	t.Run("NewCSPBuilder returns a usable builder", func(t *testing.T) {
+		t.Parallel()
+		builder := NewCSPBuilder()
+		require.NotNil(t, builder)
+		assert.Contains(t, builder.DefaultSrc(CSPNone).Build(), "default-src 'none'")
+	})
+}
+
+func TestSecurityPolicyOptions(t *testing.T) {
+	t.Parallel()
+
+	container := bootstrap.NewContainer(
+		WithCrossOriginResourcePolicy(CORPCrossOrigin),
+		WithReportingEndpoints(ReportingEndpoint{Name: "csp", URL: "https://example.com/report"}),
+	)
+
+	assert.Equal(t, CORPCrossOrigin, container.GetCrossOriginResourcePolicy())
+	reporting := container.GetReportingConfig()
+	require.NotNil(t, reporting.Enabled)
+	assert.True(t, *reporting.Enabled)
+	require.Len(t, reporting.Endpoints, 1)
+	assert.Equal(t, "csp", reporting.Endpoints[0].Name)
+}
+
+func TestFeatureFlagOptions(t *testing.T) {
+	t.Parallel()
+
+	container := bootstrap.NewContainer(
+		WithSRI(false),
+		WithStartupBanner(false),
+		WithIAmACatPerson(),
+		WithCSSTreeShaking(),
+		WithCSSTreeShakingSafelist("open", "active"),
+		WithCSSReset(WithCSSResetPKOverride(".x{margin:0}")),
+		WithExperimentalPrerendering(true),
+		WithExperimentalCommentStripping(true),
+		WithExperimentalDwarfLineDirectives(true),
+		WithDevWidget(),
+		WithDevHotreload(),
+	)
+
+	assert.False(t, container.IsSRIEnabled())
+	assert.False(t, container.IsStartupBannerEnabled())
+	assert.True(t, container.IsIAmACatPerson())
+	assert.True(t, container.IsCSSTreeShakingEnabled())
+	assert.Equal(t, []string{"open", "active"}, container.GetCSSTreeShakingSafelist())
+	assert.Equal(t, ".x{margin:0}", container.GetCSSResetCSS())
+	assert.True(t, container.IsExperimentalPrerenderingEnabled())
+	assert.True(t, container.IsExperimentalCommentStrippingEnabled())
+	assert.True(t, container.IsExperimentalDwarfLineDirectivesEnabled())
+	assert.True(t, container.IsDevWidgetEnabled())
+	assert.True(t, container.IsDevHotreloadEnabled())
+}
+
+func TestServiceOptionsInstallTheGivenService(t *testing.T) {
+	t.Parallel()
+
+	highlighter := &stubHighlighter{}
+	parser := &stubMarkdownParser{}
+	transformer := &stubPMLTransformer{}
+	validator := &stubStructValidator{}
+	exporter := &stubMetricsExporter{}
+	processor := &stubSpanProcessor{}
+	observer := &stubQueryObserver{}
+
+	container := bootstrap.NewContainer(
+		WithHighlighter(highlighter),
+		WithMarkdownParser(parser),
+		WithPMLTransformer(transformer),
+		WithValidator(validator),
+		WithMetricsExporter(exporter),
+		WithSpanProcessor(processor),
+		WithQueryObserver(observer),
+	)
+
+	assert.Same(t, highlighter, container.GetHighlighter())
+	assert.Same(t, parser, container.GetMarkdownParser())
+	assert.Same(t, transformer, container.GetPMLTransformer())
+	assert.Same(t, validator, container.GetValidator())
+	assert.Same(t, exporter, container.GetMetricsExporter())
+	assert.Equal(t, []monitoring_domain.SpanProcessor{processor}, container.GetSpanProcessors())
+	assert.Same(t, observer, container.GetQueryObserver())
+}
+
+func TestFrontendModuleOptions(t *testing.T) {
+	t.Parallel()
+
+	container := bootstrap.NewContainer(
+		WithFrontendModule(ModuleToasts, ToastsConfig{Position: "top-right"}),
+		WithFrontendModule(ModuleModals),
+		WithCustomFrontendModule("custom", []byte("export const a = 1;"), map[string]any{"key": "value"}),
+		WithCustomFrontendModule("bare", []byte("export const b = 2;")),
+	)
+
+	modules := container.GetFrontendModules()
+	require.Len(t, modules, 2)
+	custom := container.GetCustomFrontendModules()
+	require.Contains(t, custom, "custom")
+	require.Contains(t, custom, "bare")
+	assert.Equal(t, []byte("export const a = 1;"), custom["custom"].Content)
+}
+
+func TestDefaultRegistryMetadataCacheConfig(t *testing.T) {
+	t.Parallel()
+
+	cacheConfig := DefaultRegistryMetadataCacheConfig()
+
+	assert.Equal(t, uint64(defaultRegistryCacheMaxWeightMB*bytesPerMB), cacheConfig.MaxWeight)
+	assert.Equal(t, defaultRegistryCacheTTLMinutes*time.Minute, cacheConfig.TTL)
+}
+
+func TestIsAuthenticated(t *testing.T) {
+	t.Parallel()
+
+	requestWithAuth := func(auth daemon_dto.AuthContext) *RequestData {
+		pctx := daemon_dto.AcquirePikoRequestCtx()
+		t.Cleanup(func() { daemon_dto.ReleasePikoRequestCtx(pctx) })
+		pctx.CachedAuth = auth
+		request := templater_dto.NewRequestDataBuilder().
+			WithContext(daemon_dto.WithPikoRequestCtx(t.Context(), pctx)).
+			Build()
+		t.Cleanup(request.Release)
+		return request
+	}
+
+	assert.False(t, IsAuthenticated(nil), "a nil request is never authenticated")
+	assert.False(t, IsAuthenticated(requestWithAuth(nil)), "a request without auth is not authenticated")
+	assert.False(t, IsAuthenticated(requestWithAuth(&testAuth{})), "an anonymous auth context is not authenticated")
+	assert.True(t, IsAuthenticated(requestWithAuth(&testAuth{authenticated: true, userID: "user-1"})))
+}
+
+func TestPdfFontStyle(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, 1, pdfFontStyle(true))
+	assert.Equal(t, 0, pdfFontStyle(false))
+}
+
+// subOptionCases lists every sub-option, applied through the option that accepts it.
+//
+// Returns []subOptionCase which holds one case per sub-option.
+func subOptionCases() []subOptionCase {
+	container := func(base Option, with Option) func(bool) any {
+		return func(withSubOption bool) any {
+			if withSubOption {
+				return bootstrap.NewContainer(with)
+			}
+			return bootstrap.NewContainer(base)
+		}
+	}
+	monitoring := func(opt MonitoringOption) func(bool) any {
+		return func(withSubOption bool) any {
+			serviceConfig := monitoring_domain.DefaultServiceConfig()
+			if withSubOption {
+				opt(&serviceConfig)
+			}
+			return &serviceConfig
+		}
+	}
+	monitoringTLS := func(opt MonitoringTLSOption) func(bool) any {
+		return monitoring(WithMonitoringTLS(opt))
+	}
+	watchdog := func(opt WatchdogOption) func(bool) any {
+		return func(withSubOption bool) any {
+			serviceConfig := monitoring_domain.DefaultServiceConfig()
+			if withSubOption {
+				WithMonitoringWatchdog(opt)(&serviceConfig)
+			} else {
+				WithMonitoringWatchdog()(&serviceConfig)
+			}
+			return &serviceConfig
+		}
+	}
+	profiling := func(opt ProfilingOption) func(bool) any {
+		return container(WithProfiling(), WithProfiling(opt))
+	}
+	generatorProfiling := func(opt GeneratorProfilingOption) func(bool) any {
+		return container(WithGeneratorProfiling(), WithGeneratorProfiling(opt))
+	}
+	tls := func(opt TLSOption) func(bool) any {
+		return container(WithTLS(), WithTLS(opt))
+	}
+	healthTLS := func(opt HealthTLSOption) func(bool) any {
+		return container(WithHealthTLS(), WithHealthTLS(opt))
+	}
+	named := func(name string, build func(bool) any) subOptionCase {
+		return subOptionCase{name: name, build: build}
+	}
+
+	return []subOptionCase{
+		named("WithCSSResetComplete", container(WithCSSReset(), WithCSSReset(WithCSSResetComplete()))),
+		named("WithCSSResetPKOverride", container(WithCSSReset(), WithCSSReset(WithCSSResetPKOverride("*{}")))),
+		named("WithoutEmbeddedRuntime", container(WithEmbeddedPikoFolder(fstest.MapFS{}), func(c *bootstrap.Container) {
+			WithEmbeddedPikoFolder(fstest.MapFS{})(c)
+			WithoutEmbeddedRuntime()(c)
+		})),
+		named("WithMonitoringAddress", monitoring(WithMonitoringAddress(":9191"))),
+		named("WithMonitoringBindAddress", monitoring(WithMonitoringBindAddress("0.0.0.0"))),
+		named("WithMonitoringAutoNextPort", monitoring(WithMonitoringAutoNextPort(true))),
+		named("WithMonitoringTLS", monitoring(WithMonitoringTLS(WithMonitoringTLSCertFile("cert.pem")))),
+		named("WithMonitoringTransport", monitoring(WithMonitoringTransport(func(monitoring_domain.MonitoringDependencies, monitoring_domain.TransportConfig) (monitoring_domain.TransportServer, error) {
+			return nil, nil
+		}))),
+		named("WithMonitoringOtelFactories", monitoring(WithMonitoringOtelFactories(monitoring_adapters.DefaultServiceFactories()))),
+		named("WithMonitoringProfiling", monitoring(WithMonitoringProfiling())),
+		named("WithMonitoringWatchdog", monitoring(WithMonitoringWatchdog())),
+		named("WithWatchdogNotifier", monitoring(WithWatchdogNotifier(&stubWatchdogNotifier{}))),
+		named("WithWatchdogProfileUploader", monitoring(WithWatchdogProfileUploader(&stubWatchdogProfileUploader{}))),
+		named("WithMonitoringTLSCertFile", monitoringTLS(WithMonitoringTLSCertFile("cert.pem"))),
+		named("WithMonitoringTLSKeyFile", monitoringTLS(WithMonitoringTLSKeyFile("key.pem"))),
+		named("WithMonitoringTLSClientCA", monitoringTLS(WithMonitoringTLSClientCA("ca.pem"))),
+		named("WithMonitoringTLSClientAuth", monitoringTLS(WithMonitoringTLSClientAuth("require_and_verify"))),
+		named("WithMonitoringTLSMinVersion", monitoringTLS(WithMonitoringTLSMinVersion("1.3"))),
+		named("WithMonitoringTLSHotReload", monitoringTLS(WithMonitoringTLSHotReload(true))),
+		named("WithWatchdogHeapThresholdPercent", watchdog(WithWatchdogHeapThresholdPercent(0.42))),
+		named("WithWatchdogHeapThresholdBytes", watchdog(WithWatchdogHeapThresholdBytes(4242))),
+		named("WithWatchdogGoroutineThreshold", watchdog(WithWatchdogGoroutineThreshold(4242))),
+		named("WithWatchdogCheckInterval", watchdog(WithWatchdogCheckInterval(42*time.Second))),
+		named("WithWatchdogMaxProfilesPerType", watchdog(WithWatchdogMaxProfilesPerType(42))),
+		named("WithWatchdogCooldown", watchdog(WithWatchdogCooldown(42*time.Second))),
+		named("WithWatchdogProfileDirectory", watchdog(WithWatchdogProfileDirectory("/tmp/profiles"))),
+		named("WithWatchdogDeltaProfiling", watchdog(WithWatchdogDeltaProfiling())),
+		named("WithWatchdogIncludeGoroutineStacks", watchdog(WithWatchdogIncludeGoroutineStacks(true))),
+		named("WithWatchdogRSSThresholdPercent", watchdog(WithWatchdogRSSThresholdPercent(0.42))),
+		named("WithWatchdogFDPressureThresholdPercent", watchdog(WithWatchdogFDPressureThresholdPercent(0.42))),
+		named("WithWatchdogSchedulerLatencyP99Threshold", watchdog(WithWatchdogSchedulerLatencyP99Threshold(42*time.Millisecond))),
+		named("WithWatchdogMaxWarningsPerWindow", watchdog(WithWatchdogMaxWarningsPerWindow(42))),
+		named("WithWatchdogContinuousProfiling", watchdog(WithWatchdogContinuousProfiling())),
+		named("WithWatchdogContinuousProfilingInterval", watchdog(WithWatchdogContinuousProfilingInterval(42*time.Second))),
+		named("WithWatchdogContinuousProfilingTypes", watchdog(WithWatchdogContinuousProfilingTypes("goroutine"))),
+		named("WithWatchdogContinuousProfilingRetention", watchdog(WithWatchdogContinuousProfilingRetention(42))),
+		named("WithWatchdogContinuousProfilingNotify", watchdog(WithWatchdogContinuousProfilingNotify())),
+		named("WithWatchdogContinuousProfilingUpload", watchdog(WithWatchdogContinuousProfilingUpload())),
+		named("WithWatchdogContentionDiagnosticWindow", watchdog(WithWatchdogContentionDiagnosticWindow(42*time.Second))),
+		named("WithWatchdogContentionDiagnosticAutoFire", watchdog(WithWatchdogContentionDiagnosticAutoFire())),
+		named("WithWatchdogContentionDiagnosticBlockProfileRate", watchdog(WithWatchdogContentionDiagnosticBlockProfileRate(42))),
+		named("WithWatchdogContentionDiagnosticMutexProfileFraction", watchdog(WithWatchdogContentionDiagnosticMutexProfileFraction(42))),
+		named("WithProfilingAutoNextPort", profiling(WithProfilingAutoNextPort(true))),
+		named("WithProfilingPort", profiling(WithProfilingPort(4242))),
+		named("WithProfilingBindAddress", profiling(WithProfilingBindAddress("0.0.0.0"))),
+		named("WithProfilingBlockRate", profiling(WithProfilingBlockRate(42))),
+		named("WithProfilingMutexFraction", profiling(WithProfilingMutexFraction(42))),
+		named("WithProfilingMemProfileRate", profiling(WithProfilingMemProfileRate(42))),
+		named("WithProfilingRollingTrace", profiling(WithProfilingRollingTrace())),
+		named("WithProfilingRollingTraceMinAge", profiling(WithProfilingRollingTraceMinAge(42*time.Second))),
+		named("WithProfilingRollingTraceMaxBytes", profiling(WithProfilingRollingTraceMaxBytes(4242))),
+		named("WithGeneratorProfilingOutputDir", generatorProfiling(WithGeneratorProfilingOutputDir("/tmp/generator"))),
+		named("WithGeneratorProfilingBlockRate", generatorProfiling(WithGeneratorProfilingBlockRate(42))),
+		named("WithGeneratorProfilingMutexFraction", generatorProfiling(WithGeneratorProfilingMutexFraction(42))),
+		named("WithGeneratorProfilingMemProfileRate", generatorProfiling(WithGeneratorProfilingMemProfileRate(42))),
+		named("WithTLSCertFile", tls(WithTLSCertFile("cert.pem"))),
+		named("WithTLSKeyFile", tls(WithTLSKeyFile("key.pem"))),
+		named("WithTLSClientCA", tls(WithTLSClientCA("ca.pem"))),
+		named("WithTLSClientAuth", tls(WithTLSClientAuth("require_and_verify"))),
+		named("WithTLSMinVersion", tls(WithTLSMinVersion("1.3"))),
+		named("WithTLSHotReload", tls(WithTLSHotReload(true))),
+		named("WithTLSRedirectHTTP", tls(WithTLSRedirectHTTP(8080))),
+		named("WithHealthTLSCertFile", healthTLS(WithHealthTLSCertFile("cert.pem"))),
+		named("WithHealthTLSKeyFile", healthTLS(WithHealthTLSKeyFile("key.pem"))),
+		named("WithHealthTLSMinVersion", healthTLS(WithHealthTLSMinVersion("1.3"))),
+	}
+}
+
+// fingerprint renders the whole state of a value, unexported fields included, as text so
+// two values can be compared. Functions render as the code they come from, and channels
+// only as whether they are set.
+//
+// Takes value (any) which is the value to render, such as a container.
+//
+// Returns string which describes the value.
+func fingerprint(t *testing.T, value any) string {
+	t.Helper()
+
+	var builder strings.Builder
+	describeValue(&builder, reflect.ValueOf(value), map[uintptr]bool{}, 0)
+	return builder.String()
+}
+
+// describeValue writes a description of value to builder, following pointers,
+// interfaces, structs, slices and maps.
+//
+// Takes builder (*strings.Builder) which receives the description.
+// Takes value (reflect.Value) which is the value to describe.
+// Takes visited (map[uintptr]bool) which holds the pointers already described.
+// Takes depth (int) which is how deep the walk has gone.
+func describeValue(builder *strings.Builder, value reflect.Value, visited map[uintptr]bool, depth int) {
+	if depth > maxFingerprintDepth {
+		builder.WriteString("...")
+		return
+	}
+
+	switch value.Kind() {
+	case reflect.Invalid:
+		builder.WriteString("invalid")
+	case reflect.Bool:
+		builder.WriteString(strconv.FormatBool(value.Bool()))
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		builder.WriteString(strconv.FormatInt(value.Int(), 10))
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		builder.WriteString(strconv.FormatUint(value.Uint(), 10))
+	case reflect.Float32, reflect.Float64:
+		builder.WriteString(strconv.FormatFloat(value.Float(), 'g', -1, 64))
+	case reflect.Complex64, reflect.Complex128:
+		_, _ = fmt.Fprint(builder, value.Complex())
+	case reflect.String:
+		builder.WriteString(strconv.Quote(value.String()))
+	case reflect.Func:
+		describeFunction(builder, value)
+	case reflect.Chan, reflect.UnsafePointer:
+		describeNilness(builder, value)
+	case reflect.Pointer:
+		describePointer(builder, value, visited, depth)
+	case reflect.Interface:
+		if value.IsNil() {
+			builder.WriteString("nil")
+			return
+		}
+		builder.WriteString(value.Elem().Type().String())
+		builder.WriteString("(")
+		describeValue(builder, value.Elem(), visited, depth+1)
+		builder.WriteString(")")
+	case reflect.Struct:
+		describeStruct(builder, value, visited, depth)
+	case reflect.Slice, reflect.Array:
+		describeSequence(builder, value, visited, depth)
+	case reflect.Map:
+		describeMap(builder, value, visited, depth)
+	}
+}
+
+// describeFunction writes which function literal a function value comes from, so two
+// closures built by the same code compare equal and closures from different code do not.
+//
+// Takes builder (*strings.Builder) which receives the description.
+// Takes value (reflect.Value) which is the function to describe.
+func describeFunction(builder *strings.Builder, value reflect.Value) {
+	if value.IsNil() {
+		builder.WriteString("nil")
+		return
+	}
+	builder.WriteString("func@")
+	builder.WriteString(strconv.FormatUint(uint64(value.Pointer()), 16))
+}
+
+// describeNilness writes whether a function, channel or unsafe pointer is set.
+//
+// Takes builder (*strings.Builder) which receives the description.
+// Takes value (reflect.Value) which is the value to describe.
+func describeNilness(builder *strings.Builder, value reflect.Value) {
+	if value.IsNil() {
+		builder.WriteString("nil")
+		return
+	}
+	builder.WriteString("set")
+}
+
+// describePointer writes the value a pointer refers to, once per pointer.
+//
+// Takes builder (*strings.Builder) which receives the description.
+// Takes value (reflect.Value) which is the pointer to describe.
+// Takes visited (map[uintptr]bool) which holds the pointers already described.
+// Takes depth (int) which is how deep the walk has gone.
+func describePointer(builder *strings.Builder, value reflect.Value, visited map[uintptr]bool, depth int) {
+	if value.IsNil() {
+		builder.WriteString("nil")
+		return
+	}
+	address := value.Pointer()
+	if visited[address] {
+		builder.WriteString("seen")
+		return
+	}
+	visited[address] = true
+	builder.WriteString("&")
+	describeValue(builder, value.Elem(), visited, depth+1)
+}
+
+// describeStruct writes every field of a struct.
+//
+// Takes builder (*strings.Builder) which receives the description.
+// Takes value (reflect.Value) which is the struct to describe.
+// Takes visited (map[uintptr]bool) which holds the pointers already described.
+// Takes depth (int) which is how deep the walk has gone.
+func describeStruct(builder *strings.Builder, value reflect.Value, visited map[uintptr]bool, depth int) {
+	builder.WriteString("{")
+	for index := range value.NumField() {
+		builder.WriteString(value.Type().Field(index).Name)
+		builder.WriteString(":")
+		describeValue(builder, value.Field(index), visited, depth+1)
+		builder.WriteString(" ")
+	}
+	builder.WriteString("}")
+}
+
+// describeSequence writes every element of a slice or array.
+//
+// Takes builder (*strings.Builder) which receives the description.
+// Takes value (reflect.Value) which is the slice or array to describe.
+// Takes visited (map[uintptr]bool) which holds the pointers already described.
+// Takes depth (int) which is how deep the walk has gone.
+func describeSequence(builder *strings.Builder, value reflect.Value, visited map[uintptr]bool, depth int) {
+	if value.Kind() == reflect.Slice && value.IsNil() {
+		builder.WriteString("nil")
+		return
+	}
+	builder.WriteString("[")
+	for index := range value.Len() {
+		describeValue(builder, value.Index(index), visited, depth+1)
+		builder.WriteString(" ")
+	}
+	builder.WriteString("]")
+}
+
+// describeMap writes every entry of a map in a stable order. Each entry is described
+// with its own copy of visited, so the order maps are walked in cannot change the text.
+//
+// Takes builder (*strings.Builder) which receives the description.
+// Takes value (reflect.Value) which is the map to describe.
+// Takes visited (map[uintptr]bool) which holds the pointers already described.
+// Takes depth (int) which is how deep the walk has gone.
+func describeMap(builder *strings.Builder, value reflect.Value, visited map[uintptr]bool, depth int) {
+	if value.IsNil() {
+		builder.WriteString("nil")
+		return
+	}
+	entries := make([]string, 0, value.Len())
+	iterator := value.MapRange()
+	for iterator.Next() {
+		var entry strings.Builder
+		entryVisited := make(map[uintptr]bool, len(visited))
+		for address := range visited {
+			entryVisited[address] = true
+		}
+		describeValue(&entry, iterator.Key(), entryVisited, depth+1)
+		entry.WriteString(":")
+		describeValue(&entry, iterator.Value(), entryVisited, depth+1)
+		entries = append(entries, entry.String())
+	}
+	slices.Sort(entries)
+	builder.WriteString("map[")
+	builder.WriteString(strings.Join(entries, " "))
+	builder.WriteString("]")
+}
+
+// TestOptionsConfigureTheContainer is not parallel: some options register closeable
+// services with the process-wide shutdown manager, which the test resets.
+func TestOptionsConfigureTheContainer(t *testing.T) {
+	shutdown.Reset()
+	t.Cleanup(shutdown.Reset)
+
+	fresh := fingerprint(t, bootstrap.NewContainer())
+
+	for _, testCase := range topLevelOptionCases() {
+		t.Run(testCase.name, func(t *testing.T) {
+			require.NotNil(t, testCase.option, "the option constructor must return an option")
+			configured := fingerprint(t, bootstrap.NewContainer(testCase.option))
+			assert.NotEqual(t, fresh, configured, "applying %s must change the container", testCase.name)
+		})
+	}
+}
+
+// topLevelOptionCases lists every top-level option with a value that differs from the
+// container default.
+//
+// Returns []optionCase which holds one case per option.
+func topLevelOptionCases() []optionCase {
+	return []optionCase{
+		{name: "WithEventBus", option: WithEventBus(&stubEventBus{})},
+		{name: "WithRegistryService", option: WithRegistryService(&stubRegistryService{})},
+		{name: "WithCapabilityService", option: WithCapabilityService(&stubCapabilityService{})},
+		{name: "WithOrchestratorService", option: WithOrchestratorService(&stubOrchestratorService{})},
+		{name: "WithI18nService", option: WithI18nService(&stubI18nService{})},
+		{name: "WithMemoryRegistryCache", option: WithMemoryRegistryCache()},
+		{name: "WithCSRFSecret", option: WithCSRFSecret([]byte("0123456789abcdef0123456789abcdef"))},
+		{name: "WithConfigResolvers", option: WithConfigResolvers(&stubConfigResolver{})},
+		{name: "WithShutdownDrainDelay", option: WithShutdownDrainDelay(7 * time.Second)},
+		{name: "WithCacheProvider", option: WithCacheProvider("otter", &stubCacheProvider{})},
+		{name: "WithDefaultCacheProvider", option: WithDefaultCacheProvider("otter")},
+		{name: "WithCacheService", option: WithCacheService(&stubCacheService{})},
+		{name: "WithHybridCacheMaxBytes", option: WithHybridCacheMaxBytes(1024)},
+		{name: "WithHybridCacheWriteExpiration", option: WithHybridCacheWriteExpiration(time.Minute)},
+		{name: "WithActionResponseCacheMaxBytes", option: WithActionResponseCacheMaxBytes(2048)},
+		{name: "WithCSSTreeShaking", option: WithCSSTreeShaking()},
+		{name: "WithCSSTreeShakingSafelist", option: WithCSSTreeShakingSafelist("open")},
+		{name: "WithCSSReset", option: WithCSSReset()},
+		{name: "WithCryptoService", option: WithCryptoService(&stubCryptoService{})},
+		{name: "WithCryptoProvider", option: WithCryptoProvider("local", &stubEncryptionProvider{})},
+		{name: "WithDefaultCryptoProvider", option: WithDefaultCryptoProvider("local")},
+		{name: "WithCaptchaProvider", option: WithCaptchaProvider("turnstile", &stubCaptchaProvider{})},
+		{name: "WithDefaultCaptchaProvider", option: WithDefaultCaptchaProvider("turnstile")},
+		{name: "WithEmailService", option: WithEmailService(&stubEmailService{})},
+		{name: "WithEmailProvider", option: WithEmailProvider("smtp", &stubEmailProvider{})},
+		{name: "WithDefaultEmailProvider", option: WithDefaultEmailProvider("smtp")},
+		{name: "WithEmailDispatcher", option: WithEmailDispatcher(email_dto.DispatcherConfig{BatchSize: 3})},
+		{name: "WithEmailDeadLetterQueue", option: WithEmailDeadLetterQueue(&stubDeadLetterQueue{})},
+		{name: "WithEventsProvider", option: WithEventsProvider(&stubEventsProvider{})},
+		{name: "WithFrontendModule", option: WithFrontendModule(ModuleModals)},
+		{name: "WithCustomFrontendModule", option: WithCustomFrontendModule("custom", []byte("x"))},
+		{name: "WithHighlighter", option: WithHighlighter(&stubHighlighter{})},
+		{name: "WithLLMProvider", option: WithLLMProvider("openai", &stubLLMProvider{})},
+		{name: "WithDefaultLLMProvider", option: WithDefaultLLMProvider("openai")},
+		{name: "WithEmbeddingProvider", option: WithEmbeddingProvider("openai", &stubEmbeddingProvider{})},
+		{name: "WithDefaultEmbeddingProvider", option: WithDefaultEmbeddingProvider("openai")},
+		{name: "WithLLMService", option: WithLLMService(&stubLLMService{})},
+		{name: "WithMarkdownParser", option: WithMarkdownParser(&stubMarkdownParser{})},
+		{name: "WithImageService", option: WithImageService(&stubImageService{})},
+		{name: "WithImageProvider", option: WithImageProvider("imaging", &stubImageTransformer{})},
+		{name: "WithDefaultImageProvider", option: WithDefaultImageProvider("imaging")},
+		{name: "WithImage", option: WithImage(&image_domain.ImageConfig{DefaultProvider: "imaging"})},
+		{name: "WithVideoService", option: WithVideoService(&stubVideoService{})},
+		{name: "WithVideoProvider", option: WithVideoProvider("ffmpeg", &stubVideoTranscoder{})},
+		{name: "WithDefaultVideoProvider", option: WithDefaultVideoProvider("ffmpeg")},
+		{name: "WithNotificationProvider", option: WithNotificationProvider("slack", &stubNotificationProvider{})},
+		{name: "WithDefaultNotificationProvider", option: WithDefaultNotificationProvider("slack")},
+		{name: "WithMonitoring", option: WithMonitoring()},
+		{name: "WithAutoMemoryLimit", option: WithAutoMemoryLimit(func() (int64, error) { return 1, nil })},
+		{name: "WithDiagnosticDirectory", option: WithDiagnosticDirectory("/tmp/diagnostics")},
+		{name: "WithCrashOutput", option: WithCrashOutput("/tmp/crash.log")},
+		{name: "WithCrashTraceback", option: WithCrashTraceback("all")},
+		{name: "WithProfiling", option: WithProfiling()},
+		{name: "WithGeneratorProfiling", option: WithGeneratorProfiling()},
+		{name: "WithMetricsExporter", option: WithMetricsExporter(&stubMetricsExporter{})},
+		{name: "WithSpanProcessor", option: WithSpanProcessor(&stubSpanProcessor{})},
+		{name: "WithQueryObserver", option: WithQueryObserver(&stubQueryObserver{})},
+		{name: "WithDatabase", option: WithDatabase("main", &bootstrap.DatabaseRegistration{})},
+		{name: "WithPMLTransformer", option: WithPMLTransformer(&stubPMLTransformer{})},
+		{name: "WithRegistryMetadataCacheConfig", option: WithRegistryMetadataCacheConfig(RegistryMetadataCacheConfig{MaxWeight: 1, TTL: time.Second, StatsEnabled: true})},
+		{name: "WithCSP", option: WithCSP(nil)},
+		{name: "WithCSPString", option: WithCSPString("default-src 'self'")},
+		{name: "WithPikoDefaultCSP", option: WithPikoDefaultCSP()},
+		{name: "WithStrictCSP", option: WithStrictCSP()},
+		{name: "WithRelaxedCSP", option: WithRelaxedCSP()},
+		{name: "WithAPICSP", option: WithAPICSP()},
+		{name: "WithReportingEndpoints", option: WithReportingEndpoints(ReportingEndpoint{Name: "csp", URL: "https://example.com"})},
+		{name: "WithCrossOriginResourcePolicy", option: WithCrossOriginResourcePolicy(CORPSameSite)},
+		{name: "WithTrustedProxies", option: WithTrustedProxies("10.0.0.0/8")},
+		{name: "WithCloudflareEnabled", option: WithCloudflareEnabled(true)},
+		{name: "WithRateLimitEnabled", option: WithRateLimitEnabled(true)},
+		{name: "WithCSRFTokenMaxAge", option: WithCSRFTokenMaxAge(time.Hour)},
+		{name: "WithCSRFSecFetchSiteEnforcement", option: WithCSRFSecFetchSiteEnforcement(true)},
+		{name: "WithStartupBanner", option: WithStartupBanner(false)},
+		{name: "WithIAmACatPerson", option: WithIAmACatPerson()},
+		{name: "WithWatchMode", option: WithWatchMode(true)},
+		{name: "WithE2EMode", option: WithE2EMode(true)},
+		{name: "WithStorageService", option: WithStorageService(&stubStorageService{})},
+		{name: "WithStorageProvider", option: WithStorageProvider("disk", &stubStorageProvider{})},
+		{name: "WithSystemStorageProvider", option: WithSystemStorageProvider(&stubStorageProvider{})},
+		{name: "WithDefaultStorageProvider", option: WithDefaultStorageProvider("disk")},
+		{name: "WithStorageDispatcher", option: WithStorageDispatcher(storage_domain.DispatcherConfig{BatchSize: 4})},
+		{name: "WithStoragePresignBaseURL", option: WithStoragePresignBaseURL("https://example.com")},
+		{name: "WithStoragePublicBaseURL", option: WithStoragePublicBaseURL("https://cdn.example.com")},
+		{name: "WithValidator", option: WithValidator(&stubStructValidator{})},
+		{name: "WithPort", option: WithPort(9123)},
+		{name: "WithTLS", option: WithTLS()},
+		{name: "WithHealthTLS", option: WithHealthTLS()},
+		{name: "WithDevWidget", option: WithDevWidget()},
+		{name: "WithDevHotreload", option: WithDevHotreload()},
+		{name: "WithAuthProvider", option: WithAuthProvider(&stubAuthProvider{})},
+		{name: "WithAuthGuard", option: WithAuthGuard(AuthGuardConfig{LoginPath: "/login"})},
+		{name: "WithBackendAnalytics", option: WithBackendAnalytics(&stubAnalyticsCollector{})},
+		{name: "WithEmbeddedPikoFolder", option: WithEmbeddedPikoFolder(fstest.MapFS{})},
+		{name: "WithEmbeddedManifest", option: WithEmbeddedManifest([]byte("manifest"))},
+		{name: "WithEmbedScope", option: WithEmbedScope(EmbedSourceOnly)},
+		{name: "WithModuleName", option: WithModuleName("example.com/app")},
+		{name: "WithReleaseID", option: WithReleaseID("release-1")},
+		{name: "WithInMemoryRuntimeStore", option: WithInMemoryRuntimeStore(1024)},
+		{name: "WithPublicDomain", option: WithPublicDomain("example.com")},
+		{name: "WithForceHTTPS", option: WithForceHTTPS(true)},
+		{name: "WithRequestTimeout", option: WithRequestTimeout(time.Minute)},
+		{name: "WithMaxConcurrentRequests", option: WithMaxConcurrentRequests(12)},
+		{name: "WithActionMaxBodyBytes", option: WithActionMaxBodyBytes(4096)},
+		{name: "WithMaxMultipartFormBytes", option: WithMaxMultipartFormBytes(8192)},
+		{name: "WithDefaultMaxSSEDuration", option: WithDefaultMaxSSEDuration(time.Minute)},
+		{name: "WithAutoNextPort", option: WithAutoNextPort(true)},
+		{name: "WithBindAddress", option: WithBindAddress("127.0.0.1")},
+		{name: "WithEncryptionKey", option: WithEncryptionKey("key")},
+		{name: "WithDataKeyCacheTTL", option: WithDataKeyCacheTTL(time.Minute)},
+		{name: "WithDataKeyCacheMaxSize", option: WithDataKeyCacheMaxSize(5)},
+		{name: "WithSecurityHeaders", option: WithSecurityHeaders(SecurityHeadersConfig{XFrameOptions: new("DENY")})},
+		{name: "WithCookieSecurity", option: WithCookieSecurity(CookieSecurityConfig{DefaultSameSite: new("Strict")})},
+		{name: "WithRateLimit", option: WithRateLimit(RateLimitConfig{Enabled: new(true)})},
+		{name: "WithSandbox", option: WithSandbox(SandboxConfig{Enabled: new(true)})},
+		{name: "WithReporting", option: WithReporting(ReportingConfig{Enabled: new(true)})},
+		{name: "WithCaptcha", option: WithCaptcha(CaptchaOptions{SecretKey: "secret"})},
+		{name: "WithAWSKMS", option: WithAWSKMS(AWSKMSConfig{Region: new("eu-west-2")})},
+		{name: "WithGCPKMS", option: WithGCPKMS(GCPKMSConfig{ProjectID: new("project")})},
+		{name: "WithDeprecatedKeyIDs", option: WithDeprecatedKeyIDs("old-key")},
+		{name: "WithLogLevel", option: WithLogLevel("debug")},
+		{name: "WithLogger", option: WithLogger(logger_dto.Config{Level: "warn"})},
+		{name: "WithDatabaseDriver", option: WithDatabaseDriver("postgres")},
+		{name: "WithPostgresURL", option: WithPostgresURL("postgres://localhost/app")},
+		{name: "WithPostgresMaxConns", option: WithPostgresMaxConns(9)},
+		{name: "WithPostgresMinConns", option: WithPostgresMinConns(2)},
+		{name: "WithD1APIToken", option: WithD1APIToken("token")},
+		{name: "WithD1AccountID", option: WithD1AccountID("account")},
+		{name: "WithD1DatabaseID", option: WithD1DatabaseID("database")},
+		{name: "WithOTLP", option: WithOTLP(OtlpConfig{Endpoint: new("localhost:4317")})},
+		{name: "WithOTLPEnabled", option: WithOTLPEnabled(true)},
+		{name: "WithOTLPEndpoint", option: WithOTLPEndpoint("localhost:4317")},
+		{name: "WithOTLPProtocol", option: WithOTLPProtocol("grpc")},
+		{name: "WithOTLPTraceSampleRate", option: WithOTLPTraceSampleRate(0.5)},
+		{name: "WithOTLPHeaders", option: WithOTLPHeaders(map[string]string{"x": "y"})},
+		{name: "WithOTLPInsecureTLS", option: WithOTLPInsecureTLS(true)},
+		{name: "WithHealthEnabled", option: WithHealthEnabled(true)},
+		{name: "WithHealthBindAddress", option: WithHealthBindAddress("127.0.0.1")},
+		{name: "WithHealthMetricsEnabled", option: WithHealthMetricsEnabled(true)},
+		{name: "WithHealthMetricsPath", option: WithHealthMetricsPath("/m")},
+		{name: "WithHealthLivePath", option: WithHealthLivePath("/l")},
+		{name: "WithHealthReadyPath", option: WithHealthReadyPath("/r")},
+		{name: "WithHealthCheckTimeout", option: WithHealthCheckTimeout(time.Second)},
+		{name: "WithHealthAutoNextPort", option: WithHealthAutoNextPort(true)},
+		{name: "WithHealthProbePort", option: WithHealthProbePort(9999)},
+		{name: "WithBaseDir", option: WithBaseDir("/srv/app")},
+		{name: "WithComponentsSourceDir", option: WithComponentsSourceDir("c")},
+		{name: "WithPagesSourceDir", option: WithPagesSourceDir("p")},
+		{name: "WithPartialsSourceDir", option: WithPartialsSourceDir("pa")},
+		{name: "WithEmailsSourceDir", option: WithEmailsSourceDir("e")},
+		{name: "WithPdfsSourceDir", option: WithPdfsSourceDir("pdf")},
+		{name: "WithE2ESourceDir", option: WithE2ESourceDir("e2e")},
+		{name: "WithAssetsSourceDir", option: WithAssetsSourceDir("a")},
+		{name: "WithI18nSourceDir", option: WithI18nSourceDir("i")},
+		{name: "WithBaseServePath", option: WithBaseServePath("/base")},
+		{name: "WithPartialServePath", option: WithPartialServePath("/partial")},
+		{name: "WithActionServePath", option: WithActionServePath("/action")},
+		{name: "WithActionCompression", option: WithActionCompression(true)},
+		{name: "WithMaxParallelBatchWorkers", option: WithMaxParallelBatchWorkers(3)},
+		{name: "WithLibServePath", option: WithLibServePath("/lib")},
+		{name: "WithDistServePath", option: WithDistServePath("/dist")},
+		{name: "WithArtefactServePath", option: WithArtefactServePath("/artefact")},
+		{name: "WithDefaultServeMode", option: WithDefaultServeMode("render")},
+		{name: "WithStoragePresign", option: WithStoragePresign(StoragePresignConfig{Secret: new("secret")})},
+		{name: "WithStoragePresignSecret", option: WithStoragePresignSecret("secret")},
+		{name: "WithStoragePresignDefaultExpiry", option: WithStoragePresignDefaultExpiry(time.Minute)},
+		{name: "WithStoragePresignMaxExpiry", option: WithStoragePresignMaxExpiry(time.Hour)},
+		{name: "WithStoragePresignDefaultMaxSize", option: WithStoragePresignDefaultMaxSize(10)},
+		{name: "WithStoragePresignMaxMaxSize", option: WithStoragePresignMaxMaxSize(20)},
+		{name: "WithStoragePresignRateLimit", option: WithStoragePresignRateLimit(30)},
+		{name: "WithI18nDefaultLocale", option: WithI18nDefaultLocale("fr")},
+		{name: "WithSRI", option: WithSRI(false)},
+		{name: "WithExperimentalPrerendering", option: WithExperimentalPrerendering(true)},
+		{name: "WithExperimentalCommentStripping", option: WithExperimentalCommentStripping(true)},
+		{name: "WithExperimentalDwarfLineDirectives", option: WithExperimentalDwarfLineDirectives(true)},
+		{name: "WithFormattedGeneratedCode", option: WithFormattedGeneratedCode(true)},
+		{name: "WithVerifiedGeneratedCode", option: WithVerifiedGeneratedCode(true)},
+		{name: "WithSpamDetector", option: WithSpamDetector("gibberish", &stubSpamDetector{})},
+		{name: "WithSpamFeedbackStore", option: WithSpamFeedbackStore(&stubSpamFeedbackStore{})},
+		{name: "WithCSSImportMaxDepth", option: WithCSSImportMaxDepth(4)},
+		{name: "WithCSSImportMaxBytes", option: WithCSSImportMaxBytes(1024)},
+		{name: "WithPdfLayoutLimits", option: WithPdfLayoutLimits(PdfLayoutLimits{MaxNestingDepth: 3})},
+		{name: "WithPdfFont", option: WithPdfFont("Inter", 400, true, []byte("font"))},
+		{name: "WithPdfVariableFont", option: WithPdfVariableFont("Inter", 100, 900, false, []byte("font"))},
+		{name: "WithPdfMaxImagePixels", option: WithPdfMaxImagePixels(1000)},
+		{name: "WithCustomHealthProbe", option: WithCustomHealthProbe(&stubHealthProbe{})},
+		{name: "WithReadinessInfoKeyFilter", option: WithReadinessInfoKeyFilter(func(string) bool { return true })},
+	}
 }

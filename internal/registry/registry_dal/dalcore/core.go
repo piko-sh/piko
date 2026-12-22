@@ -39,13 +39,6 @@ const (
 	// defaultMaxTransactionTimeout is the default ceiling on a RunAtomic transaction.
 	defaultMaxTransactionTimeout = 5 * time.Minute
 
-	// defaultGCHintLimit is the default number of GC hints to fetch at once.
-	defaultGCHintLimit = 100
-
-	// maxGCHintLimit bounds a single PopGCHints call so the paired DeleteGCHints delete
-	// stays within the tightest dialect bind-variable cap.
-	maxGCHintLimit = 999
-
 	// maxArtefactIDsPerQuery caps how many artefact IDs are bound into one
 	// GetMultipleArtefacts query, so a larger request is split into several statements and
 	// never exceeds the tightest dialect bind-variable cap.
@@ -401,11 +394,11 @@ func (c *core) PopGCHints(ctx context.Context, limit int) ([]registry_dto.GCHint
 
 	startTime := time.Now()
 	if limit <= 0 {
-		limit = defaultGCHintLimit
+		limit = registry_dto.DefaultGCBatchSize
 		l.Trace(ctx, "Using default limit", logger_domain.Int("defaultLimit", limit))
 	}
-	if limit > maxGCHintLimit {
-		limit = maxGCHintLimit
+	if limit > registry_dto.MaxGCHintPageSize {
+		limit = registry_dto.MaxGCHintPageSize
 		l.Trace(ctx, "Clamping limit to maximum", logger_domain.Int("maxLimit", limit))
 	}
 

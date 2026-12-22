@@ -450,7 +450,8 @@ function scrollToAnchor(hash: string): void {
 }
 
 /**
- * Handle scroll position restoration synchronously after DOM replacement.
+ * Handle scroll position restoration synchronously once the new page's DOM
+ * and its scoped `style[pk-page]` are in place.
  *
  * @param scrollOptions - The options controlling scroll behaviour.
  */
@@ -472,6 +473,68 @@ interface DOMUpdateDeps {
     bindDOM: (root: HTMLElement) => void;
     /** The module loader for loading ES module scripts. */
     moduleLoader: ModuleLoader;
+}
+
+/** The id of the deferred component manifest, the JSON island a page's head carries. */
+const DEFERRED_MANIFEST_ID = 'piko-deferred-components';
+
+/** The deferred component manifest's shape, as the server writes it. */
+interface DeferredManifest {
+    /** The manifest's schema name. */
+    schema?: string;
+    /** The component tags not loaded with the page, by tag. */
+    components?: Record<string, unknown>;
+}
+
+/**
+ * Reads a deferred component manifest island.
+ *
+ * @param island - The island element, or null.
+ * @returns The parsed manifest, or undefined when there is none or it is malformed.
+ */
+function readDeferredManifest(island: Element | null): DeferredManifest | undefined {
+    if (!island?.textContent) {
+        return undefined;
+    }
+    try {
+        const parsed: unknown = JSON.parse(island.textContent);
+        return typeof parsed === 'object' && parsed !== null ? parsed as DeferredManifest : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+/**
+ * Merges the deferred component manifest of the page navigated to into the document's.
+ *
+ * The manifest is a JSON island in the head, which SPA navigation keeps, so without
+ * this the document went on answering the first page's deferred components, and a
+ * component only the later page defers could not be loaded. The entries are merged,
+ * the new page's winning, rather than replaced: an element outside #app that an
+ * earlier page deferred is still in the document and may still need its module.
+ *
+ * @param parsedDocument - The parsed document from the server.
+ */
+function mergeDeferredManifest(parsedDocument: Document): void {
+    const incoming = readDeferredManifest(parsedDocument.getElementById(DEFERRED_MANIFEST_ID));
+    if (!incoming?.components) {
+        return;
+    }
+    const island = document.getElementById(DEFERRED_MANIFEST_ID);
+    const current = readDeferredManifest(island);
+    const merged: DeferredManifest = {
+        schema: incoming.schema ?? current?.schema,
+        components: {...current?.components, ...incoming.components}
+    };
+    if (island) {
+        island.textContent = JSON.stringify(merged);
+        return;
+    }
+    const created = document.createElement('script');
+    created.type = 'application/json';
+    created.id = DEFERRED_MANIFEST_ID;
+    created.textContent = JSON.stringify(merged);
+    document.head.appendChild(created);
 }
 
 /**
@@ -522,7 +585,10 @@ function performDOMUpdate(
         });
     }
 
+    // Scroll against the new page's layout, before connected callbacks can move focus or scroll.
+    swapPageStyle(parsedDocument);
     syncPageID(parsedDocument);
+    mergeDeferredManifest(parsedDocument);
 
     handleScrollPosition(scrollOptions);
 
@@ -538,6 +604,22 @@ function performDOMUpdate(
 
     loadWidgetScripts(parsedDocument);
 
+    const newTitle = parsedDocument.querySelector('title');
+    if (newTitle) {
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- Node.textContent is string | null per DOM spec
+        document.title = (newTitle.textContent ?? '').trim();
+    }
+
+    return scriptsLoading;
+}
+
+/**
+ * Replace the current page's scoped `style[pk-page]` with the one from the
+ * new page, or remove it when the new page has none.
+ *
+ * @param parsedDocument - The parsed document from the server.
+ */
+function swapPageStyle(parsedDocument: Document): void {
     const newPageStyle = parsedDocument.querySelector('style[pk-page]');
     const oldPageStyle = document.head.querySelector('style[pk-page]');
 
@@ -549,14 +631,6 @@ function performDOMUpdate(
         const clonedStyle = newPageStyle.cloneNode(true) as HTMLStyleElement;
         document.head.appendChild(applyPageCSPToken(clonedStyle));
     }
-
-    const newTitle = parsedDocument.querySelector('title');
-    if (newTitle) {
-        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- Node.textContent is string | null per DOM spec
-        document.title = (newTitle.textContent ?? '').trim();
-    }
-
-    return scriptsLoading;
 }
 
 /**

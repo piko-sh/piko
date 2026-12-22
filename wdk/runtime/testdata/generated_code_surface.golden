@@ -127,6 +127,7 @@ type InternalMetadata = templater_dto.InternalMetadata
   field JSScriptMetas []templater_dto.JSScriptMeta
   field AssetRefs []pagecontract_dto.AssetRef
   field CustomTags []string
+  field DeferredComponents map[string]string
   field SupportedLocales []string
   field CachePolicy templater_dto.CachePolicy
   field Metadata templater_dto.Metadata

@@ -77,6 +77,7 @@ require (
 	piko.sh/json v0.1.1 // indirect
 	piko.sh/periwinkle v0.4.1 // indirect
 	piko.sh/periwinkle/zstd v0.4.1 // indirect
+	piko.sh/piko/gs v0.0.0
 	piko.sh/safeconv v0.2.0 // indirect
 	piko.sh/sharded v0.2.0 // indirect
 	piko.sh/stablepool v0.3.0 // indirect

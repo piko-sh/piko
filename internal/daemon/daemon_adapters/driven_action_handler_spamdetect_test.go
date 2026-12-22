@@ -31,6 +31,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"piko.sh/json"
 	"piko.sh/piko/internal/daemon/daemon_domain"
 	"piko.sh/piko/internal/daemon/daemon_dto"
 	"piko.sh/piko/internal/security/security_dto"
@@ -197,15 +198,16 @@ func TestValidateSpamDetect_HandlesAnalysisErrors(t *testing.T) {
 	unexpected := errors.New("detector backend unreachable")
 
 	testCases := []struct {
-		analyseErr error
-		wantErr    error
-		name       string
-		wantNil    bool
+		analyseErr  error
+		wantErr     error
+		name        string
+		wantMessage string
+		wantNil     bool
 	}{
 		{name: "disabled service allows the submission", analyseErr: spamdetect_dto.ErrSpamDetectDisabled, wantNil: true},
 		{name: "no matching detectors allows the submission", analyseErr: spamdetect_dto.ErrNoMatchingDetectors, wantNil: true},
 		{name: "every detector failing rejects the submission", analyseErr: spamdetect_dto.ErrAllDetectorsFailed, wantErr: spamdetect_dto.ErrSpamDetected},
-		{name: "any other failure is returned wrapped", analyseErr: unexpected, wantErr: unexpected},
+		{name: "any other failure is returned wrapped", analyseErr: unexpected, wantErr: unexpected, wantMessage: "spam detection analysis failed"},
 	}
 
 	for _, testCase := range testCases {
@@ -222,6 +224,9 @@ func TestValidateSpamDetect_HandlesAnalysisErrors(t *testing.T) {
 				return
 			}
 			assert.ErrorIs(t, err, testCase.wantErr)
+			if testCase.wantMessage != "" {
+				assert.ErrorContains(t, err, testCase.wantMessage)
+			}
 		})
 	}
 }
@@ -437,4 +442,18 @@ func TestHandleRequest_RejectsSpamWithForbidden(t *testing.T) {
 	assert.Contains(t, recorder.Body.String(), `"code":"SPAM_DETECTED"`)
 	require.NotNil(t, service.lastSubmission)
 	assert.Equal(t, "buy now", service.lastSubmission.Fields["message"].Value)
+}
+
+func TestWriteSpamDetectError_RespondsForbidden(t *testing.T) {
+	t.Parallel()
+
+	handler := newSpamHandler(nil)
+	recorder := httptest.NewRecorder()
+
+	handler.writeSpamDetectError(t.Context(), recorder, spamdetect_dto.ErrSpamDetected)
+
+	assert.Equal(t, http.StatusForbidden, recorder.Code)
+	var body map[string]any
+	require.NoError(t, json.ConfigDefault.Unmarshal(recorder.Body.Bytes(), &body))
+	assert.Equal(t, "SPAM_DETECTED", body["code"])
 }

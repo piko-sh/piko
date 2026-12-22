@@ -197,6 +197,7 @@ func initialiseProviders(tuiConfig *tui_dto.Config, providers *tui_domain.Provid
 	providers.ProvidersInfo = append(providers.ProvidersInfo, grpcProviders.ProvidersInfo...)
 	providers.DLQ = append(providers.DLQ, grpcProviders.DLQ...)
 	providers.RateLimiter = append(providers.RateLimiter, grpcProviders.RateLimiter...)
+	providers.GoScript = append(providers.GoScript, grpcProviders.GoScript...)
 	providers.Profiling = append(providers.Profiling, grpcProviders.Profiling...)
 	return nil
 }

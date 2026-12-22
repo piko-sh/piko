@@ -21,10 +21,12 @@ package bootstrap
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -586,4 +588,527 @@ func TestCreateMigrationServiceForInstance_UsesTheBundledSchemaLayoutAndHistoryT
 	assert.NotNil(t, migrator)
 	assert.Equal(t, "migrations", engine.toolchain.migrationDirectory)
 	assert.Equal(t, "piko_orchestrator_migrations", engine.toolchain.migrationDialect.HistoryTable)
+}
+
+const (
+	querierTestDriverName = "bootstrap-querier-test"
+	querierTestHealthyDSN = "healthy"
+	querierTestFailingDSN = "unreachable"
+)
+
+var (
+	registerQuerierTestDriver = sync.OnceFunc(func() {
+		sql.Register(querierTestDriverName, querierTestDriver{})
+	})
+)
+
+type querierTestDriver struct{}
+
+func (querierTestDriver) Open(dsn string) (driver.Conn, error) {
+	if dsn == querierTestFailingDSN {
+		return pingConn{pingErr: errors.New("connection refused")}, nil
+	}
+	return pingConn{}, nil
+}
+
+type querierTestMigrationService struct {
+	sqldb_domain.MigrationService
+	upErr   error
+	applied int
+}
+
+func (m *querierTestMigrationService) Up(context.Context) (int, error) {
+	if m.upErr != nil {
+		return 0, m.upErr
+	}
+	m.applied++
+	return 1, nil
+}
+
+type querierTestSeedService struct{ sqldb_domain.SeedService }
+
+type querierTestToolchain struct {
+	sqldb_domain.ToolchainPort
+	migrator     *querierTestMigrationService
+	migrationErr error
+	seedErr      error
+}
+
+func (t *querierTestToolchain) NewMigrationService(*sql.DB, sqldb_dto.DialectConfig, fs.FS, string, sqldb_dto.MigrationServiceConfig) (sqldb_domain.MigrationService, error) {
+	if t.migrationErr != nil {
+		return nil, t.migrationErr
+	}
+	return t.migrator, nil
+}
+
+func (t *querierTestToolchain) NewSeedService(*sql.DB, sqldb_dto.DialectConfig, fs.FS, string) (sqldb_domain.SeedService, error) {
+	if t.seedErr != nil {
+		return nil, t.seedErr
+	}
+	return &querierTestSeedService{}, nil
+}
+
+type querierTestEngine struct {
+	toolchain   *querierTestToolchain
+	dialect     string
+	diagnostics []DatabaseHealthDiagnostic
+}
+
+func (e *querierTestEngine) Dialect() string { return e.dialect }
+
+func (e *querierTestEngine) Toolchain() sqldb_domain.ToolchainPort { return e.toolchain }
+
+func (e *querierTestEngine) CheckHealth(context.Context, *sql.DB) []DatabaseHealthDiagnostic {
+	return e.diagnostics
+}
+
+func newQuerierTestRegistration(t *testing.T) *DatabaseRegistration {
+	t.Helper()
+	registerQuerierTestDriver()
+	return &DatabaseRegistration{DriverName: querierTestDriverName, DSN: querierTestHealthyDSN}
+}
+
+func TestGetDatabaseService_EmptyWithoutRegistrations(t *testing.T) {
+	c := newShutdownScopedContainer(t)
+
+	service, err := c.GetDatabaseService()
+
+	require.NoError(t, err)
+	require.NotNil(t, service)
+	assert.Empty(t, service.instances)
+	assert.Equal(t, databaseServiceName, service.Name())
+}
+
+func TestGetDatabaseService_OpensRegisteredDatabases(t *testing.T) {
+	c := newShutdownScopedContainer(t)
+	migrator := &querierTestMigrationService{}
+	registration := newQuerierTestRegistration(t)
+	registration.MaxOpenConns = 4
+	registration.MaxIdleConns = 2
+	registration.ConnMaxLifetime = time.Minute
+	registration.ConnMaxIdleTime = time.Second
+	registration.EnableOTel = true
+	registration.MigrationFS = fstest.MapFS{}
+	registration.SeedFS = fstest.MapFS{}
+	registration.EngineConfig = EngineConfig{Engine: &querierTestEngine{
+		dialect:   "sqlite",
+		toolchain: &querierTestToolchain{migrator: migrator},
+	}}
+	registration.Replicas = []Replica{
+		{DSN: querierTestHealthyDSN, Weight: 2, MaxOpenConns: 3, MaxIdleConns: 1, ConnMaxLifetime: time.Minute, ConnMaxIdleTime: time.Second},
+		{DSN: querierTestHealthyDSN},
+	}
+	c.AddDatabase("main", registration)
+
+	connection, err := c.GetDatabaseConnection("main")
+	require.NoError(t, err)
+	assert.NotNil(t, connection)
+
+	driverName, err := c.GetDatabaseDriver("main")
+	require.NoError(t, err)
+	assert.Equal(t, querierTestDriverName, driverName)
+
+	reader, err := c.GetDatabaseReader("main")
+	require.NoError(t, err)
+	assert.NotNil(t, reader)
+
+	writer, err := c.GetDatabaseWriter("main")
+	require.NoError(t, err)
+	assert.NotNil(t, writer)
+
+	migrationService, err := c.GetQuerierMigrationService("main")
+	require.NoError(t, err)
+	assert.Same(t, migrator, migrationService)
+
+	seedService, err := c.GetQuerierSeedService("main")
+	require.NoError(t, err)
+	assert.NotNil(t, seedService)
+
+	require.NoError(t, c.runMigrationsIfConfigured("main"))
+	assert.Equal(t, 1, migrator.applied)
+
+	service, err := c.GetDatabaseService()
+	require.NoError(t, err)
+	instance := service.instances["main"]
+	require.Len(t, instance.replicas, 2)
+	observedReader, ok := instance.reader.(*otelDBTX)
+	require.True(t, ok)
+	balancer, ok := observedReader.inner.(*replicaBalancer)
+	require.True(t, ok)
+	assert.Len(t, balancer.pool, 3)
+}
+
+func TestGetDatabaseService_LookupsFailForUnknownDatabase(t *testing.T) {
+	c := newShutdownScopedContainer(t)
+
+	_, connectionErr := c.GetDatabaseConnection("missing")
+	_, driverErr := c.GetDatabaseDriver("missing")
+	_, readerErr := c.GetDatabaseReader("missing")
+	_, writerErr := c.GetDatabaseWriter("missing")
+	_, migrationErr := c.GetQuerierMigrationService("missing")
+	_, seedErr := c.GetQuerierSeedService("missing")
+
+	for _, err := range []error{connectionErr, driverErr, readerErr, writerErr, migrationErr, seedErr} {
+		assert.ErrorIs(t, err, ErrDatabaseNotRegistered)
+	}
+	require.Error(t, c.runMigrationsIfConfigured("missing"))
+}
+
+func TestGetDatabaseService_LookupsFailWhenServiceFails(t *testing.T) {
+	c := newShutdownScopedContainer(t)
+	serviceErr := errors.New("service unavailable")
+	c.querierDBOnce.Do(func() {})
+	c.querierDBErr = serviceErr
+
+	_, connectionErr := c.GetDatabaseConnection("main")
+	_, driverErr := c.GetDatabaseDriver("main")
+	_, readerErr := c.GetDatabaseReader("main")
+	_, writerErr := c.GetDatabaseWriter("main")
+	_, migrationErr := c.GetQuerierMigrationService("main")
+	_, seedErr := c.GetQuerierSeedService("main")
+
+	for _, err := range []error{connectionErr, driverErr, readerErr, writerErr, migrationErr, seedErr} {
+		assert.ErrorIs(t, err, serviceErr)
+	}
+}
+
+func TestGetDatabaseService_ReportsMissingFilesystems(t *testing.T) {
+	c := newShutdownScopedContainer(t)
+	c.AddDatabase("main", newQuerierTestRegistration(t))
+
+	_, migrationErr := c.GetQuerierMigrationService("main")
+	_, seedErr := c.GetQuerierSeedService("main")
+
+	require.ErrorIs(t, migrationErr, ErrNoMigrationFilesystem)
+	require.ErrorIs(t, seedErr, ErrNoSeedFilesystem)
+	assert.NoError(t, c.runMigrationsIfConfigured("main"))
+}
+
+func TestRunMigrationsIfConfigured_ReportsMigrationFailure(t *testing.T) {
+	c := newShutdownScopedContainer(t)
+	upErr := errors.New("bad migration")
+	registration := newQuerierTestRegistration(t)
+	registration.MigrationFS = fstest.MapFS{}
+	registration.EngineConfig = EngineConfig{Engine: &querierTestEngine{
+		toolchain: &querierTestToolchain{migrator: &querierTestMigrationService{upErr: upErr}},
+	}}
+	c.AddDatabase("main", registration)
+
+	err := c.runMigrationsIfConfigured("main")
+
+	require.ErrorIs(t, err, upErr)
+}
+
+func TestGetDatabaseService_UsesPreOpenedConnection(t *testing.T) {
+	c := newShutdownScopedContainer(t)
+	database := newPingDB(nil)
+	t.Cleanup(func() { _ = database.Close() })
+	c.AddDatabase("external", &DatabaseRegistration{DB: database, EngineConfig: EngineConfig{DriverName: "pgx"}})
+
+	connection, err := c.GetDatabaseConnection("external")
+	require.NoError(t, err)
+	assert.Same(t, database, connection)
+
+	driverName, err := c.GetDatabaseDriver("external")
+	require.NoError(t, err)
+	assert.Equal(t, "pgx", driverName)
+	assert.True(t, isPostgresDriver(driverName))
+}
+
+func TestGetDatabaseService_FailsToOpenDatabase(t *testing.T) {
+	registerQuerierTestDriver()
+	toolchainErr := errors.New("toolchain failed")
+	unreachablePreOpened := newPingDB(errors.New("down"))
+	t.Cleanup(func() { _ = unreachablePreOpened.Close() })
+
+	testCases := []struct {
+		registration *DatabaseRegistration
+		name         string
+		wantIs       error
+		wantErr      string
+	}{
+		{name: "no driver configured", registration: &DatabaseRegistration{DSN: "x"}, wantIs: ErrNoDriverConfigured},
+		{name: "unknown driver", registration: &DatabaseRegistration{DriverName: "no-such-driver"}, wantErr: "open:"},
+		{name: "primary ping fails", registration: &DatabaseRegistration{DriverName: querierTestDriverName, DSN: querierTestFailingDSN}, wantErr: "ping:"},
+		{name: "pre-opened ping fails", registration: &DatabaseRegistration{DB: unreachablePreOpened}, wantErr: "ping pre-opened connection"},
+		{
+			name: "replica ping fails",
+			registration: &DatabaseRegistration{
+				DriverName: querierTestDriverName,
+				DSN:        querierTestHealthyDSN,
+				Replicas:   []Replica{{DSN: querierTestHealthyDSN}, {DSN: querierTestFailingDSN}},
+			},
+			wantErr: "replica 1 ping",
+		},
+		{
+			name:         "migrations without an engine",
+			registration: &DatabaseRegistration{DriverName: querierTestDriverName, MigrationFS: fstest.MapFS{}},
+			wantIs:       sqldb_domain.ErrNoSQLToolchain,
+		},
+		{
+			name: "migration service creation fails",
+			registration: &DatabaseRegistration{
+				DriverName:   querierTestDriverName,
+				MigrationFS:  fstest.MapFS{},
+				EngineConfig: EngineConfig{Engine: &querierTestEngine{toolchain: &querierTestToolchain{migrationErr: toolchainErr}}},
+			},
+			wantIs: toolchainErr,
+		},
+		{
+			name:         "seeds without an engine",
+			registration: &DatabaseRegistration{DriverName: querierTestDriverName, SeedFS: fstest.MapFS{}},
+			wantIs:       sqldb_domain.ErrNoSQLToolchain,
+		},
+		{
+			name: "seed service creation fails",
+			registration: &DatabaseRegistration{
+				DriverName:   querierTestDriverName,
+				SeedFS:       fstest.MapFS{},
+				EngineConfig: EngineConfig{Engine: &querierTestEngine{toolchain: &querierTestToolchain{seedErr: toolchainErr}}},
+			},
+			wantIs: toolchainErr,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newShutdownScopedContainer(t)
+			c.AddDatabase("broken", tc.registration)
+
+			service, err := c.GetDatabaseService()
+
+			require.Error(t, err)
+			assert.Nil(t, service)
+			if tc.wantIs != nil {
+				require.ErrorIs(t, err, tc.wantIs)
+			}
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestGetDatabaseService_KeepsPreOpenedConnectionOpenWhenReplicasFail(t *testing.T) {
+	c := newShutdownScopedContainer(t)
+	database := newPingDB(nil)
+	t.Cleanup(func() { _ = database.Close() })
+	c.AddDatabase("external", &DatabaseRegistration{DB: database, Replicas: []Replica{{DSN: "x"}}})
+
+	service, err := c.GetDatabaseService()
+
+	require.ErrorContains(t, err, "replica 0 open")
+	assert.Nil(t, service)
+	assert.NoError(t, database.PingContext(t.Context()))
+}
+
+func TestGetDatabaseService_StopsWhenContextCancelled(t *testing.T) {
+	c := newShutdownScopedContainer(t)
+	c.AddDatabase("main", newQuerierTestRegistration(t))
+	c.GetAppContext()
+	c.appCancel(errors.New("stopping"))
+
+	service, err := c.GetDatabaseService()
+
+	require.Error(t, err)
+	assert.Nil(t, service)
+}
+
+func TestCloseAllInstances_SkipsExternallyOwnedConnections(t *testing.T) {
+	t.Parallel()
+
+	owned := newPingDB(nil)
+	external := newPingDB(nil)
+	t.Cleanup(func() { _ = external.Close() })
+	replica := newPingDB(nil)
+
+	closeAllInstances(t.Context(), map[string]*databaseInstance{
+		"owned":    {db: owned, replicas: []*sql.DB{replica}},
+		"external": {db: external, externallyOwned: true},
+	})
+
+	require.ErrorContains(t, owned.PingContext(t.Context()), "database is closed")
+	require.ErrorContains(t, replica.PingContext(t.Context()), "database is closed")
+	assert.NoError(t, external.PingContext(t.Context()))
+}
+
+func TestReplicaBalancer_RoundRobinsAcrossPool(t *testing.T) {
+	t.Parallel()
+
+	first := &stubDBTXCalls{}
+	second := &stubDBTXCalls{}
+	balancer := &replicaBalancer{pool: []DBTX{first, second}}
+
+	_, _ = balancer.ExecContext(t.Context(), "UPDATE")
+	_, _ = balancer.QueryContext(t.Context(), "SELECT")
+	_ = balancer.QueryRowContext(t.Context(), "SELECT")
+
+	assert.Equal(t, 2, first.calls)
+	assert.Equal(t, 1, second.calls)
+}
+
+type stubDBTXCalls struct{ calls int }
+
+func (s *stubDBTXCalls) ExecContext(context.Context, string, ...any) (sql.Result, error) {
+	s.calls++
+	return nil, nil
+}
+
+func (s *stubDBTXCalls) QueryContext(context.Context, string, ...any) (*sql.Rows, error) {
+	s.calls++
+	return nil, nil
+}
+
+func (s *stubDBTXCalls) QueryRowContext(context.Context, string, ...any) *sql.Row {
+	s.calls++
+	return nil
+}
+
+func TestDatabaseServiceCheck_Readiness(t *testing.T) {
+	t.Parallel()
+
+	healthy := newPingDB(nil)
+	t.Cleanup(func() { _ = healthy.Close() })
+	down := newPingDB(errors.New("connection refused"))
+	t.Cleanup(func() { _ = down.Close() })
+
+	testCases := []struct {
+		instances map[string]*databaseInstance
+		name      string
+		wantState healthprobe_dto.State
+	}{
+		{
+			name:      "healthy primary",
+			instances: map[string]*databaseInstance{"main": {db: healthy}},
+			wantState: healthprobe_dto.StateHealthy,
+		},
+		{
+			name: "engine diagnostics degrade the database",
+			instances: map[string]*databaseInstance{"main": {db: healthy, engineHealthChecker: &querierTestEngine{diagnostics: []DatabaseHealthDiagnostic{
+				{Name: "replication", Value: "lagging", State: string(healthprobe_dto.StateDegraded), Message: "replica lag"},
+				{Name: "vacuum", Value: "ok", State: "unknown"},
+			}}}},
+			wantState: healthprobe_dto.StateDegraded,
+		},
+		{
+			name: "engine diagnostics mark the database unhealthy",
+			instances: map[string]*databaseInstance{"main": {db: healthy, engineHealthChecker: &querierTestEngine{diagnostics: []DatabaseHealthDiagnostic{
+				{Name: "disk", Value: "full", State: string(healthprobe_dto.StateUnhealthy)},
+			}}}},
+			wantState: healthprobe_dto.StateUnhealthy,
+		},
+		{
+			name:      "unreachable replica",
+			instances: map[string]*databaseInstance{"main": {db: healthy, replicas: []*sql.DB{down}}, "other": {db: healthy}},
+			wantState: healthprobe_dto.StateUnhealthy,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			service := &databaseService{instances: tc.instances}
+
+			status := service.Check(t.Context(), healthprobe_dto.CheckTypeReadiness)
+
+			assert.Equal(t, tc.wantState, status.State)
+			assert.Len(t, status.Dependencies, len(tc.instances))
+		})
+	}
+}
+
+func TestDatabaseServiceCheck_LivenessCancelled(t *testing.T) {
+	t.Parallel()
+
+	healthy := newPingDB(nil)
+	t.Cleanup(func() { _ = healthy.Close() })
+	service := &databaseService{instances: map[string]*databaseInstance{"main": {db: healthy}}}
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cancel(errors.New("liveness check abandoned"))
+
+	status := service.Check(ctx, healthprobe_dto.CheckTypeLiveness)
+
+	assert.Equal(t, healthprobe_dto.StateUnhealthy, status.State)
+	assert.Contains(t, status.Message, "liveness check cancelled")
+}
+
+func TestPoolUtilisationState(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name  string
+		want  healthprobe_dto.State
+		stats sql.DBStats
+	}{
+		{name: "unbounded pool", stats: sql.DBStats{InUse: 50}, want: healthprobe_dto.StateHealthy},
+		{name: "lightly used", stats: sql.DBStats{MaxOpenConnections: 10, InUse: 2}, want: healthprobe_dto.StateHealthy},
+		{name: "busy", stats: sql.DBStats{MaxOpenConnections: 10, InUse: 8}, want: healthprobe_dto.StateDegraded},
+		{name: "saturated", stats: sql.DBStats{MaxOpenConnections: 10, InUse: 10}, want: healthprobe_dto.StateUnhealthy},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			state, message := poolUtilisationState(tc.stats)
+
+			assert.Equal(t, tc.want, state)
+			assert.Equal(t, tc.want == healthprobe_dto.StateHealthy, message == "")
+		})
+	}
+}
+
+func TestBuildPoolStatus_IncludesUtilisationWarning(t *testing.T) {
+	t.Parallel()
+
+	database := newPingDB(nil)
+	t.Cleanup(func() { _ = database.Close() })
+	database.SetMaxOpenConns(1)
+	connection, err := database.Conn(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = connection.Close() })
+
+	status := buildPoolStatus(database)
+
+	assert.Equal(t, healthprobe_dto.StateUnhealthy, status.State)
+	assert.Contains(t, status.Message, "utilised")
+}
+
+func TestResolveDriverName(t *testing.T) {
+	t.Parallel()
+
+	preOpened := newPingDB(nil)
+	t.Cleanup(func() { _ = preOpened.Close() })
+
+	testCases := []struct {
+		registration *DatabaseRegistration
+		name         string
+		want         string
+	}{
+		{name: "pre-opened without a driver", registration: &DatabaseRegistration{DB: preOpened}, want: "pre-opened"},
+		{name: "pre-opened with an engine driver", registration: &DatabaseRegistration{DB: preOpened, EngineConfig: EngineConfig{DriverName: "pgx"}}, want: "pgx"},
+		{name: "explicit driver", registration: &DatabaseRegistration{DriverName: "sqlite"}, want: "sqlite"},
+		{name: "engine driver", registration: &DatabaseRegistration{EngineConfig: EngineConfig{DriverName: "duckdb"}}, want: "duckdb"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tc.want, resolveDriverName(tc.registration))
+		})
+	}
+}
+
+func TestResolveMigrationDialect_PrefersEngineDialect(t *testing.T) {
+	t.Parallel()
+
+	engineDialect := sqldb_dto.DialectConfig{Family: "postgres", HistoryTable: "engine_migrations"}
+	registrationDialect := sqldb_dto.DialectConfig{HistoryTable: "registration_migrations"}
+
+	assert.Equal(t, registrationDialect, resolveMigrationDialect(&DatabaseRegistration{MigrationDialect: registrationDialect}))
+	assert.Equal(t, engineDialect, resolveMigrationDialect(&DatabaseRegistration{
+		MigrationDialect: registrationDialect,
+		EngineConfig:     EngineConfig{MigrationDialect: engineDialect},
+	}))
 }

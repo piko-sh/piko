@@ -1421,11 +1421,12 @@ func resolveDriverName(reg *DatabaseRegistration) string {
 }
 
 // attachReplicas opens replica connections when configured and attaches them to the
-// instance. Closes the primary connection on failure.
+// instance. Closes the primary connection on failure unless the caller supplied it.
 //
 // Takes name (string) which identifies the database for logging.
 // Takes reg (*DatabaseRegistration) which provides replica configuration.
-// Takes database (*sql.DB) which is the primary connection, closed on error.
+// Takes database (*sql.DB) which is the primary connection, closed on error when the
+// container opened it.
 // Takes instance (*databaseInstance) which receives the replica connections and balancer.
 //
 // Returns error when a replica connection cannot be opened or pinged.
@@ -1444,7 +1445,9 @@ func (c *Container) attachReplicas(
 
 	replicaConnections, balancerPool, replicaError := c.openReplicas(ctx, name, replicaDriverName, reg)
 	if replicaError != nil {
-		_ = database.Close()
+		if reg.DB == nil {
+			_ = database.Close()
+		}
 		return fmt.Errorf("replicas: %w", replicaError)
 	}
 

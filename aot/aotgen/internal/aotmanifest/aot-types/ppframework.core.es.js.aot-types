@@ -1,0 +1,1505 @@
+#piko.aot-types/1
+fn 14 1 26 2 a
+lit 14 1 0 ActiveRuntime
+fn 41 1 43 2 a
+rec 41 1 0 ActiveRuntime
+use 41 1 version ActiveRuntime
+use 41 1 moduleURL ActiveRuntime
+fn 45 1 63 2 aa
+rec 45 1 0 RuntimeClaimDependencies
+rec 45 1 1 ActiveRuntime
+use 45 1 win RuntimeClaimDependencies
+use 45 1 claimReload RuntimeClaimDependencies
+use 45 1 reload RuntimeClaimDependencies
+fn 94 1 100 2 nn
+fn 102 1 115 2 an
+fn 117 1 139 2 a
+rec 117 1 0 RuntimeVersionGateOptions
+use 117 1 ownVersion RuntimeVersionGateOptions
+use 117 1 reloadStore RuntimeVersionGateOptions
+lit 117 1 0 RuntimeVersionGate
+fn 355 1 357 2 a
+use 355 1 formAssociated FormAssociatedConstructor
+fn 480 1 496 2 aaa
+use 480 1 preservePartialScopes MorphOptions
+fn 498 1 515 2 aa
+rec 498 1 1 MorphAttrsContext
+use 498 1 partialScopeHandled MorphAttrsContext
+use 498 1 preservedAttrs MorphAttrsContext
+use 498 1 isOwnedMode MorphAttrsContext
+use 498 1 ownedAttrs MorphAttrsContext
+fn 517 1 530 2 aaa
+rec 517 1 2 MorphAttrsContext
+fn 532 1 546 2 aaa
+rec 532 1 2 MorphAttrsContext
+use 532 1 partialScopeHandled MorphAttrsContext
+use 532 1 preservedAttrs MorphAttrsContext
+fn 548 1 557 2 aaa
+rec 548 1 2 MorphAttrsContext
+fn 559 1 571 2 aaa
+use 559 1 ownedAttributes MorphOptions
+use 559 1 isOwnedMode MorphAttrsContext
+lit 559 1 0 MorphAttrsContext
+fn 611 1 628 2 aanaa
+rec 611 1 4 MorphOptions
+fn 630 1 663 2 aaaa
+rec 630 1 2 ChildMatchState
+use 630 1 fromNodesByKey ChildMatchState
+use 630 1 remainingUnkeyedToByName ChildMatchState
+use 630 1 unkeyedFromIndex ChildMatchState
+use 630 1 unkeyedFromNodes ChildMatchState
+use 630 1 skippedUnkeyed ChildMatchState
+fn 665 1 677 2 aan
+rec 665 1 0 ChildMatchState
+use 665 1 unkeyedFromIndex ChildMatchState
+use 665 1 unkeyedFromNodes ChildMatchState
+fn 679 1 694 2 aaa
+rec 679 1 2 ChildMatchState
+use 679 1 unkeyedFromNodes ChildMatchState
+use 679 1 unkeyedFromIndex ChildMatchState
+use 679 1 remainingUnkeyedToByName ChildMatchState
+fn 696 1 714 2 aaaa
+rec 696 1 2 ChildMatchState
+use 696 1 toKeys ChildMatchState
+use 696 1 fromNodesByKey ChildMatchState
+fn 749 1 794 2 aaba
+rec 749 1 3 MorphOptions
+use 749 1 getNodeKey MorphOptions
+use 749 1 unkeyedFromIndex ChildMatchState
+use 749 1 skippedUnkeyed ChildMatchState
+lit 749 1 0 ChildMatchState
+fn 796 1 823 2 aaba
+rec 796 1 3 MorphOptions
+use 796 1 onBeforeElUpdated MorphOptions
+use 796 1 onBeforeElChildrenUpdated MorphOptions
+use 796 1 onElUpdated MorphOptions
+fn 825 1 831 2 aaa
+rec 825 1 2 MorphOptions
+fn 826 57 829 4 a
+use 826 57 onNodeDiscarded MorphOptions
+fn 833 1 848 2 aaa
+rec 833 1 1 MorphOptions
+use 833 1 _parentScopesToInherit MorphOptions
+use 833 1 onBeforeNodeAdded MorphOptions
+use 833 1 onNodeAdded MorphOptions
+fn 850 1 868 2 aaba
+rec 850 1 3 MorphOptions
+use 850 1 onBeforeNodeDiscarded MorphOptions
+fn 870 1 875 2 aaa
+rec 870 1 2 MorphOptions
+use 870 1 preservePartialScopes MorphOptions
+fn 877 1 885 2 aaba
+rec 877 1 3 MorphOptions
+use 877 1 onBeforeNodeDiscarded MorphOptions
+fn 896 1 908 2 aa
+rec 896 1 1 MorphOptions
+use 896 1 preservePartialScopes MorphOptions
+use 896 1 _parentScopesToInherit MorphOptions
+lit 896 1 0 MorphOptions
+fn 910 1 918 2 aaa
+rec 910 1 2 MorphOptions
+use 910 1 initialState MorphOptions
+use 910 1 childrenOnly MorphOptions
+fn 920 1 932 2 aaa
+use 920 1 getNodeKey MorphOptions
+lit 920 1 0 MorphOptions
+fn 1045 1 1053 2 n
+fn 1065 1 1079 2 -
+lit 1065 1 0 LifecycleState
+lit 1065 1 1 LifecycleCallbackLists
+fn 1090 1 1096 2 a
+rec 1090 1 0 LifecycleState
+use 1090 1 disconnecting LifecycleState
+use 1090 1 connectedOnce LifecycleState
+use 1090 1 onConnected LifecycleCallbackLists
+use 1090 1 callbacks LifecycleState
+fn 1098 1 1110 2 a
+rec 1098 1 0 LifecycleState
+use 1098 1 disconnecting LifecycleState
+use 1098 1 onDisconnected LifecycleCallbackLists
+use 1098 1 callbacks LifecycleState
+use 1098 1 cleanups LifecycleState
+use 1098 1 connectedOnce LifecycleState
+fn 1112 1 1121 2 aa
+rec 1112 1 0 LifecycleState
+use 1112 1 disconnecting LifecycleState
+use 1112 1 connectedOnce LifecycleState
+fn 1123 1 1128 2 aaaa
+rec 1123 1 0 LifecycleState
+use 1123 1 callbacks LifecycleState
+fn 1130 1 1138 2 aaa
+rec 1130 1 0 LifecycleState
+use 1130 1 ended LifecycleState
+use 1130 1 callbacks LifecycleState
+fn 1140 1 1146 2 aa
+rec 1140 1 0 LifecycleState
+use 1140 1 ended LifecycleState
+use 1140 1 cleanups LifecycleState
+fn 1149 46 1149 92 a
+rec 1149 46 0 PageLifecycleEntry
+use 1149 46 scope PageLifecycleEntry
+fn 1149 98 1149 118 a
+rec 1149 98 0 PageLifecycleEntry
+use 1149 98 state PageLifecycleEntry
+fn 1154 1 1167 2 aa
+use 1154 1 ended LifecycleState
+lit 1154 1 0 PageLifecycleEntry
+fn 1188 1 1198 2 aa
+lit 1188 1 0 PageLifecycleHandle
+fn 1200 1 1217 2 -
+use 1200 1 ended LifecycleState
+use 1200 1 state PageLifecycleEntry
+fn 1219 1 1227 2 aa
+rec 1219 1 1 PKLifecycleCallbacks
+fn 1247 1 1251 2 a
+use 1247 1 onBeforeRender LifecycleCallbackLists
+use 1247 1 callbacks LifecycleState
+fn 1253 1 1257 2 a
+use 1253 1 onAfterRender LifecycleCallbackLists
+use 1253 1 callbacks LifecycleState
+fn 1259 1 1263 2 aa
+use 1259 1 onUpdated LifecycleCallbackLists
+use 1259 1 callbacks LifecycleState
+fn 1346 1 1348 2 a
+rec 1346 1 0 LifecycleCallbackLists
+fn 1350 1 1352 2 a
+use 1350 1 connectedOnce LifecycleState
+fn 1356 5 1368 6 a
+use 1356 5 connectedOnce LifecycleState
+use 1356 5 callbacks LifecycleState
+use 1356 5 cleanups LifecycleState
+fn 1372 5 1376 6 a
+use 1372 5 cleanups LifecycleState
+fn 1377 5 1380 6 a
+use 1377 5 callbacks LifecycleState
+fn 1386 39 1390 9 a
+rec 1386 39 0 PageLifecycleEntry
+use 1386 39 connectedOnce LifecycleState
+use 1386 39 callbacks LifecycleState
+use 1386 39 cleanups LifecycleState
+fn 1441 1 1453 2 a
+rec 1441 1 0 DiagnosticReport
+use 1441 1 kind DiagnosticReport
+use 1441 1 name DiagnosticReport
+fn 1455 1 1471 2 a
+rec 1455 1 0 DiagnosticReport
+use 1455 1 kind DiagnosticReport
+use 1455 1 name DiagnosticReport
+use 1455 1 context DiagnosticReport
+use 1455 1 source DiagnosticReport
+lit 1455 1 0 DiagnosticPayload
+fn 1473 1 1479 2 an
+fn 1481 1 1490 2 an
+fn 1532 1 1534 2 a
+rec 1532 1 0 PartialReloadOptions
+use 1532 1 mode PartialReloadOptions
+fn 1664 1 1722 2 aaa
+rec 1664 1 2 PartialReloadOptions
+use 1664 1 data PartialReloadOptions
+use 1664 1 ownedAttrs PartialReloadOptions
+use 1664 1 preserveAttrs PartialReloadOptions
+fn 1733 1 1763 2 a
+lit 1733 1 0 PartialHandle
+fn 1746 5 1754 6 a
+lit 1746 5 0 PartialReloadOptions
+fn 1755 5 1761 6 a
+rec 1755 5 0 PartialReloadOptions
+fn 1888 1 1900 2 -
+use 1888 1 navigateTo PPFrameworkInstance
+fn 1891 17 1896 8 aa
+use 1891 17 navigateTo PPFrameworkInstance
+fn 1902 1 1913 2 aa
+use 1902 1 beforeNavigate NavigationGuard
+fn 1915 1 1921 2 ab
+fn 1923 1 1932 2 abba
+fn 1934 1 1938 2 aa
+use 1934 1 afterNavigate NavigationGuard
+fn 1971 1 1973 2 n
+fn 1975 1 1994 2 -
+lit 1975 1 0 RouteInfo
+fn 2026 1 2034 2 a
+rec 2026 1 0 NavigationGuard
+fn 2056 22 2058 4 an
+fn 2122 1 2130 2 aa
+rec 2122 1 1 ValidationRule
+use 2122 1 message ValidationRule
+fn 2132 1 2144 2 aa
+rec 2132 1 1 ValidationRule
+use 2132 1 message ValidationRule
+fn 2146 1 2155 2 aa
+rec 2146 1 1 ValidationRule
+use 2146 1 message ValidationRule
+fn 2157 1 2166 2 aa
+rec 2157 1 1 ValidationRule
+use 2157 1 format ValidationRule
+use 2157 1 message ValidationRule
+fn 2168 1 2180 2 aa
+rec 2168 1 1 ValidationRule
+use 2168 1 custom ValidationRule
+use 2168 1 message ValidationRule
+fn 2182 1 2200 2 aa
+rec 2182 1 1 ValidationRule
+use 2182 1 message ValidationRule
+fn 2202 1 2235 2 a
+lit 2202 1 0 FormDataHandle
+fn 2237 1 2270 2 aa
+use 2237 1 toObject FormDataHandle
+lit 2237 1 2 ValidationResult
+fn 2356 1 2364 2 na
+fn 2366 1 2368 2 n
+fn 2381 1 2389 2 aaab
+fn 2391 1 2399 2 aaabb
+fn 2401 1 2428 2 aaa
+lit 2401 1 0 LoadingOptions
+fn 2430 1 2451 2 aa
+lit 2430 1 0 RetryOptions
+fn 2453 1 2455 2 aaa
+lit 2453 1 0 LoadingOptions
+fn 2457 1 2488 2 an
+fn 2490 1 2505 2 an
+fn 2514 1 2531 2 aaaa
+use 2514 1 bubbles DispatchOptions
+use 2514 1 composed DispatchOptions
+fn 2652 3 2654 4 nn
+fn 2743 1 2745 2 an
+fn 2747 1 2772 2 a
+lit 2747 1 0 RemoteHistoryTarget
+fn 2774 1 2807 2 a
+lit 2774 1 0 PartialHistoryRecord
+fn 2828 1 2834 2 aa
+rec 2828 1 1 PartialHistoryRecord
+fn 2845 1 2901 2 aa
+rec 2845 1 0 PartialHistoryRequest
+use 2845 1 args PartialHistoryRequest
+lit 2845 1 0 PartialHistoryWrite
+fn 2854 40 2854 70 a
+rec 2854 40 0 PartialHistoryRecord
+use 2854 40 name PartialHistoryRecord
+fn 2903 1 2913 2 aa
+rec 2903 1 0 PartialHistoryWrite
+use 2903 1 href PartialHistoryWrite
+use 2903 1 mode PartialHistoryWrite
+use 2903 1 previousState PartialHistoryWrite
+use 2903 1 previousHref PartialHistoryWrite
+use 2903 1 previousRecords PartialHistoryWrite
+fn 2923 1 2934 2 aaa
+rec 2923 1 0 PartialHistoryRequest
+use 2923 1 name PartialHistoryRequest
+use 2923 1 remote PartialHistoryRequest
+use 2923 1 initial PartialHistoryRecord
+lit 2923 1 0 PartialHistoryRecord
+fn 2936 1 2946 2 aa
+rec 2936 1 0 PartialHistoryRequest
+use 2936 1 name PartialHistoryRequest
+use 2936 1 remote PartialHistoryRequest
+lit 2936 1 0 PartialHistoryRecord
+fn 2948 1 2958 2 aa
+rec 2948 1 0 PartialHistoryRecord
+use 2948 1 baseline PartialHistoryRecord
+use 2948 1 keys PartialHistoryRecord
+fn 2988 1 2993 2 aa
+rec 2988 1 0 PartialHistoryRecord
+rec 2988 1 1 RemoteHistoryTarget
+use 2988 1 by RemoteHistoryTarget
+use 2988 1 name PartialHistoryRecord
+fn 2995 1 3011 2 aaa
+rec 2995 1 0 PartialHistoryRecord
+use 2995 1 remote PartialHistoryRecord
+use 2995 1 name PartialHistoryRecord
+fn 3013 1 3034 2 aaaa
+rec 3013 1 0 PartialHistoryRecord
+rec 3013 1 1 RemoteHistoryTarget
+use 3013 1 src RemoteHistoryTarget
+fn 3021 10 3033 4 -
+use 3021 10 src RemoteHistoryTarget
+use 3021 10 querySelector RemoteHistoryTarget
+use 3021 10 patchMethod RemoteHistoryTarget
+use 3021 10 childrenOnly RemoteHistoryTarget
+use 3021 10 name PartialHistoryRecord
+fn 3036 1 3042 2 aa
+rec 3036 1 0 PartialHistoryRecord
+use 3036 1 initial PartialHistoryRecord
+use 3036 1 baseline PartialHistoryRecord
+fn 3045 10 3066 4 aaa
+use 3045 10 name PartialHistoryRecord
+fn 3054 47 3054 68 a
+rec 3054 47 0 PartialHistoryRecord
+use 3054 47 name PartialHistoryRecord
+fn 3073 1 3075 2 n
+fn 3128 1 3141 2 aa
+rec 3128 1 0 PartialHandle
+use 3128 1 reloadWithOptions PartialHandle
+use 3128 1 reload PartialHandle
+lit 3128 1 0 PartialReloadOptions
+fn 3143 1 3171 2 aann
+rec 3143 1 0 PartialHandle
+use 3143 1 element PartialHandle
+fn 3173 1 3185 2 aaaa
+rec 3173 1 0 PartialHandle
+use 3173 1 element PartialHandle
+fn 3191 1 3233 2 aa
+use 3191 1 element PartialHandle
+use 3191 1 trigger DebouncedReload
+use 3191 1 latest DebouncedReload
+lit 3191 1 0 ReloadOptions
+lit 3191 1 2 DebouncedReload
+fn 3222 34 3224 8 -
+use 3222 34 latest DebouncedReload
+fn 3235 1 3255 2 aa
+lit 3235 1 0 ReloadGroupOptions
+lit 3235 1 1 ReloadOptions
+fn 3245 32 3247 7 an
+fn 3257 1 3298 2 aa
+rec 3257 1 1 AutoRefreshOptions
+lit 3257 1 0 ReloadOptions
+fn 3300 1 3312 2 aa
+rec 3300 1 0 CascadeNode
+use 3300 1 name CascadeNode
+use 3300 1 children CascadeNode
+lit 3300 1 0 CascadeOptions
+lit 3300 1 1 ReloadOptions
+fn 3325 1 3337 2 aaa
+rec 3325 1 0 SSEConnectionState
+fn 3339 1 3367 2 aaannaa
+rec 3339 1 0 SSEConnectionState
+fn 3340 10 3366 4 -
+use 3340 10 stopped SSEConnectionState
+use 3340 10 eventSource SSEConnectionState
+use 3340 10 reconnectCount SSEConnectionState
+use 3340 10 reconnectTimeout SSEConnectionState
+fn 3356 43 3360 8 -
+use 3356 43 stopped SSEConnectionState
+fn 3369 1 3371 2 aa
+rec 3369 1 1 SSEOptions
+fn 3373 1 3416 2 aa
+rec 3373 1 1 SSEOptions
+lit 3373 1 0 SSEConnectionState
+fn 3382 19 3402 4 -
+use 3382 19 stopped SSEConnectionState
+use 3382 19 eventSource SSEConnectionState
+fn 3388 34 3391 8 -
+use 3388 34 reconnectCount SSEConnectionState
+fn 3404 23 3411 4 -
+use 3404 23 stopped SSEConnectionState
+use 3404 23 reconnectTimeout SSEConnectionState
+use 3404 23 eventSource SSEConnectionState
+fn 3418 1 3440 2 aa
+rec 3418 1 1 SSEOptions
+lit 3418 1 0 SSEOptions
+lit 3418 1 1 SSESubscription
+fn 3422 13 3425 6 -
+use 3422 13 onOpen SSEOptions
+fn 3426 14 3429 6 -
+use 3426 14 onClose SSEOptions
+fn 3436 5 3438 6 -
+use 3436 5 reconnectCount SSEConnectionState
+fn 3444 1 3476 2 aaa
+lit 3444 1 0 WhenVisibleOptions
+fn 3478 1 3485 2 a
+lit 3478 1 0 AbortableOperation
+fn 3487 1 3504 2 n
+fn 3506 1 3558 2 aa
+rec 3506 1 1 PollingOptions
+fn 3560 1 3583 2 aaa
+lit 3560 1 0 MutationWatchOptions
+fn 3601 1 3605 2 n
+fn 3659 1 3669 2 an
+fn 3671 1 3673 2 -
+use 3671 1 active TraceRuntime
+fn 3675 1 3685 2 aa
+use 3675 1 captureContext DebugTracer
+fn 3682 10 3684 4 -
+use 3682 10 recordSpan DebugTracer
+fn 3687 1 3696 2 a
+use 3687 1 captureContext DebugTracer
+fn 3693 10 3695 4 -
+use 3693 10 withContext DebugTracer
+fn 3698 1 3700 2 -
+use 3698 1 captureContext DebugTracer
+fn 3702 1 3705 2 aa
+use 3702 1 withContext DebugTracer
+fn 3707 1 3716 2 a
+rec 3707 1 0 DebugContext
+use 3707 1 request_id DebugContext
+use 3707 1 session DebugContext
+use 3707 1 navigation DebugContext
+use 3707 1 input_id DebugContext
+use 3707 1 operation DebugContext
+fn 3718 1 3727 2 aa
+rec 3718 1 1 DebugContext
+use 3718 1 trace_id DebugContext
+use 3718 1 span_id DebugContext
+fn 3729 1 3762 2 aa
+use 3729 1 captureContext DebugTracer
+use 3729 1 recordSpan DebugTracer
+lit 3729 1 0 DebugContext
+fn 3793 3 3797 4 n
+fn 3825 3 3855 4 an
+fn 3914 3 3932 4 aa
+lit 3914 3 0 TraceMarker
+lit 3914 3 1 TraceEntry
+fn 3946 12 3958 6 -
+lit 3946 12 0 TraceEntry
+fn 3960 3 3973 4 -
+lit 3960 3 0 TraceSnapshot
+fn 3966 43 3968 9 a
+rec 3966 43 0 TraceMarker
+fn 3974 3 3988 4 anaa
+lit 3974 3 0 TraceEntry
+fn 3989 3 3999 4 a
+use 3989 3 active TraceRuntime
+lit 3989 3 0 TraceConfig
+fn 4000 3 4007 4 -
+use 4000 3 active TraceRuntime
+fn 4028 3 4054 4 -
+use 4028 3 name TraceEntry
+use 4028 3 duration TraceEntry
+fn 4055 3 4064 4 a
+rec 4055 3 0 TraceEntry
+use 4055 3 name TraceEntry
+use 4055 3 metadata TraceEntry
+use 4055 3 context TraceEntry
+fn 4065 3 4077 4 ana
+use 4065 3 partialReloads TraceConfig
+lit 4065 3 0 TraceEntry
+fn 4078 3 4092 4 aaa
+use 4078 3 events TraceConfig
+lit 4078 3 0 TraceEntry
+fn 4093 3 4107 4 ana
+use 4093 3 handlers TraceConfig
+lit 4093 3 0 TraceEntry
+fn 4108 3 4128 4 aaa
+use 4108 3 sse TraceConfig
+lit 4108 3 0 TraceEntry
+fn 4131 1 4148 2 a
+rec 4131 1 0 PKTracer
+lit 4131 1 0 TraceInspectionHandle
+fn 4141 17 4141 104 anaa
+fn 4180 1 4209 2 a
+lit 4180 1 0 AutoRefreshOptions
+fn 4299 1 4339 2 n
+lit 4299 1 0 ModuleLoadTracker
+fn 4341 1 4427 2 a
+use 4341 1 moduleLoadWaitMs PageContextOptions
+lit 4341 1 0 PageContextOptions
+lit 4341 1 4 PageContext
+fn 4361 5 4399 6 aa
+use 4361 5 begin ModuleLoadTracker
+use 4361 5 registerPartialInstance PageContext
+use 4361 5 onModuleLoaded PageContextOptions
+use 4361 5 getExportedFunctions PageContext
+use 4361 5 onError PageContextOptions
+use 4361 5 finish ModuleLoadTracker
+fn 4422 5 4424 6 -
+use 4422 5 whenSettled ModuleLoadTracker
+fn 4508 1 4530 2 aaaaa
+lit 4508 1 0 HooksAPI
+fn 4513 5 4518 6 aaa
+lit 4513 5 0 HookOptions
+fn 4532 1 4542 2 a
+use 4532 1 event QueuedHook
+use 4532 1 callback QueuedHook
+use 4532 1 options QueuedHook
+fn 4544 1 4612 2 -
+lit 4544 1 0 HookManager
+fn 4548 26 4548 59 aa
+rec 4548 26 0 RegisteredHook
+rec 4548 26 1 RegisteredHook
+use 4548 26 priority RegisteredHook
+fn 4549 24 4564 4 aaa
+use 4549 24 id HookOptions
+use 4549 24 once HookOptions
+use 4549 24 priority HookOptions
+lit 4549 24 0 HookOptions
+lit 4549 24 1 RegisteredHook
+fn 4570 40 4570 56 a
+rec 4570 40 0 RegisteredHook
+use 4570 40 id RegisteredHook
+fn 4575 16 4594 4 aa
+use 4575 16 callback RegisteredHook
+use 4575 16 once RegisteredHook
+use 4575 16 id RegisteredHook
+fn 4634 5 4636 6 aa
+use 4634 5 navigateTo PPFrameworkInstance
+fn 4661 5 4663 6 a
+rec 4661 5 0 RemoteRenderOptions
+use 4661 5 remoteRender PPFrameworkInstance
+fn 4710 5 4712 6 aaa
+use 4710 5 hooks PPFrameworkInstance
+fn 4714 5 4716 6 aaa
+use 4714 5 hooks PPFrameworkInstance
+fn 4718 5 4720 6 aa
+use 4718 5 hooks PPFrameworkInstance
+fn 4722 5 4724 6 a
+use 4722 5 hooks PPFrameworkInstance
+fn 4729 5 4735 6 aa
+use 4729 5 emitHook PPFrameworkInstance
+fn 4738 3 4740 4 aa
+use 4738 3 registerHelper PPFrameworkInstance
+fn 4742 3 4744 4 a
+use 4742 3 getModuleConfig PPFrameworkInstance
+fn 4747 5 4749 6 b
+use 4747 5 toggleLoader PPFrameworkInstance
+fn 4751 5 4753 6 n
+use 4751 5 updateProgressBar PPFrameworkInstance
+fn 4755 5 4757 6 a
+use 4755 5 displayError PPFrameworkInstance
+fn 4759 5 4761 6 a
+use 4759 5 createLoaderIndicator PPFrameworkInstance
+fn 4765 5 4767 6 a
+rec 4765 5 0 ModalRequestOptions
+use 4765 5 openModalIfAvailable PPFrameworkInstance
+fn 4771 5 4773 6 -
+use 4771 5 isOnline PPFrameworkInstance
+fn 4776 3 4778 4 aa
+use 4776 3 patchPartial PPFrameworkInstance
+fn 4800 5 4802 6 aaa
+use 4800 5 dispatchAction PPFrameworkInstance
+fn 4806 5 4808 6 aaa
+use 4806 5 executeHelper PPFrameworkInstance
+fn 4812 5 4814 6 aa
+use 4812 5 assetSrc PPFrameworkInstance
+fn 4866 1 4877 2 a
+lit 4866 1 0 PKContext
+fn 4879 1 4891 2 aa
+lit 4879 1 0 PKContext
+fn 4941 1 4961 2 aa
+rec 4941 1 1 SSEStreamCallbacks
+use 4941 1 onEvent SSEStreamCallbacks
+use 4941 1 onEventId SSEStreamCallbacks
+lit 4941 1 0 SSECompleteResult
+fn 4963 1 4991 2 aa
+rec 4963 1 1 SSEStreamCallbacks
+use 4963 1 completeData SSECompleteResult
+fn 4993 1 5015 2 aaa
+rec 4993 1 1 SSEStreamCallbacks
+fn 5047 3 5060 4 aa
+rec 5047 3 0 GuardedSend
+use 5047 3 element GuardedSend
+use 5047 3 actionName GuardedSend
+fn 5064 3 5086 4 a
+rec 5064 3 0 GuardedSend
+use 5064 3 element GuardedSend
+use 5064 3 actionName GuardedSend
+use 5064 3 holdMilliseconds GuardedSend
+fn 5075 21 5083 6 -
+use 5075 21 element GuardedSend
+use 5075 21 actionName GuardedSend
+fn 5097 3 5111 4 a
+use 5097 3 holds BusyMark
+lit 5097 3 0 BusyMark
+fn 5112 3 5125 4 a
+use 5112 3 holds BusyMark
+use 5112 3 addedAttribute BusyMark
+fn 5164 1 5170 2 a
+rec 5164 1 0 GuardedSend
+use 5164 1 event GuardedSend
+use 5164 1 element GuardedSend
+fn 5172 1 5175 2 a
+rec 5172 1 0 GuardedSend
+use 5172 1 element GuardedSend
+use 5172 1 event GuardedSend
+fn 5185 1 5201 2 a
+lit 5185 1 0 LocatedCaptchaToken
+fn 5211 1 5247 2 aaana
+rec 5211 1 1 LocatedCaptchaToken
+fn 5232 20 5244 6 -
+use 5232 20 token LocatedCaptchaToken
+fn 5261 1 5289 2 aaaaa
+rec 5261 1 3 LocatedCaptchaToken
+use 5261 1 data LocatedCaptchaToken
+use 5261 1 field LocatedCaptchaToken
+fn 5319 1 5327 2 aaa
+rec 5319 1 0 QueryEncoding
+use 5319 1 count QueryEncoding
+use 5319 1 actionName QueryEncoding
+use 5319 1 params QueryEncoding
+fn 5329 1 5334 2 aaa
+rec 5329 1 0 QueryEncoding
+use 5329 1 actionName QueryEncoding
+fn 5353 1 5357 2 aaa
+rec 5353 1 0 QueryEncoding
+use 5353 1 actionName QueryEncoding
+fn 5359 1 5386 2 aaan
+rec 5359 1 0 QueryEncoding
+use 5359 1 actionName QueryEncoding
+fn 5380 19 5380 95 an
+fn 5408 39 5408 81 an
+fn 5412 1 5433 2 aaaa
+use 5412 1 params QueryEncoding
+lit 5412 1 0 QueryEncoding
+fn 5418 16 5418 87 an
+fn 5485 1 5492 2 a
+lit 5485 1 0 CSRFTokens
+fn 5494 1 5496 2 na
+rec 5494 1 1 ActionResponseData
+use 5494 1 error ActionResponseData
+fn 5498 1 5522 2 aaa
+rec 5498 1 0 ActionResponseData
+use 5498 1 error ActionResponseData
+fn 5584 1 5590 2 na
+fn 5592 1 5594 2 n
+fn 5672 1 5689 2 a
+use 5672 1 signal ExecuteOptions
+use 5672 1 timeout ExecuteOptions
+fn 5695 1 5697 2 na
+rec 5695 1 1 ActionResponseData
+use 5695 1 message ActionResponseData
+use 5695 1 error ActionResponseData
+use 5695 1 errors ActionResponseData
+use 5695 1 code ActionResponseData
+use 5695 1 data ActionResponseData
+use 5695 1 _helpers ActionResponseData
+fn 5699 1 5718 2 aa
+lit 5699 1 0 ActionResponseData
+fn 5724 1 5736 2 aa
+use 5724 1 timeout ExecuteOptions
+use 5724 1 signal ExecuteOptions
+fn 5783 1 5798 2 aaa
+use 5783 1 args HelperCall
+use 5783 1 name HelperCall
+fn 5800 1 5814 2 aaaa
+rec 5800 1 1 ActionResponseData
+use 5800 1 data ActionResponseData
+fn 5816 1 5824 2 aaana
+fn 5826 1 5866 2 aa
+lit 5826 1 0 ExecuteOptions
+lit 5826 1 1 SSERetryParams
+lit 5826 1 2 SSEInternalParams
+lit 5826 1 4 ExecuteOptions
+fn 5868 1 5874 2 aaaaan
+rec 5868 1 1 ActionResponseData
+use 5868 1 _helpers ActionResponseData
+use 5868 1 status ActionResponseData
+fn 5888 1 5912 2 aaaaan
+lit 5888 1 0 ActionResponseData
+lit 5888 1 1 ActionResponseData
+fn 5990 1 5998 2 na
+fn 6047 1 6063 2 aaaa
+rec 6047 1 2 SSEStreamCallbacks
+fn 6065 1 6095 2 a
+rec 6065 1 0 SSEInternalParams
+fn 6072 76 6087 6 a
+use 6072 76 onArgumentsPrepared SSEInternalParams
+lit 6072 76 1 SSEStreamCallbacks
+fn 6097 1 6099 2 a
+rec 6097 1 0 SSEInternalParams
+fn 6121 1 6131 2 aa
+rec 6121 1 0 CSRFTokens
+rec 6121 1 1 SSERetryParams
+use 6121 1 actionToken CSRFTokens
+use 6121 1 ephemeralToken CSRFTokens
+lit 6121 1 0 CSRFTokens
+fn 6133 1 6151 2 anaa
+rec 6133 1 2 CSRFTokens
+rec 6133 1 3 SSERetryParams
+use 6133 1 signal ExecuteOptions
+fn 6153 1 6194 2 a
+rec 6153 1 0 SSERetryParams
+use 6153 1 args SSERetryParams
+lit 6153 1 1 SSEInternalParams
+fn 6196 1 6245 2 aaaa
+use 6196 1 onProgress DirectCallOptions
+use 6196 1 timeout DirectCallOptions
+use 6196 1 signal DirectCallOptions
+use 6196 1 retryStream DirectCallOptions
+use 6196 1 _helpers ActionResponseData
+use 6196 1 suppressHelpers DirectCallOptions
+use 6196 1 data ActionResponseData
+use 6196 1 status ActionResponseData
+use 6196 1 message ActionResponseData
+lit 6196 1 0 ExecuteOptions
+lit 6196 1 1 SSERetryParams
+lit 6196 1 2 SSEInternalParams
+fn 6253 1 6270 2 naaaa
+fn 6272 1 6274 2 a
+use 6272 1 action ActionDescriptor
+fn 6351 3 6354 4 n
+fn 6355 3 6361 4 na
+lit 6355 3 0 RetryConfig
+fn 6362 3 6365 4 n
+fn 6374 3 6377 4 a
+rec 6374 3 0 RetryStreamConfig
+fn 6396 3 6398 4 n
+fn 6399 3 6401 4 na
+fn 6402 3 6404 4 n
+fn 6411 3 6413 4 a
+rec 6411 3 0 RetryStreamConfig
+fn 6418 3 6436 4 -
+lit 6418 3 0 ActionDescriptor
+fn 6466 1 6468 2 -
+lit 6466 1 0 BatchOptions
+fn 6470 1 6501 2 a
+rec 6470 1 0 BatchOptions
+use 6470 1 parallel BatchOptions
+fn 6479 26 6482 7 a
+rec 6479 26 0 ActionDescriptor
+use 6479 26 action ActionDescriptor
+use 6479 26 args ActionDescriptor
+fn 6521 1 6524 2 an
+fn 6526 1 6531 2 a
+rec 6526 1 0 LoaderState
+use 6526 1 trickleTimer LoaderState
+fn 6533 1 6538 2 a
+rec 6533 1 0 LoaderState
+use 6533 1 fadeTimer LoaderState
+fn 6540 1 6550 2 aa
+rec 6540 1 0 LoaderState
+use 6540 1 phase LoaderState
+use 6540 1 displayPercent LoaderState
+fn 6552 1 6558 2 aabn
+rec 6552 1 0 LoaderState
+use 6552 1 trickleTimer LoaderState
+fn 6567 1 6575 2 n
+fn 6577 1 6634 2 a
+lit 6577 1 0 LoaderUIOptions
+lit 6577 1 1 LoaderState
+lit 6577 1 2 LoaderUI
+fn 6588 5 6594 6 -
+use 6588 5 phase LoaderState
+use 6588 5 displayPercent LoaderState
+fn 6595 5 6608 6 -
+use 6595 5 phase LoaderState
+use 6595 5 displayPercent LoaderState
+use 6595 5 fadeTimer LoaderState
+fn 6601 36 6607 8 -
+use 6601 36 displayPercent LoaderState
+use 6601 36 phase LoaderState
+use 6601 36 fadeTimer LoaderState
+fn 6609 5 6616 6 n
+use 6609 5 displayPercent LoaderState
+fn 6617 5 6627 6 -
+use 6617 5 phase LoaderState
+use 6617 5 displayPercent LoaderState
+fn 6638 1 6677 2 a
+lit 6638 1 0 ErrorDisplayOptions
+lit 6638 1 1 ErrorDisplay
+fn 6679 1 6703 2 -
+lit 6679 1 0 HelperRegistry
+fn 6750 1 6789 2 -
+lit 6750 1 0 SpriteSheetManager
+fn 6791 1 6854 2 -
+lit 6791 1 0 ModuleLoader
+fn 6856 1 6865 2 a
+rec 6856 1 0 ModuleLoader
+use 6856 1 getLoadedModules ModuleLoader
+fn 6867 1 6908 2 -
+lit 6867 1 0 LinkHeaderParser
+fn 6913 19 6930 4 a
+rec 6913 19 0 ActionArg
+use 6913 19 t ActionArg
+use 6913 19 v ActionArg
+fn 6934 19 6951 4 a
+rec 6934 19 0 ActionArg
+use 6934 19 t ActionArg
+use 6934 19 v ActionArg
+fn 7019 1 7034 2 a
+rec 7019 1 0 ModifierContext
+use 7019 1 awaitedModules ModifierContext
+use 7019 1 event ModifierContext
+use 7019 1 whenModulesLoaded PageContext
+fn 7027 27 7032 4 -
+lit 7027 27 0 ModifierContext
+fn 7036 1 7060 2 aa
+rec 7036 1 1 ModifierContext
+use 7036 1 resolvedArgs ModifierContext
+use 7036 1 el ModifierContext
+use 7036 1 event ModifierContext
+fn 7037 37 7049 4 a
+rec 7037 37 0 ActionArg
+use 7037 37 t ActionArg
+use 7037 37 event ModifierContext
+use 7037 37 el ModifierContext
+use 7037 37 v ActionArg
+fn 7081 1 7092 2 aaaa
+rec 7081 1 2 ModifierContext
+use 7081 1 resolvedArgs ModifierContext
+use 7081 1 event ModifierContext
+use 7081 1 el ModifierContext
+fn 7094 1 7102 2 aaaa
+rec 7094 1 2 ModifierContext
+use 7094 1 resolvedArgs ModifierContext
+use 7094 1 event ModifierContext
+use 7094 1 el ModifierContext
+fn 7104 1 7139 2 a
+rec 7104 1 0 ModifierContext
+use 7104 1 hasFunction PageContext
+use 7104 1 payload ModifierContext
+use 7104 1 getFunction PageContext
+use 7104 1 get HelperRegistry
+use 7104 1 helperRegistry ModifierContext
+use 7104 1 getExportedFunctions PageContext
+fn 7141 1 7148 2 aaaa
+rec 7141 1 1 ModifierContext
+use 7141 1 event ModifierContext
+use 7141 1 el ModifierContext
+fn 7150 1 7177 2 aaa
+rec 7150 1 0 ModifierContext
+use 7150 1 getFunctionsByPartialName PageContext
+use 7150 1 resolvedArgs ModifierContext
+use 7150 1 event ModifierContext
+use 7150 1 el ModifierContext
+use 7150 1 getRegisteredPartialNames PageContext
+fn 7179 1 7227 2 aa
+rec 7179 1 0 ModifierContext
+use 7179 1 el ModifierContext
+use 7179 1 getScopedFunction PageContext
+use 7179 1 getFunction PageContext
+use 7179 1 get HelperRegistry
+use 7179 1 helperRegistry ModifierContext
+use 7179 1 getExportedFunctions PageContext
+fn 7229 1 7236 2 a
+rec 7229 1 0 ModifierContext
+use 7229 1 payload ModifierContext
+fn 7238 1 7244 2 a
+rec 7238 1 0 ModifierContext
+use 7238 1 isCustomEvent ModifierContext
+fn 7246 1 7259 2 aa
+rec 7246 1 1 DOMBinderCallbacks
+fn 7247 10 7258 4 -
+use 7247 10 onOpenModal DOMBinderCallbacks
+lit 7247 10 0 OpenModalOptions
+fn 7281 1 7342 2 aabaaa
+rec 7281 1 4 HelperRegistry
+rec 7281 1 5 DOMBinderCallbacks
+lit 7281 1 0 HandlerResult
+lit 7281 1 2 HandlerResult
+fn 7358 1 7368 2 aaaa
+use 7358 1 funcs HandlerEntry
+lit 7358 1 0 HandlerEntry
+fn 7370 1 7448 2 aa
+rec 7370 1 0 HelperRegistry
+rec 7370 1 1 DOMBinderCallbacks
+lit 7370 1 0 DOMBinder
+fn 7401 47 7438 6 a
+use 7401 47 handlerFunc HandlerResult
+use 7401 47 eventName HandlerResult
+use 7401 47 listenerOptions HandlerResult
+fn 7424 24 7434 8 a
+rec 7424 24 0 HandlerEntry
+fn 7483 1 7499 2 a
+rec 7483 1 0 ContainerBinding
+fn 7485 10 7498 4 a
+use 7485 10 onRemoteRender SyncPartialCallbacks
+fn 7501 1 7528 2 a
+rec 7501 1 0 ContainerBinding
+fn 7530 1 7582 2 a
+rec 7530 1 0 SyncPartialCallbacks
+lit 7530 1 1 SyncPartialManager
+fn 7560 26 7579 8 a
+lit 7560 26 0 ContainerBinding
+fn 7596 1 7661 2 a
+rec 7596 1 0 NetworkStatusDependencies
+lit 7596 1 0 NetworkStatus
+fn 7623 24 7630 4 -
+use 7623 24 emit HookManager
+lit 7623 24 0 NetworkPayload
+fn 7631 25 7638 4 -
+use 7631 25 emit HookManager
+lit 7631 25 0 NetworkPayload
+fn 7675 1 7709 2 -
+lit 7675 1 0 A11yAnnouncer
+fn 7742 1 7748 2 a
+rec 7742 1 0 TrackedForm
+use 7742 1 form TrackedForm
+fn 7766 1 7774 2 a
+rec 7766 1 0 TrackedForm
+use 7766 1 pendingElements TrackedForm
+use 7766 1 form TrackedForm
+fn 7792 1 7797 2 aa
+rec 7792 1 0 TrackedForm
+use 7792 1 form TrackedForm
+use 7792 1 initialSnapshot TrackedForm
+fn 7855 1 7876 2 aaa
+rec 7855 1 2 HookManager
+use 7855 1 snapshotPending TrackedForm
+use 7855 1 isDirty TrackedForm
+use 7855 1 initialSnapshot TrackedForm
+use 7855 1 emit HookManager
+lit 7855 1 0 FormStatePayload
+lit 7855 1 1 FormStatePayload
+fn 7878 1 7889 2 aa
+rec 7878 1 1 HookManager
+fn 7891 1 7899 2 aa
+rec 7891 1 1 HookManager
+use 7891 1 form TrackedForm
+use 7891 1 isDirty TrackedForm
+fn 7917 1 7919 2 aa
+rec 7917 1 0 TrackedForm
+use 7917 1 form TrackedForm
+fn 7921 1 7928 2 aa
+rec 7921 1 0 TrackedForm
+use 7921 1 initialSnapshot TrackedForm
+use 7921 1 snapshotPending TrackedForm
+fn 7930 1 7939 2 aaaa
+rec 7930 1 0 TrackedForm
+use 7930 1 form TrackedForm
+use 7930 1 pendingElements TrackedForm
+fn 7941 1 7949 2 aa
+rec 7941 1 0 TrackedForm
+use 7941 1 form TrackedForm
+use 7941 1 pendingElements TrackedForm
+fn 7951 1 7970 2 aa
+use 7951 1 snapshotPending TrackedForm
+use 7951 1 initialSnapshot TrackedForm
+lit 7951 1 0 TrackedForm
+fn 8004 1 8025 2 aa
+rec 8004 1 1 HookManager
+fn 8049 1 8120 2 a
+rec 8049 1 0 FormStateManagerDependencies
+use 8049 1 confirmFn FormStateManagerDependencies
+lit 8049 1 0 FormStateManager
+fn 8066 5 8081 6 a
+use 8066 5 initialSnapshot TrackedForm
+use 8066 5 snapshotPending TrackedForm
+use 8066 5 isDirty TrackedForm
+use 8066 5 emit HookManager
+lit 8066 5 0 FormStatePayload
+fn 8083 5 8092 6 -
+use 8083 5 form TrackedForm
+use 8083 5 isDirty TrackedForm
+fn 8171 1 8177 2 a
+rec 8171 1 0 FetchClientOptions
+use 8171 1 onHeadersReceived FetchClientOptions
+use 8171 1 onProgress FetchClientOptions
+lit 8171 1 0 FetchClientOptions
+fn 8179 1 8235 2 a
+use 8179 1 http FetchClientDependencies
+lit 8179 1 0 FetchClientDependencies
+lit 8179 1 1 FetchClient
+fn 8183 5 8216 6 aa
+use 8183 5 onHeadersReceived FetchClientOptions
+use 8183 5 onProgress FetchClientOptions
+lit 8183 5 0 FetchClientOptions
+fn 8357 1 8366 2 aaaa
+rec 8357 1 0 NavigationDeps
+use 8357 1 errorDisplay NavigationDeps
+use 8357 1 a11yAnnouncer NavigationDeps
+use 8357 1 hookManager NavigationDeps
+use 8357 1 windowOps NavigationDeps
+fn 8368 1 8411 2 aa
+rec 8368 1 0 NavigationDeps
+use 8368 1 fetchClient NavigationDeps
+fn 8375 26 8382 8 aa
+use 8375 26 loader NavigationDeps
+use 8375 26 runtimeVersionGate NavigationDeps
+use 8375 26 fetchClient NavigationDeps
+fn 8383 19 8387 8 aa
+use 8383 19 loader NavigationDeps
+fn 8435 1 8445 2 aa
+rec 8435 1 0 NavigationDeps
+use 8435 1 hookManager NavigationDeps
+use 8435 1 windowOps NavigationDeps
+fn 8465 1 8482 2 aaa
+rec 8465 1 0 NavigationDeps
+rec 8465 1 1 NavigationContext
+use 8465 1 startTime NavigationContext
+use 8465 1 a11yAnnouncer NavigationDeps
+use 8465 1 hookManager NavigationDeps
+use 8465 1 targetUrl NavigationContext
+use 8465 1 previousUrl NavigationContext
+use 8465 1 formStateManager NavigationDeps
+fn 8484 1 8492 2 aaa
+rec 8484 1 0 NavigationDeps
+fn 8494 1 8499 2 ba
+fn 8501 1 8509 2 aaa
+rec 8501 1 0 NavigationDeps
+rec 8501 1 1 NavigationContext
+use 8501 1 targetUrl NavigationContext
+use 8501 1 hookManager NavigationDeps
+use 8501 1 previousUrl NavigationContext
+use 8501 1 startTime NavigationContext
+use 8501 1 a11yAnnouncer NavigationDeps
+fn 8511 1 8518 2 aaa
+rec 8511 1 0 NavigationContext
+use 8511 1 targetUrl NavigationContext
+use 8511 1 isPopNavigation NavigationContext
+lit 8511 1 0 PageLoadScrollOptions
+fn 8520 1 8571 2 aaaaa
+rec 8520 1 0 NavigationState
+rec 8520 1 1 NavigationDeps
+use 8520 1 navigating NavigationState
+use 8520 1 navigationId NavigationState
+use 8520 1 globalConfig NavigationState
+use 8520 1 previousUrl NavigationContext
+use 8520 1 renderedPathname NavigationState
+lit 8520 1 0 NavigationContext
+fn 8593 1 8623 2 aaaa
+rec 8593 1 0 NavigationState
+rec 8593 1 1 NavigationDeps
+rec 8593 1 2 NavigationContext
+rec 8593 1 3 PageFragment
+use 8593 1 fromOtherRuntime PageFragment
+use 8593 1 responseUrl PageFragment
+use 8593 1 renderedPathname NavigationState
+use 8593 1 html PageFragment
+fn 8625 1 8644 2 ab
+fn 8646 1 8666 2 aaaaaa
+rec 8646 1 0 NavigationState
+rec 8646 1 1 NavigationDeps
+use 8646 1 renderedPathname NavigationState
+use 8646 1 navigating NavigationState
+use 8646 1 navigationId NavigationState
+use 8646 1 loader NavigationDeps
+fn 8668 1 8722 2 a
+rec 8668 1 0 RouterDependencies
+use 8668 1 windowOps RouterDependencies
+use 8668 1 domOps RouterDependencies
+use 8668 1 restorePartialHistory RouterDependencies
+use 8668 1 fetchClient RouterDependencies
+use 8668 1 loader RouterDependencies
+use 8668 1 errorDisplay RouterDependencies
+use 8668 1 onPageLoad RouterDependencies
+use 8668 1 hookManager RouterDependencies
+use 8668 1 formStateManager RouterDependencies
+use 8668 1 a11yAnnouncer RouterDependencies
+use 8668 1 runtimeVersionGate RouterDependencies
+lit 8668 1 0 NavigationState
+lit 8668 1 1 RouterConfig
+lit 8668 1 2 NavigationDeps
+lit 8668 1 3 Router
+fn 8716 19 8716 41 -
+use 8716 19 navigating NavigationState
+fn 8789 1 8800 2 aa
+rec 8789 1 0 PatchTarget
+use 8789 1 patchAttributes PatchTarget
+use 8789 1 patchLocation PatchTarget
+fn 8802 1 8835 2 a
+rec 8802 1 0 ApplyPatchContext
+fn 8853 1 8867 2 a
+rec 8853 1 0 RemoteRenderOptions
+use 8853 1 targets RemoteRenderOptions
+use 8853 1 querySelector RemoteRenderOptions
+use 8853 1 patchLocation RemoteRenderOptions
+use 8853 1 patchMethod RemoteRenderOptions
+use 8853 1 patchAttributes RemoteRenderOptions
+use 8853 1 childrenOnly RemoteRenderOptions
+use 8853 1 preservePartialScopes RemoteRenderOptions
+use 8853 1 ownedAttributes RemoteRenderOptions
+lit 8853 1 0 PatchTarget
+fn 8869 1 8908 2 aaaa
+rec 8869 1 1 RemoteRenderOptions
+rec 8869 1 2 FetchContext
+use 8869 1 formData RemoteRenderOptions
+use 8869 1 http FetchContext
+use 8869 1 runtimeVersionGate FetchContext
+use 8869 1 windowOps FetchContext
+use 8869 1 linkHeaderParser FetchContext
+fn 8930 1 8960 2 aaaa
+rec 8930 1 2 RemoteRenderOptions
+rec 8930 1 3 ApplyRenderTargetsDeps
+use 8930 1 patchLocation PatchTarget
+use 8930 1 querySelector PatchTarget
+use 8930 1 onDOMUpdated ApplyRenderTargetsDeps
+use 8930 1 domOps ApplyRenderTargetsDeps
+use 8930 1 hookManager ApplyRenderTargetsDeps
+use 8930 1 src RemoteRenderOptions
+lit 8930 1 0 ApplyPatchContext
+fn 8962 1 8970 2 a
+rec 8962 1 0 RemoteRenderOptions
+use 8962 1 targets RemoteRenderOptions
+fn 8972 1 8992 2 aaa
+rec 8972 1 0 RemoteRenderOptions
+use 8972 1 src RemoteRenderOptions
+use 8972 1 args RemoteRenderOptions
+fn 8994 1 9000 2 aa
+rec 8994 1 0 RemoteRenderOptions
+use 8994 1 formData RemoteRenderOptions
+use 8994 1 src RemoteRenderOptions
+use 8994 1 args RemoteRenderOptions
+fn 9002 1 9011 2 aaa
+rec 9002 1 0 RemoteRenderOptions
+use 9002 1 targets RemoteRenderOptions
+fn 9013 1 9028 2 aaa
+lit 9013 1 0 TargetClaim
+fn 9015 36 9015 98 a
+rec 9015 36 0 PatchTarget
+use 9015 36 patchLocation PatchTarget
+fn 9030 1 9038 2 aaa
+rec 9030 1 1 TargetClaim
+use 9030 1 elements TargetClaim
+use 9030 1 controller TargetClaim
+use 9030 1 key TargetClaim
+use 9030 1 shownBefore TargetClaim
+fn 9044 1 9074 2 aaaaa
+rec 9044 1 0 FetchAndPatchContext
+rec 9044 1 1 RemoteRenderOptions
+use 9044 1 fetchCtx FetchAndPatchContext
+use 9044 1 domOps FetchAndPatchContext
+use 9044 1 spriteSheetManager FetchAndPatchContext
+use 9044 1 moduleLoader FetchAndPatchContext
+use 9044 1 renderTargetDeps FetchAndPatchContext
+fn 9076 1 9155 2 a
+rec 9076 1 0 RemoteRendererDependencies
+use 9076 1 domOps RemoteRendererDependencies
+use 9076 1 windowOps RemoteRendererDependencies
+use 9076 1 http RemoteRendererDependencies
+use 9076 1 runtimeVersionGate RemoteRendererDependencies
+lit 9076 1 0 FetchContext
+lit 9076 1 1 ApplyRenderTargetsDeps
+lit 9076 1 2 FetchAndPatchContext
+lit 9076 1 3 RemoteRenderer
+fn 9101 3 9120 4 a
+rec 9101 3 0 RemoteRenderOptions
+use 9101 3 src RemoteRenderOptions
+use 9101 3 args RemoteRenderOptions
+use 9101 3 history RemoteRenderOptions
+use 9101 3 controller TargetClaim
+fn 9157 1 9215 2 a
+lit 9157 1 0 ModalManagerDependencies
+lit 9157 1 1 ModalManager
+fn 9160 5 9213 6 a
+rec 9160 5 0 ModalRequestOptions
+fn 9222 3 9259 4 aaa
+rec 9222 3 0 ActiveViewTransition
+fn 9266 3 9270 4 -
+use 9266 3 finished ActiveViewTransition
+fn 9294 1 9300 2 aa
+rec 9294 1 0 ActiveViewTransition
+fn 9302 1 9314 2 a
+lit 9302 1 0 CapturedClick
+fn 9316 1 9336 2 aaa
+rec 9316 1 2 CapturedClick
+use 9316 1 clientX CapturedClick
+use 9316 1 clientY CapturedClick
+fn 9338 1 9348 2 aa
+rec 9338 1 1 CapturedClick
+fn 9350 1 9360 2 aa
+rec 9350 1 1 CapturedClick
+use 9350 1 clientX CapturedClick
+use 9350 1 clientY CapturedClick
+fn 9362 1 9364 2 aa
+rec 9362 1 1 CapturedClick
+use 9362 1 clientX CapturedClick
+use 9362 1 clientY CapturedClick
+fn 9441 1 9446 2 aa
+rec 9441 1 0 FrameworkServices
+use 9441 1 callsBeforeInit FrameworkServices
+fn 9448 1 9453 2 a
+rec 9448 1 0 FrameworkServices
+use 9448 1 callsBeforeInit FrameworkServices
+fn 9455 1 9461 2 aaa
+rec 9455 1 0 FrameworkServices
+rec 9455 1 1 PPFrameworkInstance
+fn 9457 30 9459 6 -
+use 9457 30 remoteRender PPFrameworkInstance
+fn 9463 1 9469 2 aaaa
+rec 9463 1 0 FrameworkServices
+rec 9463 1 1 PPFrameworkInstance
+fn 9465 30 9465 82 -
+use 9465 30 patchPartial PPFrameworkInstance
+fn 9518 1 9544 2 aaaaa
+rec 9518 1 0 DOMUpdateDeps
+use 9518 1 bindDOM DOMUpdateDeps
+use 9518 1 moduleLoader DOMUpdateDeps
+fn 9558 1 9595 2 aaaa
+rec 9558 1 0 PageLoadDeps
+use 9558 1 spriteSheetManager PageLoadDeps
+use 9558 1 bindDOM PageLoadDeps
+use 9558 1 moduleLoader PageLoadDeps
+lit 9558 1 0 DOMUpdateDeps
+fn 9597 1 9618 2 aan
+fn 9632 1 9634 2 a
+rec 9632 1 0 PageLoadDeps
+use 9632 1 viewTransitionsOff PageLoadDeps
+fn 9640 1 9709 2 aaa
+rec 9640 1 0 FrameworkServices
+rec 9640 1 1 PPFrameworkOptions
+rec 9640 1 2 PPFrameworkInstance
+use 9640 1 globalConfig FrameworkServices
+use 9640 1 loader FrameworkServices
+use 9640 1 loaderColour PPFrameworkOptions
+use 9640 1 errorDisplay FrameworkServices
+use 9640 1 networkStatus FrameworkServices
+use 9640 1 hookManager FrameworkServices
+use 9640 1 a11yAnnouncer FrameworkServices
+use 9640 1 formStateManager FrameworkServices
+use 9640 1 fetchClient FrameworkServices
+use 9640 1 moduleLoader FrameworkServices
+use 9640 1 spriteSheetManager FrameworkServices
+use 9640 1 linkHeaderParser FrameworkServices
+use 9640 1 remoteRenderer FrameworkServices
+use 9640 1 router FrameworkServices
+use 9640 1 beforeNavigate PPFrameworkOptions
+use 9640 1 afterNavigate PPFrameworkOptions
+use 9640 1 domBinder FrameworkServices
+use 9640 1 helperRegistry FrameworkServices
+use 9640 1 syncPartialManager FrameworkServices
+lit 9640 1 4 PageLoadDeps
+fn 9688 17 9692 6 aaa
+use 9688 17 navigateTo PPFrameworkInstance
+fn 9711 1 9739 2 a
+rec 9711 1 0 FrameworkServices
+use 9711 1 spriteSheetManager FrameworkServices
+use 9711 1 moduleLoader FrameworkServices
+use 9711 1 domBinder FrameworkServices
+use 9711 1 syncPartialManager FrameworkServices
+use 9711 1 formStateManager FrameworkServices
+use 9711 1 hookManager FrameworkServices
+fn 9741 1 9766 2 -
+lit 9741 1 0 FrameworkServices
+lit 9741 1 2 PPFrameworkOptions
+fn 9768 1 9873 2 a
+rec 9768 1 0 FrameworkServices
+use 9768 1 hookManager FrameworkServices
+use 9768 1 helperRegistry FrameworkServices
+lit 9768 1 0 PPFrameworkInstance
+fn 9770 5 9772 6 -
+use 9770 5 moduleLoader FrameworkServices
+fn 9773 5 9775 6 -
+use 9773 5 router FrameworkServices
+fn 9776 5 9776 30 b
+fn 9781 5 9783 6 -
+use 9781 5 fetchClient FrameworkServices
+fn 9785 5 9787 6 -
+use 9785 5 globalConfig FrameworkServices
+fn 9788 5 9794 6 a
+rec 9788 5 0 PPFrameworkOptions
+use 9788 5 globalConfig FrameworkServices
+use 9788 5 router FrameworkServices
+use 9788 5 beforeNavigate PPFrameworkOptions
+use 9788 5 afterNavigate PPFrameworkOptions
+fn 9798 5 9800 6 -
+use 9798 5 networkStatus FrameworkServices
+fn 9802 5 9806 6 a
+lit 9802 5 0 PPFrameworkOptions
+fn 9807 5 9813 6 aaa
+use 9807 5 router FrameworkServices
+fn 9814 5 9819 6 a
+use 9814 5 remoteRenderer FrameworkServices
+fn 9827 5 9834 6 a
+use 9827 5 loader FrameworkServices
+fn 9835 5 9844 6 b
+use 9835 5 loader FrameworkServices
+fn 9845 5 9847 6 n
+use 9845 5 loader FrameworkServices
+fn 9848 5 9850 6 a
+use 9848 5 errorDisplay FrameworkServices
+fn 9851 5 9853 6 a
+use 9851 5 moduleLoader FrameworkServices
+fn 9854 5 9860 6 aa
+use 9854 5 remoteRenderer FrameworkServices
+fn 9861 5 9863 6 a
+use 9861 5 modalManager FrameworkServices
+fn 9867 5 9870 6 aaaa
+use 9867 5 helperRegistry FrameworkServices
+fn 9880 1 9895 2 aa
+rec 9880 1 0 FrameworkServices
+use 9880 1 moduleConfigCache FrameworkServices
+field __pikoCaptchaRefreshTimeout n
+field _debounce n
+field _timeout n
+field attempts n
+field avgDuration n
+field baseDelay n
+field button n
+field capacity n
+field clientX n
+field clientY n
+field count n
+field debounce n
+field delay n
+field displayMs n
+field displayPercent n
+field dropped n
+field duration n
+field fadeMs n
+field holdMilliseconds n
+field holds n
+field interval n
+field loadTime n
+field markerDropped n
+field marker_dropped n
+field max n
+field maxAttempts n
+field maxDelay n
+field maxDuration n
+field maxLength n
+field maxReconnects n
+field maxRetries n
+field min n
+field minDuration n
+field minLength n
+field moduleLoadWaitMs n
+field navigation n
+field navigationId n
+field priority n
+field reconnectCount n
+field reconnectDelay n
+field restoreScrollY n
+field retry n
+field screenX n
+field screenY n
+field scrollY n
+field sequence n
+field start n
+field startTime n
+field status n
+field statusCode n
+field timeout n
+field timestamp n
+field totalDuration n
+field trickleTickMs n
+field unkeyedFromIndex n
+type ActiveRuntime version:v moduleURL:v
+type RuntimeConflictError name:v message:v stack:v cause:v
+type RuntimeClaimDependencies win:v reload:v claimReload:v
+type RuntimeVersionGate ownVersion:v observe:v isStale:v claimReload:v
+type RuntimeVersionGateOptions ownVersion:v reloadStore:v now:v
+type MorphOptions getNodeKey:v onBeforeNodeAdded:v onNodeAdded:v onBeforeElUpdated:v onElUpdated:v onBeforeElChildrenUpdated:v onBeforeNodeDiscarded:v onNodeDiscarded:v initialState:v childrenOnly:v preservePartialScopes:v ownedAttributes:v _parentScopesToInherit:v
+type FormAssociatedConstructor formAssociated:v
+type SelfAddedAttributeHost hasSelfAddedAttribute:v
+type MorphAttrsContext preservedAttrs:v ownedAttrs:v isOwnedMode:v partialScopeHandled:v
+type ChildMatchState fromNodesByKey:v unkeyedFromNodes:v unkeyedFromIndex:n skippedUnkeyed:v toKeys:v remainingUnkeyedToByName:v
+type PKLifecycleCallbacks onConnected:v onDisconnected:v onBeforeRender:v onAfterRender:v onUpdated:v
+type LifecycleCallbackLists onConnected:v onDisconnected:v onBeforeRender:v onAfterRender:v onUpdated:v
+type LifecycleState callbacks:@LifecycleCallbackLists connectedOnce:v disconnecting:v cleanups:v ended:v
+type PageLifecycleEntry scope:v state:@LifecycleState
+type PageLifecycleHandle add:v addCleanup:v
+type DiagnosticReport kind:v name:v source:v context:v
+type PartialReloadOptions data:v mode:v ownedAttrs:v preserveAttrs:v
+type PartialHandle element:v reload:v reloadWithOptions:v
+type RouteInfo path:v query:v hash:v href:v origin:v getParam:v hasParam:v getParams:v
+type NavigationGuard beforeNavigate:v afterNavigate:v
+type FormDataHandle toObject:v toFormData:v toJSON:v get:v has:v getAll:v
+type ValidationRule required:v minLength:v maxLength:v min:v max:v pattern:v format:v custom:v message:v
+type ValidationResult isValid:v errors:v focus:v getErrors:v hasError:v
+type LoadingOptions className:v text:v disabled:v minDuration:v onStart:v onEnd:v
+type RetryOptions attempts:v backoff:v delay:v maxDelay:v onRetry:v shouldRetry:v
+type RetryResult data:v attempts:n
+type DispatchOptions bubbles:v composed:v
+type DOMOperations createElement:v createTextNode:v createComment:v createDocumentFragment:v querySelector:v querySelectorAll:v getElementById:v getHead:v getActiveElement:v parseHTML:v
+type WindowOperations getLocation:v getLocationOrigin:v getLocationHref:v setLocationHref:v locationReload:v historyPushState:v historyReplaceState:v historyBack:v getHistoryState:v addEventListener:v removeEventListener:v getScrollY:v scrollTo:v setScrollRestoration:v getScrollRestoration:v
+type HTTPOperations fetch:v
+type BrowserAPIs dom:@DOMOperations window:@WindowOperations http:@HTTPOperations
+type RemoteHistoryTarget src:v by:v querySelector:v patchMethod:v childrenOnly:v
+type PartialHistoryRecord name:v keys:v baseline:v initial:v remote:v
+type PartialHistoryRequest mode:v name:v args:v baseline:v remote:v
+type PartialHistoryWrite mode:v href:v previousHref:v previousState:v previousRecords:[]@PartialHistoryRecord
+type ReloadOptions args:v loading:v optimistic:v onSuccess:v onError:v retry:v debounce:v mode:v ownedAttrs:v preserveAttrs:v history:v
+type ReloadGroupOptions args:v concurrency:v shareArgs:v loading:v onProgress:v mode:v ownedAttrs:v preserveAttrs:v
+type AutoRefreshOptions interval:n when:v onError:v maxRetries:v mode:v ownedAttrs:v preserveAttrs:v
+type CascadeNode name:v children:v
+type CascadeOptions args:v onNodeComplete:v mode:v ownedAttrs:v preserveAttrs:v
+type DebouncedReload trigger:v latest:v
+type SSEOptions url:v onMessage:v onError:v reconnectDelay:v maxReconnects:v eventTypes:v onOpen:v onClose:v
+type SSESubscription unsubscribe:v state:v reconnectCount:n
+type SSEConnectionState eventSource:v reconnectCount:n reconnectTimeout:v stopped:v
+type WhenVisibleOptions threshold:v root:v rootMargin:v once:v
+type AbortableOperation promise:v abort:v signal:v
+type PollingOptions interval:n until:v maxAttempts:v onPoll:v onStop:v
+type MutationWatchOptions childList:v attributes:v characterData:v subtree:v attributeFilter:v
+type DebugContext session:v navigation:v input_id:v operation:v client:v host_mono_ns:v request_id:v trace_id:v span_id:v
+type DebugTracer isEnabled:v recordSpan:v captureContext:v withContext:v mark:v countDOM:v beginDOM:v
+type TraceRuntime active:v
+type TraceConfig partialReloads:v events:v handlers:v sse:v
+type TraceEntry type:v name:v duration:v timestamp:n context:v sequence:v metadata:v
+type TraceMetrics count:n avgDuration:n maxDuration:n minDuration:n
+type TraceMarker name:v sequence:n timestamp:n detail:v context:v
+type TraceSnapshot schema:v entries:[]@TraceEntry dropped:n enabled:v markers:[]@TraceMarker marker_dropped:n sequence:n clock:v
+type TraceInspectionHandle hookVersion:n isEnabled:v enable:v disable:v clear:v snapshot:v recordSpan:v captureContext:v withContext:v mark:v countDOM:v beginDOM:v
+type BoundedLog items:v start:n capacity:n
+type PKTracer enabled:v inspectionHeld:v config:@TraceConfig entries:@BoundedLog dropped:n sequence:n markers:@BoundedLog markerDropped:n currentContext:v contextActive:v dom:v
+type PageContext getFunction:v hasFunction:v getExportedFunctions:v clear:v loadModule:v setExports:v getScopedFunction:v getFunctionsByPartialName:v registerPartialInstance:v getRegisteredPartialNames:v whenModulesLoaded:v
+type PageContextOptions onError:v onModuleLoaded:v moduleLoadWaitMs:v
+type ModuleLoadTracker begin:v finish:v whenSettled:v
+type FrameworkReadyPayload version:v loadTime:n timestamp:n
+type PageViewPayload url:v title:v referrer:v isInitialLoad:v timestamp:n
+type NavigationPayload url:v previousUrl:v timestamp:n
+type NavigationCompletePayload duration:n url:v previousUrl:v timestamp:n
+type NavigationErrorPayload url:v error:v timestamp:n
+type ActionCompletePayload success:v statusCode:n duration:n validationFailed:v action:v method:v elementTag:v timestamp:n
+type ModalPayload modalId:v url:v timestamp:n
+type PartialRenderPayload src:v patchLocation:v timestamp:n
+type FormStatePayload formId:v timestamp:n
+type NetworkPayload timestamp:n
+type ErrorPayload message:v type:v context:v stack:v url:v timestamp:n
+type AnalyticsTrackPayload eventName:v params:v timestamp:n
+type DiagnosticPayload kind:v name:v context:v source:v timestamp:n
+type HookOptions id:v once:v priority:v
+type QueuedHook event:v callback:v options:v
+type HooksAPI on:v once:v off:v clear:v ready:v events:v
+type HookManager api:@HooksAPI emit:v processQueue:v setReady:v
+type RegisteredHook id:v callback:v once:v priority:n
+type PKContext refs:v createRefs:v onConnected:v onDisconnected:v onBeforeRender:v onAfterRender:v onUpdated:v onCleanup:v
+type SSEStreamCallbacks onEvent:v onEventId:v
+type SSECompleteResult completeData:v
+type GuardedSend actionName:v element:v event:v holdMilliseconds:n
+type BusyMark holds:n addedAttribute:v
+type ActionRepeatGuard inFlight:v busyMarks:v
+type LocatedCaptchaToken data:v field:v token:v
+type ActionQueryEncodingError name:v message:v stack:v cause:v
+type QueryEncoding params:v count:n actionName:v
+type HelperCall name:v args:v
+type ActionResponseData status:v message:v error:v code:v errors:v data:v _helpers:v
+type CSRFTokens actionToken:v ephemeralToken:v
+type ExecuteOptions timeout:v signal:v
+type DirectCallOptions timeout:v signal:v suppressHelpers:v onProgress:v retryStream:v
+type DirectCallResponse data:v status:n message:v helpers:v
+type SSEInternalParams actionName:v args:v method:v actionToken:v ephemeralToken:v onProgress:v options:v lastEventId:v onEventId:v onArgumentsPrepared:v
+type SSERetryParams actionName:v args:v method:v actionToken:v ephemeralToken:v onProgress:v retryConfig:v options:v refreshTokens:v
+type RetryConfig attempts:n backoff:v
+type RetryStreamConfig maxReconnects:n backoff:v baseDelay:v maxDelay:v retryableStatuses:v refreshTokensOnReconnect:v onDisconnect:v onReconnect:v onError:v
+type ActionError status:n message:v validationErrors:v data:v _helpers:v
+type ActionDescriptor action:v args:v method:v optimistic:v onSuccess:v onError:v onComplete:v loading:v debounce:v retry:v timeout:v signal:v shouldSuppressHelpers:v onProgress:v retryStream:v
+type ActionBuilder _action:v _args:v _method:v _optimistic:v _onSuccess:v _onError:v _onComplete:v _loading:v _debounce:v _retry:v _timeout:v _signal:v _suppressHelpers:v _onProgress:v _retryStream:v
+type BatchActionResult name:v status:n data:v error:v code:v errors:v
+type BatchActionResponse results:v success:v
+type BatchOptions parallel:v
+type LoaderState phase:v displayPercent:n trickleTimer:v fadeTimer:v
+type LoaderUI show:v hide:v setProgress:v headersReceived:v destroy:v
+type LoaderUIOptions colour:v fadeMs:v container:v trickle:v trickleTickMs:v
+type ErrorDisplay show:v clear:v
+type ErrorDisplayOptions displayMs:v container:v
+type HelperRegistry register:v get:v execute:v has:v
+type SpriteSheetManager merge:v ensureExists:v
+type ModuleLoader loadFromDocument:v loadFromDocumentAsync:v hasLoaded:v getLoadedModules:v
+type LinkHeaderParser parseAndApply:v
+type ActionArg t:v v:v
+type OpenModalOptions selector:v params:v title:v message:v cancelLabel:v confirmLabel:v confirmAction:v element:v
+type NavigateLinkOptions morph:v
+type DOMBinderCallbacks onNavigate:v onOpenModal:v
+type DOMBinder bind:v bindLinks:v bindActions:v
+type HandlerResult eventName:v handlerFunc:v listenerOptions:v
+type ModifierContext payload:v resolvedArgs:[]@ActionArg el:v event:v method:v helperRegistry:@HelperRegistry callbacks:@DOMBinderCallbacks isCustomEvent:v eventName:v awaitedModules:v
+type HandlerEntry eventName:v funcs:v listenerOptions:v
+type SyncPartialCallbacks onRemoteRender:v
+type SyncPartialManager bind:v
+type ContainerBinding containerEl:v partialSrc:v callbacks:@SyncPartialCallbacks debounceTimers:v
+type NetworkStatus isOnline:v on:v destroy:v
+type NetworkStatusDependencies hookManager:@HookManager
+type A11yAnnouncer announce:v announceNavigation:v announceLoading:v announceError:v destroy:v
+type TrackedForm form:v initialSnapshot:v isDirty:v snapshotPending:v pendingElements:v
+type FormStateManager trackForm:v untrackForm:v markFormClean:v hasDirtyForms:v getDirtyFormIds:v confirmNavigation:v scanAndTrackForms:v untrackAll:v destroy:v
+type FormStateManagerDependencies hookManager:@HookManager confirmFn:v
+type FetchClientOptions onProgress:v onHeadersReceived:v
+type FetchClient get:v post:v abort:v getController:v
+type FetchClientDependencies http:v
+type PageLoadScrollOptions restoreScrollY:v hash:v morph:v
+type RouterConfig beforeNavigate:v afterNavigate:v
+type RouterDependencies fetchClient:v loader:v errorDisplay:v onPageLoad:v windowOps:v domOps:v hookManager:v formStateManager:v a11yAnnouncer:v runtimeVersionGate:v restorePartialHistory:v
+type Router navigateTo:v isNavigating:v setConfig:v destroy:v
+type NavigationState navigating:v navigationId:n globalConfig:@RouterConfig renderedPathname:v
+type NavigationDeps fetchClient:v loader:v errorDisplay:v onPageLoad:v windowOps:v domOps:v hookManager:v formStateManager:v a11yAnnouncer:v runtimeVersionGate:v
+type NavigationContext targetUrl:v previousUrl:v startTime:n isPopNavigation:v options:v
+type PageFragment html:v fromOtherRuntime:v responseUrl:v
+type PatchTarget querySelector:v patchLocation:v childrenOnly:v patchMethod:v patchAttributes:v preservePartialScopes:v ownedAttributes:v
+type RemoteRenderOptions src:v args:v formData:v patchMethod:v patchAttributes:v childrenOnly:v targets:v querySelector:v patchLocation:v preservePartialScopes:v ownedAttributes:v history:v
+type RemoteRendererDependencies moduleLoader:v spriteSheetManager:v linkHeaderParser:v onDOMUpdated:v domOps:v windowOps:v http:v hookManager:v runtimeVersionGate:v
+type RemoteRenderer render:v patchPartial:v
+type ApplyPatchContext target:v sourceEl:v patchMethod:v onDOMUpdated:v domOps:v
+type FetchContext linkHeaderParser:v http:v windowOps:v runtimeVersionGate:v
+type ApplyRenderTargetsDeps onDOMUpdated:v domOps:v hookManager:v
+type TargetClaim controller:v elements:v shownBefore:v key:v
+type FetchAndPatchContext fetchCtx:@FetchContext renderTargetDeps:@ApplyRenderTargetsDeps domOps:v spriteSheetManager:v moduleLoader:v
+type ModalManagerDependencies hookManager:v
+type ModalRequestOptions selector:v params:v title:v message:v cancelLabel:v confirmLabel:v confirmAction:v triggerElement:v fallbackEventName:v
+type ModalManager openIfAvailable:v
+type ActiveViewTransition finished:v skipTransition:v
+type CapturedClick clientX:n clientY:n screenX:n screenY:n button:n ctrlKey:v shiftKey:v altKey:v metaKey:v
+type TransitionClickReplay pending:v delivered:v settled:v pressing:v removed:v transition:@ActiveViewTransition doc:v view:v onPointerDown:v onPointerCancel:v onClick:v
+type PPFrameworkOptions loaderColour:v beforeNavigate:v afterNavigate:v
+type PPFrameworkInstance loadedModuleScripts:v navigating:v loaderElement:v currentAbortController:v globalConfig:@PPFrameworkOptions init:v navigateTo:v remoteRender:v dispatchAction:v buildRemoteUrl:v addFragmentQuery:v isSameDomain:v assetSrc:v toggleLoader:v updateProgressBar:v displayError:v createLoaderIndicator:v loadModuleScripts:v patchPartial:v openModalIfAvailable:v executeHelper:v executeServerHelper:v hooks:v emitHook:v registerHelper:v isOnline:v getModuleConfig:v
+type FrameworkServices hookManager:v spriteSheetManager:v moduleLoader:v linkHeaderParser:v modalManager:v helperRegistry:v networkStatus:v a11yAnnouncer:v formStateManager:v loader:v errorDisplay:v fetchClient:v router:v remoteRenderer:v domBinder:v syncPartialManager:v globalConfig:@PPFrameworkOptions moduleConfigCache:v callsBeforeInit:v
+type DOMUpdateDeps bindDOM:v moduleLoader:v
+type PageLoadDeps spriteSheetManager:v bindDOM:v moduleLoader:v viewTransitionsOff:v

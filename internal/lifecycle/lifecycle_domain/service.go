@@ -363,6 +363,9 @@ func (ls *lifecycleService) Start(ctx context.Context) error {
 		l.Internal(ctx, "Subscribed to build notifications")
 	}
 
+	// Style dependencies only tell the file watcher which stylesheets to watch. Without a
+	// watcher (production) there is nothing to register them with, and looking them up asks
+	// a coordinator that has never built for a full project build.
 	if ls.coordinatorService != nil && ls.watcherAdapter != nil && len(entrypoints) > 0 {
 		ls.registerInitialStyleDependencies(ctx, entrypoints)
 	}
@@ -522,6 +525,11 @@ func (ls *lifecycleService) consumesBuildNotifications() bool {
 
 // registerInitialStyleDependencies registers CSS @import dependency watches from the
 // initial build.
+//
+// The lookup waits for the coordinator's first build, which can take seconds on a cold
+// cache. It is only a lookup, so Stop cancels the wait rather than draining it: trySpawn
+// tracks the goroutine in rebuildWG and ends its context when the service stops, so a
+// wait nobody cancelled cannot hold Stop until the build finishes or the drain times out.
 //
 // Takes entrypoints ([]annotator_dto.EntryPoint) which identify the project's entry
 // points.

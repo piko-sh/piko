@@ -1449,6 +1449,21 @@ func TestVdomProps_BuildPropsAST(t *testing.T) {
 		assert.Len(t, obj.Properties, 2)
 	})
 
+	t.Run("component link retains its static destination and handles navigation", func(t *testing.T) {
+		node := &ast_domain.TemplateNode{
+			TagName:    "piko:a",
+			Attributes: []ast_domain.HTMLAttribute{{Name: "href", Value: "/repos"}},
+		}
+		events := newEventBindingCollection(NewRegistryContext())
+		result, err := buildPropsAST(t.Context(), node, events, true, nil, nil)
+		require.NoError(t, err)
+		obj := result.Data.(*js_ast.EObject)
+		require.Len(t, obj.Properties, 2)
+		assert.Equal(t, newStringLiteral("href").Data, obj.Properties[0].Key.Data)
+		assert.Equal(t, newStringLiteral("/repos").Data, obj.Properties[0].ValueOrNil.Data)
+		assert.Equal(t, newStringLiteral("onClick").Data, obj.Properties[1].Key.Data)
+	})
+
 	t.Run("link node with no href gets fallback", func(t *testing.T) {
 		ctx := context.Background()
 		registry := NewRegistryContext()

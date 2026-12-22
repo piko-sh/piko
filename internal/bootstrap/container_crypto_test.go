@@ -332,3 +332,75 @@ func TestRegisterStorageCryptoTransformer_RegistersWhenCryptoConfigured(t *testi
 
 	assert.True(t, storageService.HasTransformer("crypto-service"))
 }
+
+func TestGetCryptoService(t *testing.T) {
+	t.Parallel()
+
+	validKey := base64.StdEncoding.EncodeToString([]byte("01234567890123456789012345678901"))
+
+	testCases := []struct {
+		name             string
+		encryptionKey    string
+		providerType     string
+		wantErrSubstring string
+		wantEnabled      bool
+	}{
+		{name: "no key leaves encryption disabled"},
+		{name: "local key encrypts and decrypts", encryptionKey: validKey, wantEnabled: true},
+		{name: "cloud provider needs options", providerType: "aws_kms", wantErrSubstring: "crypto_provider_aws_kms"},
+		{name: "bad key", encryptionKey: "not base64!", wantErrSubstring: "failed to create local encryption provider"},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := NewContainer()
+			if testCase.encryptionKey != "" {
+				c.serverConfig.Security.EncryptionKey = new(testCase.encryptionKey)
+			}
+			if testCase.providerType != "" {
+				c.serverConfig.Security.CryptoProvider = new(testCase.providerType)
+			}
+			c.serverConfig.Security.DataKeyCacheTTL = new(time.Minute)
+			c.serverConfig.Security.DataKeyCacheMaxSize = new(16)
+			c.cacheOnce.Do(func() {})
+			c.cacheErr = errors.New("cache unavailable")
+
+			service, err := c.GetCryptoService()
+
+			if testCase.wantErrSubstring != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), testCase.wantErrSubstring)
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, service)
+			if !testCase.wantEnabled {
+				_, encryptErr := service.Encrypt(t.Context(), "secret")
+				assert.Error(t, encryptErr)
+				return
+			}
+			ciphertext, err := service.Encrypt(t.Context(), "secret")
+			require.NoError(t, err)
+			assert.NotEqual(t, "secret", ciphertext)
+			plaintext, err := service.Decrypt(t.Context(), ciphertext)
+			require.NoError(t, err)
+			assert.Equal(t, "secret", plaintext)
+			activeKey, err := service.GetActiveKeyID(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, "piko-default-key", activeKey)
+		})
+	}
+}
+
+func TestSetCryptoService_ReplacesTheService(t *testing.T) {
+	t.Parallel()
+
+	c := NewContainer()
+	replacement := crypto_domain.NewDisabledCryptoService()
+
+	c.SetCryptoService(replacement)
+
+	assert.Same(t, replacement, c.cryptoService)
+}

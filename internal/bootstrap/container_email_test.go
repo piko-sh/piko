@@ -20,6 +20,7 @@ package bootstrap
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"testing"
 
@@ -33,6 +34,14 @@ import (
 	"piko.sh/piko/internal/registry/registry_domain"
 	"piko.sh/piko/internal/templater/templater_domain"
 )
+
+func newEmailTestContainer(t *testing.T) *Container {
+	t.Helper()
+	c := newShutdownScopedContainer(t)
+	c.SetEmailTemplateService(&stubEmailTemplateService{})
+	c.registryServiceOverride = &registry_domain.MockRegistryService{}
+	return c
+}
 
 func TestSelectEmailBaseProvider(t *testing.T) {
 	t.Parallel()
@@ -161,7 +170,9 @@ func TestCreateEmailDispatcher(t *testing.T) {
 	}
 }
 
-func TestDefaultEmailProviderSurvivesContainerSetup(t *testing.T) {
+func TestRegisterEmailProviders_KeepsTheBaseProviderAsTheOnlyProvider(t *testing.T) {
+	t.Parallel()
+
 	c := &Container{}
 	name, provider, err := c.selectEmailBaseProvider(t.Context())
 	require.NoError(t, err)
@@ -170,45 +181,34 @@ func TestDefaultEmailProviderSurvivesContainerSetup(t *testing.T) {
 	require.Equal(t, []string{"default"}, service.GetProviders(t.Context()))
 }
 
-func TestNamedEmailProvidersSurviveBootstrap(t *testing.T) {
+func TestGetEmailService_MakesTheChosenProviderTheDefault(t *testing.T) {
+	testCases := []struct {
+		name       string
+		want       []string
+		hasDefault bool
+	}{
+		{name: "a single named provider", want: []string{"outbox"}},
+		{name: "a named default beside a provider called default", want: []string{"default", "outbox"}, hasDefault: true},
+	}
 
-	type templates struct {
-		templater_domain.EmailTemplateService
-	}
-	for _, hasDefault := range []bool{false, true} {
-		c := NewContainer()
-		c.registryServiceOverride = &registry_domain.MockRegistryService{}
-		c.SetEmailTemplateService(templates{})
-		c.AddEmailProvider("outbox", email_mock.NewMockEmailProvider())
-		want := []string{"outbox"}
-		if hasDefault {
-			c.AddEmailProvider("default", email_mock.NewMockEmailProvider())
-			c.SetEmailDefaultProvider("outbox")
-			want = []string{"default", "outbox"}
-		}
-		s, err := c.GetEmailService()
-		require.NoError(t, err)
-		assert.Equal(t, want, s.GetProviders(t.Context()))
-		for _, provider := range s.ListProviders(t.Context()) {
-			assert.Equal(t, provider.Name == "outbox", provider.IsDefault)
-		}
-	}
-}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			c := newEmailTestContainer(t)
+			c.AddEmailProvider("outbox", email_mock.NewMockEmailProvider())
+			if testCase.hasDefault {
+				c.AddEmailProvider("default", email_mock.NewMockEmailProvider())
+				c.SetEmailDefaultProvider("outbox")
+			}
 
-func TestEmailBootstrapStartsConfiguredDispatcherOnce(t *testing.T) {
-	type templates struct {
-		templater_domain.EmailTemplateService
+			service, err := c.GetEmailService()
+
+			require.NoError(t, err)
+			assert.Equal(t, testCase.want, service.GetProviders(t.Context()))
+			for _, provider := range service.ListProviders(t.Context()) {
+				assert.Equal(t, provider.Name == "outbox", provider.IsDefault)
+			}
+		})
 	}
-	c := NewContainer()
-	c.registryServiceOverride = &registry_domain.MockRegistryService{}
-	c.SetEmailTemplateService(templates{})
-	c.AddEmailProvider("outbox", email_mock.NewMockEmailProvider())
-	c.SetEmailDispatcherConfig(nil)
-	s, err := c.GetEmailService()
-	require.NoError(t, err)
-	require.NotNil(t, c.emailDispatcher)
-	defer func() { assert.NoError(t, c.emailDispatcher.Stop(t.Context())) }()
-	require.NoError(t, s.FlushDispatcher(t.Context()))
 }
 
 func TestEmailBootstrapRequiresADefaultAmongSeveralProviders(t *testing.T) {
@@ -227,29 +227,102 @@ func TestEmailBootstrapRequiresADefaultAmongSeveralProviders(t *testing.T) {
 	assert.Contains(t, err.Error(), "archive, outbox")
 }
 
-func TestSetEmailDeadLetterAdapterIsUsedByTheDispatcher(t *testing.T) {
-	t.Parallel()
+func TestGetEmailService_RequiresTemplateService(t *testing.T) {
+	c := newShutdownScopedContainer(t)
 
-	dlq := deadletter_adapters.NewMemoryDeadLetterQueue[*email_dto.DeadLetterEntry]()
-	c := NewContainer()
-	c.SetEmailDeadLetterAdapter(dlq)
-	c.SetEmailDispatcherConfig(nil)
+	service, err := c.GetEmailService()
 
-	assert.Same(t, dlq, c.emailDeadLetterAdapter)
+	require.ErrorContains(t, err, "email template service is not initialised")
+	assert.Nil(t, service)
+}
+
+func TestGetEmailService_UsesStdoutProviderByDefault(t *testing.T) {
+	c := newEmailTestContainer(t)
+
+	service, err := c.GetEmailService()
+
+	require.NoError(t, err)
+	require.NotNil(t, service)
+	assert.NotNil(t, c.GetEmailTemplateService())
+	assert.Nil(t, c.GetEmailDispatcher())
+}
+
+func TestGetEmailService_RegistersEveryProviderAndDispatcher(t *testing.T) {
+	c := newEmailTestContainer(t)
+	c.AddEmailProvider("primary", email_mock.NewMockEmailProvider())
+	c.AddEmailProvider("secondary", email_mock.NewMockEmailProvider())
+	c.SetEmailDefaultProvider("primary")
+	c.SetEmailDispatcherConfig(new(email_dto.DefaultDispatcherConfig()))
+
+	service, err := c.GetEmailService()
+
+	require.NoError(t, err)
+	require.NotNil(t, service)
+	assert.True(t, service.HasProvider("primary"))
+	assert.True(t, service.HasProvider("secondary"))
+	require.NotNil(t, c.GetEmailDispatcher())
+	assert.NoError(t, service.FlushDispatcher(t.Context()), "the dispatcher is registered with the service")
+	assert.ErrorContains(t, c.GetEmailDispatcher().Start(t.Context()), "already running",
+		"the dispatcher is started before GetEmailService returns")
+}
+
+func TestGetEmailService_FailsForUnknownDefaultProvider(t *testing.T) {
+	c := newEmailTestContainer(t)
+	c.AddEmailProvider("primary", email_mock.NewMockEmailProvider())
+	c.SetEmailDefaultProvider("missing")
+
+	service, err := c.GetEmailService()
+
+	require.ErrorContains(t, err, `email default provider "missing" not registered`)
+	assert.Nil(t, service)
+}
+
+func TestGetEmailService_FailsWhenRegistryUnavailable(t *testing.T) {
+	c := newEmailTestContainer(t)
+	registryErr := errors.New("registry unavailable")
+	c.registryOnce.Do(func() {})
+	c.registryErr = registryErr
+
+	service, err := c.GetEmailService()
+
+	require.ErrorIs(t, err, registryErr)
+	assert.Nil(t, service)
+}
+
+func TestGetEmailService_FailsForNilAdditionalProvider(t *testing.T) {
+	c := newEmailTestContainer(t)
+	c.emailProviders = map[string]email_domain.EmailProviderPort{
+		"primary": email_mock.NewMockEmailProvider(),
+		"broken":  nil,
+	}
+	c.SetEmailDefaultProvider("primary")
+
+	service, err := c.GetEmailService()
+
+	require.ErrorContains(t, err, "registering additional email providers")
+	assert.Nil(t, service)
+}
+
+func TestSetEmailDeadLetterAdapter_FeedsDispatcher(t *testing.T) {
+	c := newShutdownScopedContainer(t)
+	deadLetters := deadletter_adapters.NewMemoryDeadLetterQueue[*email_dto.DeadLetterEntry]()
+
+	c.SetEmailDeadLetterAdapter(deadLetters)
+	c.hasEmailDispatcher = true
+
+	assert.Same(t, deadLetters, c.emailDeadLetterAdapter)
 	assert.NotNil(t, c.createEmailDispatcher(email_mock.NewMockEmailProvider()))
 }
 
-func TestRegisterEmailProvidersRejectsAnUnregisteredDefault(t *testing.T) {
-	t.Parallel()
+func TestGetEmailService_UsesProviderNamedDefault(t *testing.T) {
+	c := newEmailTestContainer(t)
+	c.AddEmailProvider(email_dto.EmailNameDefault, email_mock.NewMockEmailProvider())
+	c.AddEmailProvider("marketing", email_mock.NewMockEmailProvider())
 
-	c := &Container{}
-	name, provider, err := c.selectEmailBaseProvider(t.Context())
+	service, err := c.GetEmailService()
+
 	require.NoError(t, err)
-	service := email_domain.NewServiceWithProviderAndDispatcher(t.Context(), provider, nil, nil, nil)
-	c.emailDefaultProvider = "missing"
-
-	err = c.registerEmailProviders(t.Context(), service, name)
-
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "missing")
+	require.NotNil(t, service)
+	assert.True(t, service.HasProvider(email_dto.EmailNameDefault))
+	assert.True(t, service.HasProvider("marketing"))
 }

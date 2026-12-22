@@ -21,26 +21,6 @@
 // static assets (JavaScript, CSS), supports both built-in framework modules and custom
 // user-provided modules, and generates the HTML needed to load them in the browser.
 //
-// # Usage
-//
-// Initialise the asset store at startup, then retrieve assets by path:
-//
-//	err := daemon_frontend.InitAssetStore(ctx)
-//	if err != nil {
-//	    return err
-//	}
-//
-//	// Register a custom module
-//	daemon_frontend.RegisterCustomModule(ctx, "mymod", js, etag)
-//
-//	// Get best compressed variant based on Accept-Encoding
-//	path := daemon_frontend.DetermineBestAssetPath(
-//	    ctx, basePath, acceptEncoding,
-//	)
-//	asset, found := daemon_frontend.GetAsset(ctx, path)
-//
-// # Thread safety
-//
-// The asset store is initialised once at startup and is read-only thereafter. All read
-// operations are safe for concurrent use.
+// Each container resolves its built-in bundle URLs and integrity values once. The
+// asset store is replaced atomically when custom modules are registered.
 package daemon_frontend

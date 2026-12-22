@@ -1,0 +1,8 @@
+{
+  "go1.27": {
+    "source": "Web-only stripped size and Piko package initialisation measured at eada71cb5 before the native host integration (tests/bench/webonly/baseline.json).",
+    "stripped_bytes": 53334279,
+    "init_piko_bytes": 680888,
+    "init_piko_allocs": 4253
+  }
+}

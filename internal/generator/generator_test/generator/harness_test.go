@@ -48,7 +48,7 @@ import (
 	"piko.sh/piko/internal/component/component_adapters"
 	"piko.sh/piko/internal/component/component_dto"
 	"piko.sh/piko/internal/config"
-	"piko.sh/piko/internal/config/config_domain"
+	"piko.sh/piko/internal/config/website"
 	"piko.sh/piko/internal/coordinator/coordinator_adapters"
 	"piko.sh/piko/internal/coordinator/coordinator_domain"
 	"piko.sh/piko/internal/daemon/daemon_frontend"
@@ -205,7 +205,7 @@ func newGoldenStack(t *testing.T, srcDir string, spec TopLevelTestSpec, policy g
 	projectRoot, err := safedisk.NewNoOpSandbox(absSrcDir, safedisk.ModeReadOnly)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = projectRoot.Close() })
-	websiteConfig, err := config_domain.ResolveWebsiteConfig(t.Context(), spec.WebsiteConfig, projectRoot)
+	websiteConfig, err := website.Resolve(t.Context(), spec.WebsiteConfig, projectRoot)
 	require.NoError(t, err)
 	baseSandbox, err := safedisk.NewNoOpSandbox(absSrcDir, safedisk.ModeReadWrite)
 	require.NoError(t, err)
@@ -323,7 +323,7 @@ func runGoldenCase(t *testing.T, tc testCase, policy generator_dto.EmissionPolic
 
 	for _, script := range staged.Scripts {
 		goldenJSPath := filepath.Join(tc.Path, "golden", script.ID)
-		assertGoldenFile(t, goldenJSPath, script.Code, "Generated JS for %s", script.ID)
+		assertGoldenFile(t, goldenJSPath, []byte(normaliseGoScriptGeneration(string(script.Code))), "Generated JS for %s", script.ID)
 	}
 
 	assertStreamedEmissionMatchesJoin(t, generatorService, entryPoints, staged, allArtefacts, manifest)

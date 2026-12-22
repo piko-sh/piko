@@ -98,6 +98,14 @@ type SecurityHeadersMiddleware struct {
 	// cspStaticBytes is the sum of byte lengths across cspPolicyParts.
 	cspStaticBytes int
 
+	// coepValue is the pre-allocated Cross-Origin-Embedder-Policy header value, or nil
+	// when COEP is disabled.
+	coepValue []string
+
+	// coepPaths limits coepValue to requests whose path starts with one of these
+	// prefixes; empty applies it to every request.
+	coepPaths []string
+
 	// staticHeaderCount tracks how many entries in staticHeaders are populated.
 	staticHeaderCount int
 
@@ -264,6 +272,10 @@ func NewSecurityHeadersMiddleware(config SecurityHeadersValues, forceHTTPS bool,
 		m.staticHeaders[n] = staticHeader{key: "Reporting-Endpoints", value: []string{reportingValues.HeaderValue}}
 		n++
 	}
+	if config.CrossOriginEmbedderPolicy != "" {
+		m.coepValue = []string{config.CrossOriginEmbedderPolicy}
+		m.coepPaths = config.CrossOriginEmbedderPolicyPaths
+	}
 	m.staticHeaders[n] = staticHeader{key: "X-Xss-Protection", value: []string{"0"}}
 	n++
 	m.staticHeaderCount = n
@@ -343,7 +355,30 @@ func (m *SecurityHeadersMiddleware) setSecurityHeadersWithToken(headers http.Hea
 	for i := range m.staticHeaderCount {
 		headers[m.staticHeaders[i].key] = m.staticHeaders[i].value
 	}
+	if m.coepValue != nil && m.coepAppliesTo(r.URL.Path) {
+		headers["Cross-Origin-Embedder-Policy"] = m.coepValue
+	}
 	m.setCSPHeaderWithToken(headers, r, token)
+}
+
+// coepAppliesTo reports whether the Cross-Origin-Embedder-Policy header is sent for
+// the request path. COEP forces every subresource to opt in through CORP or CORS, so
+// it is opt-in per route: with no configured prefixes it applies everywhere, otherwise
+// only to paths under one of the prefixes.
+//
+// Takes path (string) which is the request URL path.
+//
+// Returns bool which is true when the header should be set.
+func (m *SecurityHeadersMiddleware) coepAppliesTo(path string) bool {
+	if len(m.coepPaths) == 0 {
+		return true
+	}
+	for _, prefix := range m.coepPaths {
+		if strings.HasPrefix(path, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // setCSPHeaderWithToken writes the configured CSP header.

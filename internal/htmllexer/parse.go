@@ -20,7 +20,77 @@ package htmllexer
 
 import (
 	"bytes"
+	"fmt"
 )
+
+const (
+	// maxForeignDepth caps how many elements with the root's name may nest inside an <svg>
+	// or <math> block. Past it the lexer stops looking for the closing tag, runs the block
+	// to the end of the source and reports ErrUnterminatedForeignContent.
+	maxForeignDepth = 4096
+)
+
+var (
+	// foreignObjectTagName holds the lowercase name of the SVG element whose content is
+	// HTML.
+	foreignObjectTagName = []byte("foreignobject")
+
+	// annotationXMLTagName holds the lowercase name of the MathML element whose content is
+	// HTML when its encoding attribute names an HTML type.
+	annotationXMLTagName = []byte("annotation-xml")
+
+	// encodingAttributeName holds the name of the attribute that gives the encoding of an
+	// <annotation-xml> element.
+	encodingAttributeName = []byte("encoding")
+
+	// htmlEncodingValues holds the encoding values that make an <annotation-xml> element
+	// an HTML integration point.
+	htmlEncodingValues = [...][]byte{[]byte("text/html"), []byte("application/xhtml+xml")}
+
+	// tagCloseSequence holds the '>' that ends a tag, bogus comment or processing
+	// instruction.
+	tagCloseSequence = []byte{angleBracketClose}
+
+	// cdataCloseSequence holds the "]]>" sequence that ends a CDATA section.
+	cdataCloseSequence = []byte("]]>")
+
+	// commentDashSequence holds the "--" sequence that starts a comment close.
+	commentDashSequence = []byte("--")
+)
+
+// foreignScan holds the state of one scan through an <svg> or <math> block.
+type foreignScan struct {
+	// rootName holds the tag name of the element that opened the block.
+	rootName []byte
+
+	// depth counts the open elements that share the root's name, the root included.
+	depth int
+
+	// foreignObjectDepth counts the open <foreignObject> elements.
+	foreignObjectDepth int
+
+	// annotationDepth counts the open <annotation-xml> elements.
+	annotationDepth int
+
+	// htmlAnnotationLevel holds the annotationDepth at which the outermost open HTML
+	// <annotation-xml> element began, or zero when none is open.
+	htmlAnnotationLevel int
+
+	// tooDeep is true when depth went past maxForeignDepth.
+	tooDeep bool
+}
+
+// foreignTagEnd describes how the markup of a tag inside foreign content ended.
+type foreignTagEnd struct {
+	// closed is true when a '>' ended the tag before the end of the source.
+	closed bool
+
+	// selfClosing is true when the tag ended with "/>".
+	selfClosing bool
+
+	// htmlEncoding is true when the tag has an encoding attribute that names an HTML type.
+	htmlEncoding bool
+}
 
 // identifyTagOpening classifies the markup starting at '<' without consuming any bytes.
 //
@@ -503,44 +573,46 @@ func (l *Lexer) parseUnquotedAttributeValue() {
 // parseForeignContent consumes an entire SVG or Math element including all nested content
 // and the closing tag.
 //
+// The scan follows the HTML rules closely enough to find the right closing tag:
+//   - A '<' starts markup only when an ASCII letter, '/', '!' or '?' follows it, so "1 < 2"
+//     in character data stays text.
+//   - A quote delimits an attribute value only where the value starts. Quotes in character
+//     data and inside unquoted values are ordinary characters.
+//   - Comments, CDATA sections, bogus comments and processing instructions are skipped
+//     whole.
+//   - Elements with the same name as the root nest, and only the matching end tag closes
+//     the block. A self-closing root ends the block at once.
+//   - Inside <foreignObject> or an HTML <annotation-xml>, raw text elements such as
+//     <style> and <script> are skipped to their own end tag.
+//
+// When the source ends before the closing tag, the block runs to the end of the source and
+// Err reports ErrUnterminatedForeignContent. The scan is a single forward pass, so it is
+// linear in the size of the block.
+//
 // Takes tokenType (TokenType) which specifies whether to emit SVGToken or MathToken.
 //
 // Returns TokenType which holds the token type passed as tokenType.
 func (l *Lexer) parseForeignContent(tokenType TokenType) TokenType {
 	blockStart := l.tokenStartOffset
-	closingTagName := l.text
-	var quoteChar byte
+	scan := foreignScan{
+		rootName:            l.text,
+		depth:               1,
+		foreignObjectDepth:  0,
+		annotationDepth:     0,
+		htmlAnnotationLevel: 0,
+		tooDeep:             false,
+	}
 
-	for !l.atEnd() {
-		current := l.source[l.cursor]
+	if rootEnd := l.scanForeignTagMarkup(false); rootEnd.selfClosing {
+		scan.depth = 0
+	}
 
-		if (current == doubleQuote || current == singleQuote) && quoteChar == 0 {
-			quoteChar = current
-			l.advanceOne()
+	for scan.depth > 0 && !l.atEnd() {
+		l.scanForeignNext(&scan)
+	}
 
-			continue
-		}
-
-		if current == quoteChar {
-			quoteChar = 0
-			l.advanceOne()
-
-			continue
-		}
-
-		if quoteChar != 0 {
-			l.advanceOne()
-
-			continue
-		}
-
-		if l.isForeignClosingTag(closingTagName) {
-			l.consumeForeignClosingTag()
-
-			break
-		}
-
-		l.advanceOne()
+	if scan.depth > 0 {
+		l.err = l.unterminatedForeignError(&scan)
 	}
 
 	l.text = l.source[blockStart:l.cursor]
@@ -550,34 +622,348 @@ func (l *Lexer) parseForeignContent(tokenType TokenType) TokenType {
 	return tokenType
 }
 
-// isForeignClosingTag checks whether the cursor is at a closing tag matching the given
-// name (case-insensitive).
+// scanForeignNext advances the cursor to the next '<' inside foreign content and consumes
+// the markup it starts, or the '<' alone when it starts no markup.
 //
-// Takes tagName ([]byte) which specifies the tag name to match against.
-//
-// Returns bool which indicates true when a matching closing tag is found at the cursor.
-func (l *Lexer) isForeignClosingTag(tagName []byte) bool {
-	if l.peek(0) != angleBracketOpen || l.peek(1) != forwardSlash {
-		return false
+// Takes scan (*foreignScan) which holds the nesting state of the block.
+func (l *Lexer) scanForeignNext(scan *foreignScan) {
+	next := bytes.IndexByte(l.source[l.cursor:], angleBracketOpen)
+	if next == -1 {
+		l.advanceToEnd()
+
+		return
 	}
 
-	remaining := l.source[l.cursor+2:]
-	if len(remaining) < len(tagName) {
-		return false
-	}
+	l.advanceCursor(next)
 
-	return bytes.EqualFold(remaining[:len(tagName)], tagName)
+	switch following := l.peek(1); {
+	case isASCIILetter(following):
+		l.scanForeignStartTag(scan)
+	case following == forwardSlash:
+		l.scanForeignEndTag(scan)
+	case following == exclamationMark:
+		l.skipForeignDeclaration()
+	case following == questionMark:
+		l.skipPastSequence(2, tagCloseSequence)
+	default:
+		l.advanceOne()
+	}
 }
 
-// consumeForeignClosingTag advances the cursor past a </tag> closing tag.
-func (l *Lexer) consumeForeignClosingTag() {
-	for !l.atEnd() && l.source[l.cursor] != angleBracketClose {
+// scanForeignStartTag consumes a start tag inside foreign content and updates the
+// nesting state.
+//
+// Takes scan (*foreignScan) which holds the nesting state of the block.
+func (l *Lexer) scanForeignStartTag(scan *foreignScan) {
+	l.advanceOne()
+	nameStart := l.cursor
+	l.scanTagName()
+	name := l.source[nameStart:l.cursor]
+
+	isAnnotation := bytes.EqualFold(name, annotationXMLTagName)
+	tagEnd := l.scanForeignTagMarkup(isAnnotation)
+	if !tagEnd.closed || tagEnd.selfClosing {
+		return
+	}
+
+	switch {
+	case bytes.EqualFold(name, scan.rootName):
+		scan.depth++
+		if scan.depth > maxForeignDepth {
+			scan.tooDeep = true
+			l.advanceToEnd()
+		}
+	case bytes.EqualFold(name, foreignObjectTagName):
+		scan.foreignObjectDepth++
+	case isAnnotation:
+		scan.openAnnotation(tagEnd.htmlEncoding)
+	case scan.insideIntegrationPoint():
+		l.skipIntegrationRawText(name)
+	}
+}
+
+// scanForeignEndTag consumes an end tag inside foreign content and updates the nesting
+// state. A "</" that is not followed by a letter is skipped as a bogus comment.
+//
+// Takes scan (*foreignScan) which holds the nesting state of the block.
+func (l *Lexer) scanForeignEndTag(scan *foreignScan) {
+	if !isASCIILetter(l.peek(2)) {
+		l.skipPastSequence(2, tagCloseSequence)
+
+		return
+	}
+
+	l.advanceCursor(2)
+	nameStart := l.cursor
+	l.scanTagName()
+	name := l.source[nameStart:l.cursor]
+
+	if !l.scanForeignTagMarkup(false).closed {
+		return
+	}
+
+	switch {
+	case bytes.EqualFold(name, scan.rootName):
+		scan.depth--
+	case bytes.EqualFold(name, foreignObjectTagName):
+		scan.foreignObjectDepth = max(scan.foreignObjectDepth-1, 0)
+	case bytes.EqualFold(name, annotationXMLTagName):
+		scan.closeAnnotation()
+	}
+}
+
+// scanForeignTagMarkup consumes the rest of a tag inside foreign content after its name,
+// up to and including the '>' that ends it.
+//
+// Takes wantEncoding (bool) which asks the scan to check for an encoding attribute that
+// names an HTML type.
+//
+// Returns foreignTagEnd which describes how the tag ended.
+func (l *Lexer) scanForeignTagMarkup(wantEncoding bool) foreignTagEnd {
+	var tagEnd foreignTagEnd
+
+	for !l.atEnd() {
+		switch current := l.source[l.cursor]; {
+		case isHTMLWhitespace(current):
+			l.advanceOne()
+		case current == angleBracketClose:
+			l.advanceOne()
+			tagEnd.closed = true
+
+			return tagEnd
+		case current == forwardSlash && l.peek(1) == angleBracketClose:
+			l.advanceCursor(2)
+			tagEnd.closed = true
+			tagEnd.selfClosing = true
+
+			return tagEnd
+		case current == forwardSlash:
+			l.advanceOne()
+		default:
+			name, value := l.scanForeignAttribute()
+			if wantEncoding && isHTMLEncodingAttribute(name, value) {
+				tagEnd.htmlEncoding = true
+			}
+		}
+	}
+
+	return tagEnd
+}
+
+// scanForeignAttribute consumes one attribute of a tag inside foreign content. The cursor
+// must be on the first byte of the attribute name.
+//
+// Returns name ([]byte) which holds the attribute name.
+// Returns value ([]byte) which holds the attribute value without quotes, or nil when the
+// attribute has no value.
+func (l *Lexer) scanForeignAttribute() (name []byte, value []byte) {
+	nameStart := l.cursor
+	l.advanceOne()
+
+	for !l.atEnd() && !isForeignAttributeNameEnd(l.source[l.cursor]) {
 		l.advanceOne()
 	}
 
-	if !l.atEnd() {
+	name = l.source[nameStart:l.cursor]
+
+	l.skipWhitespace()
+
+	if l.atEnd() || l.source[l.cursor] != equalsSign {
+		return name, nil
+	}
+
+	l.advanceOne()
+	l.skipWhitespace()
+
+	return name, l.scanForeignAttributeValue()
+}
+
+// scanForeignAttributeValue consumes an attribute value inside foreign content. A quote
+// opens a quoted value only as the first byte of the value; inside an unquoted value a
+// quote is an ordinary character.
+//
+// Returns []byte which holds the value without quotes. An unterminated quoted value runs
+// to the end of the source.
+func (l *Lexer) scanForeignAttributeValue() []byte {
+	if l.atEnd() {
+		return nil
+	}
+
+	quote := l.source[l.cursor]
+	if quote != doubleQuote && quote != singleQuote {
+		valueStart := l.cursor
+		for !l.atEnd() && !isHTMLWhitespace(l.source[l.cursor]) && l.source[l.cursor] != angleBracketClose {
+			l.advanceOne()
+		}
+
+		return l.source[valueStart:l.cursor]
+	}
+
+	valueStart := l.cursor + 1
+	closing := bytes.IndexByte(l.source[valueStart:], quote)
+	if closing == -1 {
+		l.advanceToEnd()
+
+		return l.source[valueStart:]
+	}
+
+	l.advanceCursor(closing + 2)
+
+	return l.source[valueStart : valueStart+closing]
+}
+
+// skipForeignDeclaration consumes the markup starting with "<!" inside foreign content: a
+// comment, a CDATA section, or a bogus comment that ends at the next '>'.
+func (l *Lexer) skipForeignDeclaration() {
+	switch {
+	case l.isCommentOpening():
+		l.skipForeignComment()
+	case l.isCDATAOpening():
+		l.skipPastSequence(cdataPrefixLength, cdataCloseSequence)
+	default:
+		l.skipPastSequence(2, tagCloseSequence)
+	}
+}
+
+// skipForeignComment consumes a comment inside foreign content. The empty comments
+// "<!-->" and "<!--->" are complete, and "-->" or "--!>" ends any other comment. An
+// unterminated comment runs to the end of the source.
+func (l *Lexer) skipForeignComment() {
+	if l.peek(commentOpenLength) == angleBracketClose {
+		l.advanceCursor(commentOpenLength + 1)
+
+		return
+	}
+
+	if l.peek(commentOpenLength) == hyphenMinus && l.peek(commentOpenLength+1) == angleBracketClose {
+		l.advanceCursor(commentOpenLength + 2)
+
+		return
+	}
+
+	searchFrom := l.cursor + commentOpenLength
+
+	for {
+		found := bytes.Index(l.source[searchFrom:], commentDashSequence)
+		if found == -1 {
+			l.advanceToEnd()
+
+			return
+		}
+
+		closeStart := searchFrom + found + len(commentDashSequence)
+		if closeLength := commentCloseAfterDashes(l.source[closeStart:]); closeLength > 0 {
+			l.advanceCursor(closeStart + closeLength - l.cursor)
+
+			return
+		}
+
+		searchFrom += found + 1
+	}
+}
+
+// skipIntegrationRawText consumes the content of an HTML raw text element that opened
+// inside <foreignObject> or an HTML <annotation-xml>, up to but not including its end
+// tag. Names that are not raw text elements consume nothing.
+//
+// Takes name ([]byte) which holds the name of the element that just opened.
+func (l *Lexer) skipIntegrationRawText(name []byte) {
+	rawKind := tagKindToRawText(classifyTagName(name))
+	if rawKind == rawTextNone || rawKind == rawTextPlaintext {
+		return
+	}
+
+	closingTag := rawTextTagNames[rawKind]
+
+	for !l.atEnd() {
+		next := bytes.IndexByte(l.source[l.cursor:], angleBracketOpen)
+		if next == -1 {
+			l.advanceToEnd()
+
+			return
+		}
+
+		l.advanceCursor(next)
+
+		if l.isClosingTagForRawText(closingTag) {
+			return
+		}
+
 		l.advanceOne()
 	}
+}
+
+// skipPastSequence advances the cursor past the first closer found after the opener at
+// the cursor, or to the end of the source when there is none.
+//
+// Takes openLength (int) which is the byte length of the opener to step over first.
+// Takes closer ([]byte) which is the sequence that ends the construct.
+func (l *Lexer) skipPastSequence(openLength int, closer []byte) {
+	searchFrom := min(l.cursor+openLength, len(l.source))
+
+	found := bytes.Index(l.source[searchFrom:], closer)
+	if found == -1 {
+		l.advanceToEnd()
+
+		return
+	}
+
+	l.advanceCursor(searchFrom + found + len(closer) - l.cursor)
+}
+
+// advanceToEnd moves the cursor to the end of the source.
+func (l *Lexer) advanceToEnd() {
+	l.advanceCursor(len(l.source) - l.cursor)
+}
+
+// unterminatedForeignError builds the error reported when a foreign block has no closing
+// tag before the end of the source.
+//
+// Takes scan (*foreignScan) which holds the final state of the block.
+//
+// Returns error which wraps ErrUnterminatedForeignContent with the tag name and the
+// position where the block starts.
+func (l *Lexer) unterminatedForeignError(scan *foreignScan) error {
+	if scan.tooDeep {
+		return fmt.Errorf("%w: <%s> at line %d, column %d: %w (limit %d)",
+			ErrUnterminatedForeignContent, scan.rootName, l.tokenLine, l.tokenColumn,
+			errForeignContentTooDeep, maxForeignDepth)
+	}
+
+	return fmt.Errorf("%w: <%s> at line %d, column %d has no closing tag",
+		ErrUnterminatedForeignContent, scan.rootName, l.tokenLine, l.tokenColumn)
+}
+
+// openAnnotation records an <annotation-xml> start tag.
+//
+// Takes htmlEncoding (bool) which is true when the element's encoding attribute names an
+// HTML type, which makes it an HTML integration point.
+func (s *foreignScan) openAnnotation(htmlEncoding bool) {
+	s.annotationDepth++
+	if htmlEncoding && s.htmlAnnotationLevel == 0 {
+		s.htmlAnnotationLevel = s.annotationDepth
+	}
+}
+
+// closeAnnotation records an </annotation-xml> end tag.
+func (s *foreignScan) closeAnnotation() {
+	if s.annotationDepth == 0 {
+		return
+	}
+
+	if s.annotationDepth == s.htmlAnnotationLevel {
+		s.htmlAnnotationLevel = 0
+	}
+
+	s.annotationDepth--
+}
+
+// insideIntegrationPoint reports whether the scan is inside an element whose content is
+// HTML rather than foreign content.
+//
+// Returns bool which is true inside <foreignObject> or an HTML <annotation-xml>.
+func (s *foreignScan) insideIntegrationPoint() bool {
+	return s.foreignObjectDepth > 0 || s.htmlAnnotationLevel > 0
 }
 
 // scanTagName advances the cursor past a tag name (ASCII letters, digits, hyphens, and
@@ -717,4 +1103,55 @@ var (
 // Returns bool which indicates true when b is an HTML whitespace character.
 func isHTMLWhitespace(b byte) bool {
 	return htmlWhitespace[b]
+}
+
+// isForeignAttributeNameEnd reports whether b ends an attribute name inside foreign
+// content.
+//
+// Takes b (byte) which specifies the byte to test.
+//
+// Returns bool which is true for whitespace, '/', '>' and '='.
+func isForeignAttributeNameEnd(b byte) bool {
+	return isHTMLWhitespace(b) || b == forwardSlash || b == angleBracketClose || b == equalsSign
+}
+
+// isHTMLEncodingAttribute reports whether an attribute is an encoding attribute whose
+// value names an HTML type.
+//
+// Takes name ([]byte) which holds the attribute name.
+// Takes value ([]byte) which holds the attribute value without quotes.
+//
+// Returns bool which is true when the attribute makes an <annotation-xml> element an HTML
+// integration point.
+func isHTMLEncodingAttribute(name, value []byte) bool {
+	if !bytes.EqualFold(name, encodingAttributeName) {
+		return false
+	}
+
+	for _, encoding := range htmlEncodingValues {
+		if bytes.EqualFold(value, encoding) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// commentCloseAfterDashes returns the number of bytes after a "--" that complete a
+// comment close.
+//
+// Takes rest ([]byte) which holds the bytes that follow the "--".
+//
+// Returns int which is 1 for "-->", 2 for "--!>", or 0 when the dashes do not close the
+// comment.
+func commentCloseAfterDashes(rest []byte) int {
+	if len(rest) >= 1 && rest[0] == angleBracketClose {
+		return 1
+	}
+
+	if len(rest) >= 2 && rest[0] == exclamationMark && rest[1] == angleBracketClose {
+		return 2
+	}
+
+	return 0
 }

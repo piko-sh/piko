@@ -66,9 +66,18 @@ type timeIndex struct {
 //
 // Returns *timeIndex which is ready for use.
 func newTimeIndex() *timeIndex {
+	return newTimeIndexSized(0)
+}
+
+// newTimeIndexSized creates an empty index with room for size tasks.
+//
+// Takes size (int) which is the number of tasks expected.
+//
+// Returns *timeIndex which is ready for use.
+func newTimeIndexSized(size int) *timeIndex {
 	return &timeIndex{
 		tree: btree.NewG(timeIndexDegree, lessTimeEntry),
-		at:   make(map[string]int64),
+		at:   make(map[string]int64, size),
 	}
 }
 
@@ -109,6 +118,20 @@ func (x *timeIndex) Remove(id string) {
 func (x *timeIndex) Has(id string, t time.Time) bool {
 	at, ok := x.at[id]
 	return ok && at == t.UnixNano()
+}
+
+// At returns the time id is indexed at.
+//
+// Takes id (string) which identifies the task.
+//
+// Returns time.Time which is the indexed time.
+// Returns bool which is false when id is not indexed.
+func (x *timeIndex) At(id string) (time.Time, bool) {
+	at, ok := x.at[id]
+	if !ok {
+		return time.Time{}, false
+	}
+	return time.Unix(0, at), true
 }
 
 // Size returns the number of indexed IDs.

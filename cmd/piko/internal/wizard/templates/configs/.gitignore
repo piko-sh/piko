@@ -3,6 +3,7 @@
 .out/
 dist/embed/
 dist/embed_gen.go
+dist/aot/
 
 # Piko generator build state kept beside the generated files in dist
 dist/.piko-generation

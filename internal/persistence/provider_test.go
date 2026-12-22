@@ -19,6 +19,8 @@
 package persistence
 
 import (
+	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -282,4 +284,80 @@ func TestTaskCodec_EdgeCases(t *testing.T) {
 
 		assert.Error(t, err)
 	})
+}
+
+func TestClosedProviderDoesNotPublishFactories(t *testing.T) {
+	t.Parallel()
+	provider := NewProvider(Config{})
+	require.NoError(t, provider.Connect(t.Context()))
+	first, err := provider.RegistryDALFactory()
+	require.NoError(t, err)
+	require.NoError(t, provider.Close(t.Context()))
+	require.NoError(t, provider.Close(t.Context()))
+	registry, err := provider.RegistryDALFactory()
+	require.Error(t, err)
+	require.Nil(t, registry)
+	orchestrator, err := provider.OrchestratorDALFactory()
+	require.Error(t, err)
+	require.Nil(t, orchestrator)
+	require.NoError(t, provider.Connect(t.Context()))
+	t.Cleanup(func() { require.NoError(t, provider.Close(t.Context())) })
+	second, err := provider.RegistryDALFactory()
+	require.NoError(t, err)
+	require.NotSame(t, first, second)
+}
+
+type checkpointGate struct {
+	entered  chan struct{}
+	resume   chan struct{}
+	closeErr error
+	closed   int
+}
+
+func (g *checkpointGate) Close(ctx context.Context) error {
+	g.closed++
+	return errors.Join(g.closeErr, context.Cause(ctx))
+}
+
+func (g *checkpointGate) Checkpoint(ctx context.Context) error {
+	close(g.entered)
+	select {
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	case <-g.resume:
+		return nil
+	}
+}
+
+func TestProviderCheckpointAndClose(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeoutCause(t.Context(), 5*time.Second, errors.New("checkpoint stalled"))
+	defer cancel()
+	provider := NewProvider(Config{})
+	require.NoError(t, provider.Connect(ctx))
+	gate := &checkpointGate{entered: make(chan struct{}), resume: make(chan struct{}), closeErr: errors.New("cache close failed")}
+	provider.persistentCaches = append(provider.persistentCaches, gate)
+	finished := make(chan error, 1)
+	go func() { finished <- provider.Checkpoint(ctx) }()
+	select {
+	case <-ctx.Done():
+		t.Fatal(context.Cause(ctx))
+	case <-gate.entered:
+	}
+	require.NoError(t, provider.HealthCheck(ctx))
+	cancelled, stop := context.WithCancelCause(ctx)
+	cause := errors.New("wait abandoned")
+	stop(cause)
+	require.ErrorIs(t, provider.Close(cancelled), cause)
+	require.Zero(t, gate.closed)
+	close(gate.resume)
+	require.NoError(t, <-finished)
+	require.ErrorIs(t, provider.Checkpoint(cancelled), cause)
+	require.ErrorIs(t, provider.WriteRegistrySnapshot(cancelled, t.TempDir()), cause)
+	require.ErrorIs(t, provider.Close(cancelled), gate.closeErr)
+	require.ErrorIs(t, provider.HealthCheck(ctx), errProviderNotConnected)
+	require.NoError(t, provider.Close(ctx))
+	require.Equal(t, 1, gate.closed)
+	require.ErrorIs(t, provider.Connect(cancelled), cause)
+	require.ErrorIs(t, provider.HealthCheck(ctx), errProviderNotConnected)
 }

@@ -23,13 +23,14 @@ package templates
 import (
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -196,50 +197,49 @@ func assertSelfContainedBinaryBoots(t *testing.T, binaryPath string) {
 	logFile, err := os.Create(filepath.Join(t.TempDir(), "startup.log"))
 	require.NoError(t, err)
 	defer func() { _ = logFile.Close() }()
+	port := freePort(t)
+	cmd := exec.Command(isolated, "prod")
 	cmd := exec.CommandContext(t.Context(), isolated, "prod")
 	cmd.Dir = emptyDir
+	cmd.Env = append(os.Environ(), "PIKO_PORT="+strconv.Itoa(port))
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	require.NoErrorf(t, cmd.Start(), "starting the self-contained binary")
-	exited := make(chan struct{})
-	go func() { _ = cmd.Wait(); close(exited) }()
-	t.Cleanup(func() {
-		_ = cmd.Process.Signal(syscall.SIGTERM)
-		select {
-		case <-exited:
-		case <-time.After(5 * time.Second):
-			_ = cmd.Process.Kill()
-			<-exited
-		}
-	})
 
-	boundURL := regexp.MustCompile(`Server:[^\n]*?(http://(?:localhost|127\.0\.0\.1):[0-9]+)`)
-	var output []byte
-	var serverURL string
-	processExited := false
-	require.Eventually(t, func() bool {
-		content, err := os.ReadFile(logFile.Name())
-		if err != nil {
-			return false
-		}
-		output = content
-		if match := boundURL.FindSubmatch(content); len(match) > 0 {
-			serverURL = string(match[1])
-			return true
-		}
+	var waitErr error
+	exited := make(chan struct{})
+	go func() {
+		waitErr = cmd.Wait()
+		close(exited)
+	}()
+	defer stopBinary(cmd, exited)
+
+	startupLog := func() string {
+		content, _ := os.ReadFile(logFile.Name())
+		return string(content)
+	}
+
+	// The binary must serve on the port PIKO_PORT assigns, which is how the wdk/browser
+	// e2e harness finds it: piko reads no configuration settings from the environment,
+	// so only the scaffolded main applies it.
+	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	deadline := time.After(60 * time.Second)
+	for listening := false; !listening; {
 		select {
 		case <-exited:
-			processExited = true
-			return true
-		default:
-			return false
+			require.FailNowf(t, "self-contained binary exited during startup", "the self-contained binary exited during startup instead of serving (%v): %s", waitErr, startupLog())
+		case <-deadline:
+			require.FailNowf(t, "self-contained binary never listened on PIKO_PORT", "nothing accepted connections on %s: %s", address, startupLog())
+		case <-time.After(100 * time.Millisecond):
 		}
-	}, 15*time.Second, 100*time.Millisecond, "no bound server URL reported within 15 seconds")
-	if processExited {
-		require.FailNowf(t, "scaffold exited early", "scaffold exited before serving its homepage (%s): %s", cmd.ProcessState, output)
+		if conn, dialErr := net.DialTimeout("tcp", address, time.Second); dialErr == nil {
+			_ = conn.Close()
+			listening = true
+		}
 	}
 
 	client := &http.Client{Timeout: 3 * time.Second}
 	defer client.CloseIdleConnections()
+	response, err := client.Get("http://" + address + "/?name=Alice")
 	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, serverURL+"/?name=Alice", nil)
 	require.NoError(t, err)
 	response, err := client.Do(request)
@@ -249,6 +249,33 @@ func assertSelfContainedBinaryBoots(t *testing.T, binaryPath string) {
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	require.Contains(t, string(body), "Welcome, Alice")
+}
+
+// freePort returns a TCP port that was free a moment ago.
+func freePort(t *testing.T) int {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoErrorf(t, err, "finding a free port: %v", err)
+	port := listener.Addr().(*net.TCPAddr).Port
+	require.NoError(t, listener.Close())
+	return port
+}
+
+// stopBinary stops the binary cmd started, unless it has already exited (closing
+// exited): SIGTERM, then a kill when it has not exited within five seconds.
+func stopBinary(cmd *exec.Cmd, exited <-chan struct{}) {
+	select {
+	case <-exited:
+		return
+	default:
+	}
+	_ = cmd.Process.Signal(syscall.SIGTERM)
+	select {
+	case <-exited:
+	case <-time.After(5 * time.Second):
+		_ = cmd.Process.Kill()
+		<-exited
+	}
 }
 
 func frameworkRootDir(t *testing.T) string {

@@ -107,7 +107,7 @@ func startStagedServer(t *testing.T, tmpSrcDir, absTestCasePath string) stagedSe
 		_ = os.Chdir(originalWd)
 	}
 
-	server := piko.New(
+	server := newServer(
 		piko.WithCSSReset(piko.WithCSSResetComplete()),
 	)
 	server.WithInterpreterProvider(interp_provider_pipit.NewProvider())
@@ -121,8 +121,8 @@ func startStagedServer(t *testing.T, tmpSrcDir, absTestCasePath string) stagedSe
 	err = server.Setup()
 	require.NoError(t, err, "Failed to setup server for spy injection")
 
-	ctx := server.Container.GetAppContext()
-	cacheService, err := server.Container.GetCacheService()
+	ctx := containerOf(server).GetAppContext()
+	cacheService, err := containerOf(server).GetCacheService()
 	require.NoError(t, err, "Failed to get cache service for spy injection")
 
 	realBuildCache, err := coordinator_adapters.NewBuildResultCache(ctx, cacheService)
@@ -134,8 +134,8 @@ func startStagedServer(t *testing.T, tmpSrcDir, absTestCasePath string) stagedSe
 	tier2Spy := NewCacheSpy(realBuildCache)
 	introspectionSpy := NewIntrospectionCacheSpy(realIntrospectionCache)
 
-	server.Container.SetCoordinatorCacheOverride(tier2Spy)
-	server.Container.SetIntrospectionCacheOverride(introspectionSpy)
+	containerOf(server).SetCoordinatorCacheOverride(tier2Spy)
+	containerOf(server).SetIntrospectionCacheOverride(introspectionSpy)
 
 	return stagedServerResult{
 		server:           server,
@@ -168,7 +168,7 @@ func runStagedTestCase(t *testing.T, tc testCase) {
 		var buildResult *annotator_dto.ProjectAnnotationResult
 
 		if stage.UseSubsetBuild {
-			coordinatorService, coordErr := result.server.Container.GetCoordinatorService()
+			coordinatorService, coordErr := containerOf(result.server).GetCoordinatorService()
 			require.NoError(t, coordErr, "Failed to get coordinator service for stage %d", stage.Stage)
 
 			require.NoError(t, coordinatorService.Invalidate(t.Context()),

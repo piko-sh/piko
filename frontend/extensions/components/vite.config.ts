@@ -21,6 +21,7 @@ import terser from '@rollup/plugin-terser';
 import { READABLE_OUTPUT_OPTIONS } from '../../core/vite-readable-output.ts';
 import etagPlugin from '../../core/vite-plugin-etag.ts';
 import sriPlugin from '../../core/vite-plugin-sri.ts';
+import sourceMapPlugin from '../../core/vite-plugin-source-map.ts';
 import { compression } from 'vite-plugin-compression2';
 import * as path from 'node:path';
 
@@ -90,6 +91,7 @@ export default defineConfig({
 
     etagPlugin(),
     sriPlugin(),
+    sourceMapPlugin(),
   ],
 
   test: {

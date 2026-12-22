@@ -23,8 +23,13 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/chromedp/cdproto/browser"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"piko.sh/safedisk"
 )
@@ -32,21 +37,11 @@ import (
 func TestNewDownloadTracker(t *testing.T) {
 	dt := NewDownloadTracker("/tmp/downloads")
 
-	if dt == nil {
-		t.Fatal("NewDownloadTracker() returned nil")
-	}
-	if dt.downloadDir != "/tmp/downloads" {
-		t.Errorf("downloadDir = %q, expected %q", dt.downloadDir, "/tmp/downloads")
-	}
-	if dt.enabled {
-		t.Error("new tracker should not be enabled")
-	}
-	if dt.stopped {
-		t.Error("new tracker should not be stopped")
-	}
-	if len(dt.downloads) != 0 {
-		t.Errorf("expected empty downloads map, got %d entries", len(dt.downloads))
-	}
+	require.NotNil(t, dt)
+	assert.Equal(t, "/tmp/downloads", dt.downloadDir)
+	assert.False(t, dt.enabled, "a new tracker is not enabled")
+	assert.False(t, dt.stopped, "a new tracker is not stopped")
+	assert.Empty(t, dt.downloads)
 }
 
 func TestDownloadTracker_GetDownload(t *testing.T) {
@@ -61,22 +56,13 @@ func TestDownloadTracker_GetDownload(t *testing.T) {
 
 	t.Run("existing download", func(t *testing.T) {
 		d := dt.GetDownload("guid-1")
-		if d == nil {
-			t.Fatal("expected non-nil download")
-		}
-		if d.GUID != "guid-1" {
-			t.Errorf("GUID = %q, expected %q", d.GUID, "guid-1")
-		}
-		if d.URL != "https://example.com/file.pdf" {
-			t.Errorf("URL = %q, expected %q", d.URL, "https://example.com/file.pdf")
-		}
+		require.NotNil(t, d)
+		assert.Equal(t, "guid-1", d.GUID)
+		assert.Equal(t, "https://example.com/file.pdf", d.URL)
 	})
 
 	t.Run("non-existent download", func(t *testing.T) {
-		d := dt.GetDownload("no-such-guid")
-		if d != nil {
-			t.Error("expected nil for non-existent download")
-		}
+		assert.Nil(t, dt.GetDownload("no-such-guid"))
 	})
 }
 
@@ -84,20 +70,14 @@ func TestDownloadTracker_GetAllDownloads(t *testing.T) {
 	dt := NewDownloadTracker("")
 
 	t.Run("empty tracker", func(t *testing.T) {
-		downloads := dt.GetAllDownloads()
-		if len(downloads) != 0 {
-			t.Errorf("expected 0 downloads, got %d", len(downloads))
-		}
+		assert.Empty(t, dt.GetAllDownloads())
 	})
 
 	t.Run("with downloads", func(t *testing.T) {
 		dt.downloads["a"] = &DownloadInfo{GUID: "a"}
 		dt.downloads["b"] = &DownloadInfo{GUID: "b"}
 
-		downloads := dt.GetAllDownloads()
-		if len(downloads) != 2 {
-			t.Errorf("expected 2 downloads, got %d", len(downloads))
-		}
+		assert.Len(t, dt.GetAllDownloads(), 2)
 	})
 }
 
@@ -108,14 +88,8 @@ func TestDownloadTracker_ClearDownloads(t *testing.T) {
 
 	dt.ClearDownloads()
 
-	if len(dt.downloads) != 0 {
-		t.Errorf("expected 0 downloads after clear, got %d", len(dt.downloads))
-	}
-
-	downloads := dt.GetAllDownloads()
-	if len(downloads) != 0 {
-		t.Errorf("GetAllDownloads expected 0 after clear, got %d", len(downloads))
-	}
+	assert.Empty(t, dt.downloads)
+	assert.Empty(t, dt.GetAllDownloads())
 }
 
 func TestDownloadTracker_CreateDownloadDir_Sandbox(t *testing.T) {
@@ -127,14 +101,9 @@ func TestDownloadTracker_CreateDownloadDir_Sandbox(t *testing.T) {
 		defer func() { _ = sandbox.Close() }()
 
 		dt := NewDownloadTracker("/downloads", WithDownloadSandbox(sandbox))
-		err := dt.createDownloadDir()
 
-		if err != nil {
-			t.Fatalf("createDownloadDir() returned error: %v", err)
-		}
-		if sandbox.CallCounts["MkdirAll"] < 1 {
-			t.Error("expected MkdirAll to be called at least once")
-		}
+		require.NoError(t, dt.createDownloadDir())
+		assert.GreaterOrEqual(t, sandbox.CallCounts["MkdirAll"], 1, "MkdirAll must be called")
 	})
 
 	t.Run("MkdirAll error propagates", func(t *testing.T) {
@@ -144,21 +113,15 @@ func TestDownloadTracker_CreateDownloadDir_Sandbox(t *testing.T) {
 		sandbox.MkdirAllErr = errors.New("disk full")
 
 		dt := NewDownloadTracker("/downloads", WithDownloadSandbox(sandbox))
-		err := dt.createDownloadDir()
 
-		if err == nil {
-			t.Fatal("expected error from createDownloadDir()")
-		}
+		require.Error(t, dt.createDownloadDir())
 	})
 
 	t.Run("empty download directory is noop", func(t *testing.T) {
 		t.Parallel()
 		dt := NewDownloadTracker("")
-		err := dt.createDownloadDir()
 
-		if err != nil {
-			t.Fatalf("expected no error for empty directory, got: %v", err)
-		}
+		require.NoError(t, dt.createDownloadDir())
 	})
 }
 
@@ -228,20 +191,15 @@ func TestSanitiseSuggestedFilename(t *testing.T) {
 
 			got := sanitiseSuggestedFilename(tc.input)
 
-			if strings.ContainsAny(got, "/\\") {
-				t.Fatalf("sanitised filename %q still contains separators", got)
-			}
+			require.NotContains(t, got, "/")
+			require.NotContains(t, got, "\\")
 
 			if tc.wantSafe {
-				if got != tc.wantBase {
-					t.Errorf("got %q, want %q", got, tc.wantBase)
-				}
+				assert.Equal(t, tc.wantBase, got)
 				return
 			}
 
-			if !tc.wantMatch(got) {
-				t.Errorf("sanitised filename %q does not match expected shape", got)
-			}
+			assert.True(t, tc.wantMatch(got), "sanitised filename %q does not match the expected shape", got)
 		})
 	}
 }
@@ -249,117 +207,232 @@ func TestSanitiseSuggestedFilename(t *testing.T) {
 func TestSafeDownloadPath_RejectsEscapingAbsolutePath(t *testing.T) {
 	t.Parallel()
 
-	dir := t.TempDir()
-	path, err := safeDownloadPath(dir, "/etc/passwd")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	directory := t.TempDir()
+	path, err := safeDownloadPath(directory, "/etc/passwd")
+	require.NoError(t, err)
 
-	abs, _ := filepath.Abs(path)
-	dirAbs, _ := filepath.Abs(dir)
-	if !strings.HasPrefix(abs, dirAbs) {
-		t.Fatalf("path %q escaped %q", abs, dirAbs)
-	}
-	if strings.Contains(filepath.Base(abs), "passwd") {
-		t.Fatalf("rewritten name %q still contains attacker-controlled component", filepath.Base(abs))
-	}
+	absolutePath, err := filepath.Abs(path)
+	require.NoError(t, err)
+	absoluteDirectory, err := filepath.Abs(directory)
+	require.NoError(t, err)
+	assert.True(t, strings.HasPrefix(absolutePath, absoluteDirectory), "path %q escaped %q", absolutePath, absoluteDirectory)
+	assert.NotContains(t, filepath.Base(absolutePath), "passwd", "the rewritten name must not keep the remote-supplied component")
 }
 
 func TestSafeDownloadPath_AllowsPlainFilename(t *testing.T) {
 	t.Parallel()
 
-	dir := t.TempDir()
-	path, err := safeDownloadPath(dir, "report.pdf")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	path, err := safeDownloadPath(t.TempDir(), "report.pdf")
+	require.NoError(t, err)
+	assert.Equal(t, "report.pdf", filepath.Base(path))
+}
+
+func TestDownloadTracker_WaitForDownload_PathIsTheGUID(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name              string
+		guid              string
+		suggestedFilename string
+	}{
+		{name: "parent traversal in the suggested name", guid: "guid-traverse", suggestedFilename: "../../etc/passwd"},
+		{name: "absolute suggested name", guid: "guid-abs", suggestedFilename: "/etc/passwd"},
+		{name: "blank suggested name", guid: "guid-empty", suggestedFilename: " "},
+		{name: "plain suggested name", guid: "guid-plain", suggestedFilename: "report.pdf"},
 	}
-	if filepath.Base(path) != "report.pdf" {
-		t.Fatalf("expected base report.pdf, got %q", filepath.Base(path))
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			directory := t.TempDir()
+			dt := NewDownloadTracker(directory)
+			dt.downloadCh <- downloadOutcome{
+				info: &DownloadInfo{
+					GUID:              testCase.guid,
+					URL:               "https://example.com/x",
+					SuggestedFilename: testCase.suggestedFilename,
+					State:             "completed",
+				},
+				err: nil,
+			}
+
+			info, err := dt.WaitForDownload(time.Second)
+			require.NoError(t, err)
+			require.NotNil(t, info)
+			assert.Equal(t, filepath.Join(directory, testCase.guid), info.Path)
+		})
 	}
 }
 
-func TestDownloadTracker_WaitForDownload_SanitisesSuggestedFilename(t *testing.T) {
+func TestDownloadTracker_WaitForDownload_RejectsAnUnsafeGUID(t *testing.T) {
 	t.Parallel()
 
-	dir := t.TempDir()
-	dt := NewDownloadTracker(dir)
+	dt := NewDownloadTracker(t.TempDir())
+	dt.downloadCh <- downloadOutcome{info: &DownloadInfo{GUID: "../escape", State: "completed"}, err: nil}
 
-	dt.downloadCh <- &DownloadInfo{
-		GUID:              "guid-traverse",
-		URL:               "https://example.com/x",
-		SuggestedFilename: "../../etc/passwd",
-		State:             "completed",
+	_, err := dt.WaitForDownload(time.Second)
+	require.ErrorIs(t, err, ErrUnsafeDownloadPath)
+}
+
+func TestDownloadTracker_WaitForDownload_ReportsATimeout(t *testing.T) {
+	t.Parallel()
+
+	dt := NewDownloadTracker("")
+
+	_, err := dt.WaitForDownload(10 * time.Millisecond)
+	require.ErrorIs(t, err, errDownloadTimeout)
+}
+
+func TestDownloadTracker_HandleDownloadProgress(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		wantErr   error
+		name      string
+		state     browser.DownloadProgressState
+		stopped   bool
+		wantInfo  bool
+		wantEmpty bool
+	}{
+		{name: "a completed download is delivered", state: browser.DownloadProgressStateCompleted, wantInfo: true},
+		{name: "a cancelled download is reported at once", state: browser.DownloadProgressStateCanceled, wantErr: errDownloadCancelled},
+		{name: "progress alone delivers nothing", state: browser.DownloadProgressStateInProgress, wantEmpty: true},
+		{name: "a stopped tracker delivers nothing", state: browser.DownloadProgressStateCompleted, stopped: true, wantEmpty: true},
 	}
 
-	info, err := dt.WaitForDownload(time.Second)
-	if err != nil {
-		t.Fatalf("WaitForDownload returned error: %v", err)
-	}
-	if info == nil {
-		t.Fatal("expected non-nil download info")
-	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
 
-	dirAbs, _ := filepath.Abs(dir)
-	pathAbs, _ := filepath.Abs(info.Path)
-	if !strings.HasPrefix(pathAbs, dirAbs) {
-		t.Fatalf("download path %q escapes download dir %q", pathAbs, dirAbs)
-	}
-	if strings.Contains(info.Path, "..") {
-		t.Fatalf("download path %q still contains traversal", info.Path)
+			dt := NewDownloadTracker("")
+			dt.stopped = testCase.stopped
+			dt.downloads["guid-1"] = &DownloadInfo{GUID: "guid-1", State: string(browser.DownloadProgressStateInProgress)}
+
+			dt.handleDownloadProgress(&browser.EventDownloadProgress{
+				GUID:          "guid-1",
+				TotalBytes:    10,
+				ReceivedBytes: 10,
+				State:         testCase.state,
+			})
+
+			assert.Equal(t, string(testCase.state), dt.downloads["guid-1"].State)
+			if testCase.wantEmpty {
+				assert.Empty(t, dt.downloadCh)
+				return
+			}
+			info, err := dt.WaitForDownload(time.Second)
+			if testCase.wantErr != nil {
+				require.ErrorIs(t, err, testCase.wantErr)
+				assert.Nil(t, info)
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, info)
+			assert.Equal(t, int64(10), info.ReceivedBytes)
+		})
 	}
 }
 
-func TestDownloadTracker_WaitForDownload_AbsoluteFilename(t *testing.T) {
+func TestDownloadTracker_HandleDownloadProgress_IgnoresAnUnknownDownload(t *testing.T) {
 	t.Parallel()
 
-	dir := t.TempDir()
-	dt := NewDownloadTracker(dir)
+	dt := NewDownloadTracker("")
 
-	dt.downloadCh <- &DownloadInfo{
-		GUID:              "guid-abs",
-		URL:               "https://example.com/x",
-		SuggestedFilename: "/etc/passwd",
-		State:             "completed",
-	}
+	dt.handleDownloadProgress(&browser.EventDownloadProgress{GUID: "unknown", State: browser.DownloadProgressStateCompleted})
 
-	info, err := dt.WaitForDownload(time.Second)
-	if err != nil {
-		t.Fatalf("WaitForDownload returned error: %v", err)
-	}
-	if info == nil {
-		t.Fatal("expected non-nil download info")
-	}
-
-	dirAbs, _ := filepath.Abs(dir)
-	pathAbs, _ := filepath.Abs(info.Path)
-	if !strings.HasPrefix(pathAbs, dirAbs) {
-		t.Fatalf("download path %q escapes download dir %q", pathAbs, dirAbs)
-	}
+	assert.Empty(t, dt.downloadCh)
 }
 
-func TestDownloadTracker_WaitForDownload_EmptyFilenameSynthesises(t *testing.T) {
+func TestSingleDownloadListener_HandleEvent(t *testing.T) {
 	t.Parallel()
 
-	dir := t.TempDir()
-	dt := NewDownloadTracker(dir)
-
-	dt.downloadCh <- &DownloadInfo{
-		GUID:              "guid-empty",
-		URL:               "https://example.com/x",
-		SuggestedFilename: " ",
-		State:             "completed",
+	begin := func(guid string) *browser.EventDownloadWillBegin {
+		return &browser.EventDownloadWillBegin{GUID: guid, URL: "https://example.com/file", SuggestedFilename: "file.txt"}
+	}
+	progress := func(guid string, state browser.DownloadProgressState) *browser.EventDownloadProgress {
+		return &browser.EventDownloadProgress{GUID: guid, TotalBytes: 4, ReceivedBytes: 4, State: state}
 	}
 
-	info, err := dt.WaitForDownload(time.Second)
-	if err != nil {
-		t.Fatalf("WaitForDownload returned error: %v", err)
-	}
-	if info == nil {
-		t.Fatal("expected non-nil download info")
+	testCases := []struct {
+		wantErr  error
+		name     string
+		events   []any
+		wantGUID string
+		wantNone bool
+	}{
+		{
+			name:     "a completed download is reported",
+			events:   []any{begin("guid-1"), progress("guid-1", browser.DownloadProgressStateCompleted)},
+			wantGUID: "guid-1",
+		},
+		{
+			name:    "a cancelled download is reported as cancelled",
+			events:  []any{begin("guid-1"), progress("guid-1", browser.DownloadProgressStateCanceled)},
+			wantErr: errDownloadCancelled,
+		},
+		{
+			name:    "an unsafe GUID is refused",
+			events:  []any{begin("../escape")},
+			wantErr: ErrUnsafeDownloadPath,
+		},
+		{
+			name:     "progress on another download is ignored",
+			events:   []any{begin("guid-1"), progress("guid-2", browser.DownloadProgressStateCompleted)},
+			wantNone: true,
+		},
+		{
+			name:     "progress before any download began is ignored",
+			events:   []any{progress("guid-1", browser.DownloadProgressStateCompleted)},
+			wantNone: true,
+		},
+		{
+			name: "only the first download is followed and reported once",
+			events: []any{
+				begin("guid-1"), begin("guid-2"),
+				progress("guid-2", browser.DownloadProgressStateCompleted),
+				progress("guid-1", browser.DownloadProgressStateCompleted),
+				progress("guid-1", browser.DownloadProgressStateCanceled),
+			},
+			wantGUID: "guid-1",
+		},
 	}
 
-	if !strings.HasPrefix(filepath.Base(info.Path), "download-") {
-		t.Fatalf("expected synthesised filename, got %q", filepath.Base(info.Path))
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			directory := t.TempDir()
+			listener := &singleDownloadListener{
+				outcomeCh:   make(chan downloadOutcome, 1),
+				started:     nil,
+				downloadDir: directory,
+				mu:          sync.Mutex{},
+				done:        false,
+			}
+
+			for _, event := range testCase.events {
+				listener.handleEvent(event)
+			}
+
+			if testCase.wantNone {
+				assert.Empty(t, listener.outcomeCh)
+				return
+			}
+			require.Len(t, listener.outcomeCh, 1, "the outcome is reported exactly once")
+			outcome := <-listener.outcomeCh
+			if testCase.wantErr != nil {
+				require.ErrorIs(t, outcome.err, testCase.wantErr)
+				assert.Nil(t, outcome.info)
+				return
+			}
+			require.NoError(t, outcome.err)
+			require.NotNil(t, outcome.info)
+			assert.Equal(t, testCase.wantGUID, outcome.info.GUID)
+			assert.Equal(t, filepath.Join(directory, testCase.wantGUID), outcome.info.Path)
+			assert.Equal(t, string(browser.DownloadProgressStateCompleted), outcome.info.State)
+			assert.NotSame(t, listener.started, outcome.info, "the outcome is a copy of the followed download")
+		})
 	}
 }
 
@@ -368,15 +441,9 @@ func TestPathHasPrefix_CaseSensitiveDefault(t *testing.T) {
 	pathComparisonIsCaseInsensitive = false
 	defer func() { pathComparisonIsCaseInsensitive = previous }()
 
-	if !pathHasPrefix("/Foo/bar/", "/Foo/") {
-		t.Error("expected exact prefix match")
-	}
-	if pathHasPrefix("/foo/bar/", "/Foo/") {
-		t.Error("case-sensitive comparison must reject mismatched case")
-	}
-	if pathHasPrefix("/Foo/", "/Foo/bar/") {
-		t.Error("path shorter than prefix must not match")
-	}
+	assert.True(t, pathHasPrefix("/Foo/bar/", "/Foo/"), "an exact prefix matches")
+	assert.False(t, pathHasPrefix("/foo/bar/", "/Foo/"), "case-sensitive comparison must reject mismatched case")
+	assert.False(t, pathHasPrefix("/Foo/", "/Foo/bar/"), "a path shorter than the prefix must not match")
 }
 
 func TestPathHasPrefix_CaseInsensitiveWindows(t *testing.T) {
@@ -399,10 +466,7 @@ func TestPathHasPrefix_CaseInsensitiveWindows(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := pathHasPrefix(tc.path, tc.prefix)
-			if got != tc.want {
-				t.Errorf("pathHasPrefix(%q, %q) = %v, want %v", tc.path, tc.prefix, got, tc.want)
-			}
+			assert.Equal(t, tc.want, pathHasPrefix(tc.path, tc.prefix))
 		})
 	}
 }
@@ -416,12 +480,7 @@ func TestSafeDownloadPath_WindowsCaseInsensitive(t *testing.T) {
 	pathComparisonIsCaseInsensitive = true
 	defer func() { pathComparisonIsCaseInsensitive = previous }()
 
-	dir := t.TempDir()
-	path, err := safeDownloadPath(dir, "report.pdf")
-	if err != nil {
-		t.Fatalf("safeDownloadPath returned unexpected error with case-insensitive comparison: %v", err)
-	}
-	if filepath.Base(path) != "report.pdf" {
-		t.Errorf("expected base report.pdf, got %q", filepath.Base(path))
-	}
+	path, err := safeDownloadPath(t.TempDir(), "report.pdf")
+	require.NoError(t, err)
+	assert.Equal(t, "report.pdf", filepath.Base(path))
 }

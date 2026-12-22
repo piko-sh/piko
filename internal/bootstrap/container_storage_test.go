@@ -20,8 +20,10 @@ package bootstrap
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"testing"
+	"testing/fstest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -151,4 +153,131 @@ func TestCreateStorageDispatcher(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestGetStorageService_UsesDiskProviderByDefault(t *testing.T) {
+	c := newShutdownScopedContainer(t)
+	c.storagePresignBaseURL = "https://cdn.example.com/presign"
+	c.serverConfig.Storage.PublicBaseURL = new("https://cdn.example.com/public")
+
+	service, err := c.GetStorageService()
+
+	require.NoError(t, err)
+	require.NotNil(t, service)
+	assert.DirExists(t, *c.serverConfig.Paths.BaseDir+"/.piko/storage")
+	second, err := c.GetStorageService()
+	require.NoError(t, err)
+	assert.Same(t, service, second)
+}
+
+func TestGetStorageService_UsesConfiguredBaseURLs(t *testing.T) {
+	c := newShutdownScopedContainer(t)
+	c.serverConfig.Storage.Presign.BaseURL = new("https://cdn.example.com/presign")
+	c.storagePublicBaseURL = "https://cdn.example.com/public"
+
+	opts := c.buildStorageServiceOpts()
+
+	assert.Len(t, opts, 3)
+}
+
+func TestGetStorageService_StartsDispatcher(t *testing.T) {
+	c := newShutdownScopedContainer(t)
+	c.hasStorageDispatcher = true
+
+	service, err := c.GetStorageService()
+
+	require.NoError(t, err)
+	require.NotNil(t, service)
+}
+
+func TestGetStorageService_UsesEmbeddedFilesystem(t *testing.T) {
+	testCases := []struct {
+		embedded fstest.MapFS
+		name     string
+	}{
+		{name: "with a storage subtree", embedded: fstest.MapFS{"storage/file.txt": {Data: []byte("data")}}},
+		{name: "without a storage subtree", embedded: fstest.MapFS{}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newShutdownScopedContainer(t)
+			c.embeddedPikoFS = tc.embedded
+
+			service, err := c.GetStorageService()
+
+			require.NoError(t, err)
+			require.NotNil(t, service)
+		})
+	}
+}
+
+func TestGetStorageService_RegistersExplicitProviders(t *testing.T) {
+	c := newShutdownScopedContainer(t)
+	c.storageProviders = map[string]storage_domain.StorageProviderPort{
+		"primary":   storage_mock.NewMockStorageProvider(),
+		"secondary": storage_mock.NewMockStorageProvider(),
+	}
+	c.storageDefaultProvider = "primary"
+
+	service, err := c.GetStorageService()
+
+	require.NoError(t, err)
+	require.NotNil(t, service)
+}
+
+func TestGetStorageService_FailsForUnknownDefaultProvider(t *testing.T) {
+	c := newShutdownScopedContainer(t)
+	c.storageProviders = map[string]storage_domain.StorageProviderPort{"primary": storage_mock.NewMockStorageProvider()}
+	c.storageDefaultProvider = "missing"
+
+	service, err := c.GetStorageService()
+
+	require.ErrorContains(t, err, `storage default provider "missing" not registered`)
+	assert.Nil(t, service)
+}
+
+func TestGetStorageService_FailsForNilAdditionalProvider(t *testing.T) {
+	c := newShutdownScopedContainer(t)
+	c.storageProviders = map[string]storage_domain.StorageProviderPort{
+		"primary": storage_mock.NewMockStorageProvider(),
+		"broken":  nil,
+	}
+	c.storageDefaultProvider = "primary"
+
+	service, err := c.GetStorageService()
+
+	require.ErrorContains(t, err, `failed to register storage provider "broken"`)
+	assert.Nil(t, service)
+}
+
+func TestGetStorageService_FailsWithoutSandboxFactory(t *testing.T) {
+	c := newShutdownScopedContainer(t)
+	factoryErr := errors.New("factory unavailable")
+	c.sandboxFactoryOnce.Do(func() {})
+	c.sandboxFactoryErr = factoryErr
+
+	service, err := c.GetStorageService()
+
+	require.ErrorContains(t, err, "failed to create storage sandbox")
+	assert.Nil(t, service)
+}
+
+func TestSetStorageService_TakesPrecedence(t *testing.T) {
+	c := newShutdownScopedContainer(t)
+	provided := &stubStorageService{}
+
+	c.SetStorageService(provided)
+	service, err := c.GetStorageService()
+
+	require.NoError(t, err)
+	assert.Same(t, provided, service)
+}
+
+func TestStartStorageDispatcher_IgnoresMissingDispatcher(t *testing.T) {
+	t.Parallel()
+
+	c := NewContainer()
+
+	assert.NoError(t, c.startStorageDispatcher(t.Context(), nil, nil))
 }

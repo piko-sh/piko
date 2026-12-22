@@ -19,6 +19,7 @@
 package bootstrap
 
 import (
+	"slices"
 	"time"
 
 	"piko.sh/piko/internal/config"
@@ -180,7 +181,6 @@ func NewRouterConfig(
 		SecurityHeaders:           shValues,
 		RateLimit:                 NewRateLimitValues(&sc.Security.RateLimit),
 		Reporting:                 NewReportingValues(new(reportingConfig)),
-		WatchMode:                 deref(sc.Build.WatchMode, false),
 		DevAPIHandler:             nil,
 		DevEventsBroadcaster:      nil,
 		DevPreviewHandler:         nil,
@@ -208,6 +208,8 @@ func NewSecurityHeadersValues(headersConfig *config.SecurityHeadersConfig) secur
 		StrictTransportSecurity:   deref(headersConfig.StrictTransportSecurity, "max-age=31536000; includeSubDomains"),
 		CrossOriginOpenerPolicy:   deref(headersConfig.CrossOriginOpenerPolicy, "same-origin"),
 		CrossOriginResourcePolicy: deref(headersConfig.CrossOriginResourcePolicy, "same-origin"),
+		CrossOriginEmbedderPolicy: deref(headersConfig.CrossOriginEmbedderPolicy, ""),
+		CrossOriginEmbedderPolicyPaths: slices.Clone(headersConfig.CrossOriginEmbedderPolicyPaths),
 		PermissionsPolicy:         deref(headersConfig.PermissionsPolicy, ""),
 		Enabled:                   deref(headersConfig.Enabled, true),
 		StripServerHeader:         deref(headersConfig.StripServerHeader, true),

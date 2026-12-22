@@ -1,6 +1,6 @@
 (() => {
-    const el = document.querySelector({{jsStr .Selector}});
+    const name = CSS.escape({{jsStr .PartialName}});
+    const el = document.querySelector('[partial_name="' + name + '"], [data-partial="' + name + '"]');
     if (!el) return null;
-    const classes = el.getAttribute('class') || '';
-    return !classes.includes('pk-loading');
+    return !el.classList.contains('pk-loading');
 })()

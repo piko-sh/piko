@@ -1,0 +1,11 @@
+{
+  "description": "Clicks the button and checks its text",
+  "requestURL": "/index.html",
+  "browserSteps": [
+    {"action": "waitForSelector", "selector": "#enabled-button"},
+    {"action": "click", "selector": "#enabled-button"},
+    {"action": "checkText", "selector": "#enabled-button", "expected": "clicked"},
+    {"action": "fill", "selector": "#name", "value": "Ada"},
+    {"action": "checkValue", "selector": "#name", "expected": "Ada"}
+  ]
+}

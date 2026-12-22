@@ -28,6 +28,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"piko.sh/piko/wdk/browser/internal/browser_provider_chromedp"
 )
 
@@ -126,23 +127,85 @@ func TestSpecGoldenName(t *testing.T) {
 	assert.Equal(t, "", specGoldenName("  "))
 }
 
+func TestRunSpec_RunsEveryStep(t *testing.T) {
+	t.Parallel()
+
+	sharedHarness(t)
+
+	failures := recordFailures(t, func(tb testing.TB) {
+		RunSpec(tb, "testdata/specs/passing.json", WithUpdateGoldens(false), WithSpecTimeout(time.Minute))
+	})
+
+	assert.Empty(t, failures)
+}
+
+func TestRunSpec_ReportsFailures(t *testing.T) {
+	t.Parallel()
+
+	sharedHarness(t)
+
+	testCases := []struct {
+		name string
+		path string
+		want []string
+	}{
+		{
+			name: "a failed check is reported and the spec carries on",
+			path: "testdata/specs/failing_assertion.json",
+			want: []string{`browser: step 1: checkAttribute "#heading" failed`},
+		},
+		{
+			name: "a failed action stops the spec",
+			path: "testdata/specs/failing_action.json",
+			want: []string{`browser: step 1: noSuchAction "#heading" failed`},
+		},
+		{
+			name: "a spec that cannot be read",
+			path: "testdata/specs/missing.json",
+			want: []string{`browser: failed to load spec "testdata/specs/missing.json"`},
+		},
+		{
+			name: "a spec that cannot be parsed",
+			path: "testdata/specs/malformed.json",
+			want: []string{`browser: failed to load spec "testdata/specs/malformed.json"`},
+		},
+		{
+			name: "a start page that cannot be opened",
+			path: "testdata/specs/unreachable.json",
+			want: []string{`browser: failed to navigate to ":0/index.html"`},
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			failures := recordFailures(t, func(tb testing.TB) { RunSpec(tb, testCase.path) })
+
+			require.Len(t, failures, len(testCase.want), "failures: %q", failures)
+			for index, want := range testCase.want {
+				assert.Contains(t, failures[index], want)
+			}
+		})
+	}
+}
+
 func TestStepDetail(t *testing.T) {
 	testCases := []struct {
-		step BrowserStep
 		name string
 		want string
+		step BrowserStep
 	}{
-		{name: "checkText with expected", step: BrowserStep{Action: "checkText", Selector: "#t", Expected: "hi"}, want: `#t = "hi"`},
-		{name: "checkText without expected", step: BrowserStep{Action: "checkText", Selector: "#t"}, want: "#t"},
-		{name: "click", step: BrowserStep{Action: "click", Selector: "#b"}, want: "#b"},
-		{name: "waitForSelector", step: BrowserStep{Action: "waitForSelector", Selector: "#w"}, want: "#w"},
+		{name: "checkText with an expected value", step: BrowserStep{Action: "checkText", Selector: "#a", Expected: "hi"}, want: `#a = "hi"`},
+		{name: "checkText without an expected value", step: BrowserStep{Action: "checkText", Selector: "#a"}, want: "#a"},
+		{name: "click", step: BrowserStep{Action: "click", Selector: "#button"}, want: "#button"},
+		{name: "waitForSelector", step: BrowserStep{Action: "waitForSelector", Selector: "#wait"}, want: "#wait"},
 		{name: "wait", step: BrowserStep{Action: "wait", Value: "250"}, want: "250ms"},
 		{name: "navigate", step: BrowserStep{Action: "navigate", Value: "/home"}, want: "/home"},
-		{name: "captureDOM", step: BrowserStep{Action: "captureDOM", Selector: "main", GoldenFile: "main.html"}, want: "main → main.html"},
-		{name: "fill", step: BrowserStep{Action: "fill", Selector: "#n", Value: "Ada"}, want: `#n = "Ada"`},
-		{name: "other with selector", step: BrowserStep{Action: "hover", Selector: "#h"}, want: "#h"},
-		{name: "other with value", step: BrowserStep{Action: "press", Value: "Enter"}, want: "Enter"},
+		{name: "captureDOM", step: BrowserStep{Action: "captureDOM", Selector: "#main", GoldenFile: "main.html"}, want: "#main → main.html"},
+		{name: "fill", step: BrowserStep{Action: "fill", Selector: "#name", Value: "Ada"}, want: `#name = "Ada"`},
+		{name: "another action with a selector", step: BrowserStep{Action: "hover", Selector: "#menu"}, want: "#menu"},
+		{name: "another action without a selector", step: BrowserStep{Action: "press", Value: "Enter"}, want: "Enter"},
 	}
+
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
 			assert.Equal(t, testCase.want, StepDetail(&testCase.step))

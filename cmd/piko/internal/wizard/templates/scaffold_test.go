@@ -391,3 +391,140 @@ func TestCreateProject_ScaffoldsSchemas(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(interpreted), `"pwk"`, "interpreted dev mode does not support generated schema packages")
 }
+
+func TestCreateProject_CreatesMissingParentDirectories(t *testing.T) {
+	t.Parallel()
+
+	dest := filepath.Join(t.TempDir(), "missing-parent", "project")
+
+	err := CreateProject(ScaffoldData{ProjectName: "project", ModuleName: "example.com/project", DestinationPath: dest})
+
+	require.NoError(t, err)
+	assert.FileExists(t, filepath.Join(dest, "go.mod"))
+}
+
+func TestCreateProject_ParentIsAFile(t *testing.T) {
+	t.Parallel()
+
+	parent := filepath.Join(t.TempDir(), "occupied")
+	require.NoError(t, os.WriteFile(parent, []byte("data"), 0640))
+
+	err := CreateProject(ScaffoldData{ProjectName: "project", ModuleName: "example.com/project", DestinationPath: filepath.Join(parent, "project")})
+
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, ErrInvalidModuleName, "the failure must come from the occupied parent, not the module name")
+}
+
+func TestValidateExistingPath_CurrentDirectory(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		populate func(t *testing.T, directory string)
+		name     string
+		wantErr  bool
+	}{
+		{
+			name:     "accepts an empty directory",
+			populate: func(*testing.T, string) {},
+		},
+		{
+			name: "rejects a directory with files in it",
+			populate: func(t *testing.T, directory string) {
+				t.Helper()
+				require.NoError(t, os.WriteFile(filepath.Join(directory, "existing.txt"), []byte("data"), 0640))
+			},
+			wantErr: true,
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			directory := t.TempDir()
+			testCase.populate(t, directory)
+
+			sandbox, err := testFactory(t).Create("scaffold-test", directory, safedisk.ModeReadWrite)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = sandbox.Close() })
+
+			info, err := os.Stat(directory)
+			require.NoError(t, err)
+
+			err = validateExistingPath(sandbox, info, currentDirPath)
+			if testCase.wantErr {
+				assert.ErrorContains(t, err, "not empty")
+				return
+			}
+			assert.NoError(t, err)
+		})
+	}
+}
+
+func TestCopyProjectAgents(t *testing.T) {
+	t.Parallel()
+
+	t.Run("writes AGENTS.md and references and removes stale references", func(t *testing.T) {
+		t.Parallel()
+
+		destination := t.TempDir()
+		staleReference := filepath.Join(destination, "references", "removed-topic.md")
+		require.NoError(t, os.MkdirAll(filepath.Dir(staleReference), 0750))
+		require.NoError(t, os.WriteFile(staleReference, []byte("old"), 0640))
+		unrelatedFile := filepath.Join(destination, "notes.txt")
+		require.NoError(t, os.WriteFile(unrelatedFile, []byte("keep"), 0640))
+
+		require.NoError(t, CopyProjectAgents(destination))
+
+		assert.FileExists(t, filepath.Join(destination, "AGENTS.md"))
+		assert.FileExists(t, filepath.Join(destination, "references", "pk-file-format.md"))
+		assert.NoFileExists(t, staleReference)
+		assert.FileExists(t, unrelatedFile)
+		assert.NoFileExists(t, filepath.Join(destination, "SKILL.md"))
+	})
+
+	t.Run("fails when the destination is a file", func(t *testing.T) {
+		t.Parallel()
+
+		destination := filepath.Join(t.TempDir(), "occupied")
+		require.NoError(t, os.WriteFile(destination, []byte("data"), 0640))
+
+		assert.Error(t, CopyProjectAgents(destination))
+	})
+}
+
+func TestCopyClaudeCodePlugin(t *testing.T) {
+	t.Parallel()
+
+	destination := filepath.Join(t.TempDir(), "skills", "piko")
+	staleFile := filepath.Join(destination, "renamed.md")
+	require.NoError(t, os.MkdirAll(destination, 0750))
+	require.NoError(t, os.WriteFile(staleFile, []byte("old"), 0640))
+
+	require.NoError(t, CopyClaudeCodePlugin(destination))
+
+	for _, expected := range []string{
+		"SKILL.md",
+		".lsp.json",
+		filepath.Join(".claude-plugin", "plugin.json"),
+		filepath.Join("references", "pk-file-format.md"),
+	} {
+		assert.FileExists(t, filepath.Join(destination, expected))
+	}
+	assert.NoFileExists(t, staleFile)
+	assert.NoFileExists(t, filepath.Join(destination, "AGENTS.md"))
+	assert.NoDirExists(t, filepath.Join(destination, "skills"))
+}
+
+func TestCreateStaticFiles_MissingEmbeddedSource(t *testing.T) {
+	t.Parallel()
+
+	destination := t.TempDir()
+
+	err := createStaticFiles(testFactory(t), destination, ReadmesFS, map[string]string{
+		"README.md": "readmes/does-not-exist.md",
+	})
+
+	assert.ErrorContains(t, err, "readmes/does-not-exist.md")
+	assert.NoFileExists(t, filepath.Join(destination, "README.md"))
+}

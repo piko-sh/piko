@@ -110,3 +110,63 @@ func TestSetActionInput_IgnoresValuesWithoutMetadata(t *testing.T) {
 	assert.NotPanics(t, func() { SetActionInput(context.Background(), actionTestInput{}) })
 	assert.Equal(t, "unchanged", plain.Name)
 }
+
+// greetingInput is the input bound to the actions in these tests.
+type greetingInput struct {
+	// Name is who to greet.
+	Name string
+}
+
+// greetingAction is an action that embeds ActionMetadata, as generated actions do.
+type greetingAction struct {
+	ActionMetadata
+}
+
+// TestRegisterActions is not parallel: it writes to the process-wide action registry.
+func TestRegisterActions(t *testing.T) {
+	t.Cleanup(daemon_adapters.ClearGlobalActionRegistry)
+
+	RegisterActions(map[string]ActionHandlerEntry{
+		"greeting.send": {Method: "POST"},
+	})
+
+	registered := daemon_adapters.GetGlobalActionRegistry()
+	require.Contains(t, registered, "greeting.send")
+	assert.Equal(t, "greeting.send", registered["greeting.send"].Name, "the map key becomes the action name")
+}
+
+func TestSetActionInputAndActionInput(t *testing.T) {
+	t.Parallel()
+
+	action := &greetingAction{}
+	SetActionInput(action, greetingInput{Name: "Ada"}, "extra")
+
+	input, ok := ActionInput[greetingInput](&action.ActionMetadata)
+	require.True(t, ok)
+	assert.Equal(t, "Ada", input.Name)
+
+	_, ok = ActionInput[string](&action.ActionMetadata)
+	assert.False(t, ok, "an input of another type is not returned")
+
+	_, ok = ActionInput[greetingInput](nil)
+	assert.False(t, ok, "nil metadata has no input")
+
+	assert.NotPanics(t, func() { SetActionInput(struct{}{}, "ignored") },
+		"a value that cannot hold inputs is left alone")
+}
+
+func TestNewActionTesterInvokesTheEntry(t *testing.T) {
+	t.Parallel()
+
+	entry := ActionHandlerEntry{
+		Create: func() any { return &greetingAction{} },
+		Invoke: func(_ context.Context, _ any, arguments map[string]any) (any, error) {
+			return "hello " + arguments["name"].(string), nil
+		},
+	}
+
+	result := NewActionTester(t, entry).Invoke(t.Context(), map[string]any{"name": "Ada"})
+
+	result.AssertSuccess()
+	assert.Equal(t, "hello Ada", result.Data())
+}

@@ -28,9 +28,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"piko.sh/periwinkle/wire"
 	"piko.sh/piko/internal/inspector/inspector_adapters"
 	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
+	"piko.sh/piko/internal/inspector/inspector_schema/type_data_pwk"
 	"piko.sh/safedisk"
 )
 
@@ -86,7 +88,10 @@ func TestPersistedTypeDataRoundTripIsAdmitted(t *testing.T) {
 	require.Len(t, segmentFiles, 2)
 	content, err := os.ReadFile(cacheFiles[0])
 	require.NoError(t, err)
-	assert.True(t, strings.HasPrefix(string(content), "PKTYPES6"))
+	frameHeader, err := wire.ParseHeader(content)
+	require.NoError(t, err, "the cache file starts with a periwinkle frame")
+	assert.Equal(t, type_data_pwk.RootTypeCacheHeaderSectionID, frameHeader.RootSectionID,
+		"the first frame is the type cache header")
 	assert.Less(t, int64(len(content)), segmentBytes)
 }
 

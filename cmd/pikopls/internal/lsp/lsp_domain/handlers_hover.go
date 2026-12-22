@@ -33,6 +33,9 @@ import (
 // Returns *protocol.Hover which contains the type information to display.
 // Returns error when the hover information cannot be found.
 func (s *Server) Hover(ctx context.Context, params *protocol.HoverParams) (*protocol.Hover, error) {
+	if hover, handled := s.goScriptHover(ctx, params.TextDocumentPositionParams); handled {
+		return hover, nil
+	}
 	return answerPositionRequest(ctx, s, "Hover", params.TextDocumentPositionParams,
 		s.schemaHover, s.goplsHover,
 		func(document *document) (*protocol.Hover, error) {

@@ -1,0 +1,5 @@
+{
+  "note": "measure.sh results, 24 Nov 2026, go1.27.3 linux/amd64. pre = eada71cb5 (before the native-host integration), head = d7f50746d (after). Targets: web-only must return to pre or better.",
+  "pre": {"piko":"eada71cb5","deps":683,"native_packages":"","stripped_bytes":53334279,"init_piko_bytes":680888,"init_piko_allocs":4253,"init_total_bytes":1913248,"init_total_allocs":9258},
+  "head": {"piko":"d7f50746d","deps":687,"native_packages":"piko.sh/piko/internal/sourcedebug piko.sh/piko/internal/aottypes piko.sh/piko/internal/aotmanifest piko.sh/piko/debugging","stripped_bytes":57557255,"init_piko_bytes":908360,"init_piko_allocs":5399,"init_total_bytes":2915376,"init_total_allocs":10597}
+}

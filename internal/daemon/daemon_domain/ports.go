@@ -55,11 +55,25 @@ type DaemonService interface {
 	// Returns error when the shutdown fails or the context is cancelled.
 	Stop(ctx context.Context) error
 
-	// GetHandler returns the HTTP handler for serving requests. Use it to test without
-	// starting the full server.
+	// GetHandler returns the raw final router, without the per-request carrier or trace
+	// extraction the network server adds. Use it to test without starting the full
+	// server; embedders use InProcessHandler instead.
 	//
 	// Returns http.Handler which processes incoming HTTP requests.
 	GetHandler() http.Handler
+
+	// InProcessHandler prepares the daemon to serve requests without a network listener and
+	// returns the final router wrapped with trace-context extraction and the pooled
+	// PikoRequestCtx carrier, the same wrapping the main server uses.
+	//
+	// Production daemons turn watch mode off, as RunProd does. Development daemons subscribe
+	// to coordinator build notifications for the daemon's lifetime, as RunDev does; Stop
+	// ends the subscription. Calling it again returns the same handler and changes nothing.
+	// The handler implements InProcessGate, so a host can refuse new requests and wait for
+	// the admitted ones before it calls Stop.
+	//
+	// Returns http.Handler which serves requests in-process and is safe for concurrent use.
+	InProcessHandler(ctx context.Context) http.Handler
 }
 
 // ServerAdapter defines an interface for HTTP server operations. It allows different
@@ -196,6 +210,7 @@ type RouterDependencies struct {
 // configuration. This replaces passing the full ServerConfig to BuildRouter, making the
 // router's requirements explicit and decoupled.
 type RouterConfig struct {
+	FrameworkAssets *daemon_frontend.FrameworkAssets
 	// DevAPIHandler serves the /_piko/dev/api/* REST endpoints for the dev tools overlay
 	// widget. Nil in production mode.
 	DevAPIHandler DevAPIHandlerPort
@@ -207,6 +222,15 @@ type RouterConfig struct {
 	// DevPreviewHandler serves the /_piko/dev/preview/* endpoints for dev-mode template
 	// previewing. Nil in production mode.
 	DevPreviewHandler DevPreviewHandlerPort
+
+	// GoScriptProducts serves compiled GoScript client-script products under
+	// /_piko/gs/*. Nil when the project has no product store.
+	GoScriptProducts http.Handler
+
+	// GoScriptCatalogue serves the GoScript catalogue (generation, target and
+	// diagnostics of each lang="gs" script) at /_piko/dev/gs for the dev widget and the
+	// inspector. Nil in production mode.
+	GoScriptCatalogue http.Handler
 
 	// RobotsTxtBlock holds a pre-rendered robots.txt that blocks every crawler, served in
 	// place of the stored artefact so a deploy can withhold itself from search without a
@@ -248,11 +272,8 @@ type RouterConfig struct {
 	// requests that did not arrive over TLS (directly or via a proxy).
 	ForceHTTPS bool
 
-	// WatchMode indicates whether the server is running in dev watch mode.
-	WatchMode bool
-
 	// DisableHTTPCache forces all static asset responses to use no-cache, requiring ETag
-	// revalidation on every request. This is derived from WatchMode by default but expressed
+	// revalidation on every request. Development builders set it; it is expressed
 	// as a separate flag to clarify intent.
 	DisableHTTPCache bool
 

@@ -412,6 +412,32 @@ func buildCustomTagsStaticVar(tags []string) (*goast.GenDecl, string) {
 	return &goast.GenDecl{Tok: token.VAR, Specs: []goast.Spec{spec}}, varName
 }
 
+// buildDeferredComponentsStaticVar declares the package-level map of the tags the
+// template loads on demand (piko:load) to their policy, in sorted key order.
+//
+// The policies are read from the annotated template before any midend pass, so a
+// deferred tag inside a prerendered static subtree, or on an html-target page that
+// renders without a tree, still reaches the renderer through the page's metadata.
+//
+// Takes tree (*ast_domain.TemplateAST) which is the annotated template.
+//
+// Returns *goast.GenDecl which declares the map, or nil when nothing is deferred.
+func buildDeferredComponentsStaticVar(tree *ast_domain.TemplateAST) *goast.GenDecl {
+	policies := ast_domain.DeferredComponentPolicies(tree)
+	if len(policies) == 0 {
+		return nil
+	}
+	mapType := &goast.MapType{Key: cachedIdent(StringTypeName), Value: cachedIdent(StringTypeName)}
+	elts := make([]goast.Expr, 0, len(policies))
+	for _, tag := range slices.Sorted(maps.Keys(policies)) {
+		elts = append(elts, &goast.KeyValueExpr{Key: strLit(tag), Value: strLit(policies[tag])})
+	}
+	return &goast.GenDecl{Tok: token.VAR, Specs: []goast.Spec{&goast.ValueSpec{
+		Names:  []*goast.Ident{cachedIdent(annotator_dto.CodegenDeferredComponentsDeclName)},
+		Values: []goast.Expr{&goast.CompositeLit{Type: mapType, Elts: elts}},
+	}}}
+}
+
 // buildReturnStatement creates the final return statement that provides rootAST,
 // internalMetaResult, and diagnostics to the caller.
 //
@@ -476,6 +502,12 @@ func buildInternalMetadataLiteral(result *annotator_dto.AnnotationResult, custom
 		&goast.KeyValueExpr{Key: cachedIdent("CachePolicy"), Value: cachedIdent(MainCachePolicyVarName)},
 		&goast.KeyValueExpr{Key: cachedIdent("AssetRefs"), Value: assetRefsValue},
 		&goast.KeyValueExpr{Key: cachedIdent("CustomTags"), Value: cachedIdent(customTagsVarName)},
+	}
+	if len(ast_domain.DeferredComponentPolicies(result.AnnotatedAST)) > 0 {
+		metadataFields = append(metadataFields, &goast.KeyValueExpr{
+			Key:   cachedIdent("DeferredComponents"),
+			Value: cachedIdent(annotator_dto.CodegenDeferredComponentsDeclName),
+		})
 	}
 	if result.UsesCaptcha {
 		metadataFields = append(metadataFields,

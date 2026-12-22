@@ -80,4 +80,8 @@ var (
 	// errNoRateLimiterInspector is the sentinel returned by panels when no rate-limiter
 	// inspector has been configured.
 	errNoRateLimiterInspector = errors.New("no rate-limiter inspector")
+
+	// errNoGoScriptInspector is the sentinel returned by the GoScript panel when no
+	// GoScript inspector is wired.
+	errNoGoScriptInspector = errors.New("no goscript inspector")
 )

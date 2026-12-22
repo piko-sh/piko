@@ -23,8 +23,10 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 	"piko.sh/piko/wdk/browser/internal/browser_provider_chromedp/scripts"
@@ -33,6 +35,10 @@ import (
 var (
 	// errNoHistoryEntry is returned when there is no history entry to move to.
 	errNoHistoryEntry = errors.New("no history entry in that direction")
+
+	// errListenerStopped is the cause given when a browser event listener is removed
+	// because its wait is over.
+	errListenerStopped = errors.New("browser event listener stopped")
 )
 
 // Navigate navigates to a path, prepending the server URL.
@@ -64,7 +70,7 @@ func Navigate(ctx *ActionContext, path string) error {
 // Returns error when there is no earlier entry, the navigation fails, the page does not
 // finish loading in time or ctx ends.
 func GoBack(ctx *ActionContext) error {
-	if err := navigateHistory(ctx.Ctx, -1, "GoBack"); err != nil {
+	if err := navigateHistory(ctx, -1, "GoBack"); err != nil {
 		return fmt.Errorf("navigating back: %w", err)
 	}
 	return nil
@@ -77,7 +83,7 @@ func GoBack(ctx *ActionContext) error {
 // Returns error when there is no later entry, the navigation fails, the page does not
 // finish loading in time or ctx ends.
 func GoForward(ctx *ActionContext) error {
-	if err := navigateHistory(ctx.Ctx, 1, "GoForward"); err != nil {
+	if err := navigateHistory(ctx, 1, "GoForward"); err != nil {
 		return fmt.Errorf("navigating forward: %w", err)
 	}
 	return nil
@@ -170,108 +176,6 @@ func navigateOnce(ctx *ActionContext, url string) error {
 	return nil
 }
 
-// navigateHistory moves offset entries through the session history and waits for the
-// destination document to load.
-//
-// A page restored from the back/forward cache may skip the load event, so navigation
-// checks the destination's readiness before waiting for the DOM to settle.
-//
-// Takes offset (int64) which is the signed distance to move, negative for back.
-// Takes action (string) which names the action in the timeout cause.
-//
-// Returns error when there is no entry at the offset, the navigation fails, the page does
-// not finish loading within historyNavigationTimeout or ctx ends.
-func navigateHistory(ctx context.Context, offset int64, action string) error {
-	timedCtx, cancel := context.WithTimeoutCause(ctx, historyNavigationTimeout,
-		fmt.Errorf("navigation %s exceeded %s timeout", action, historyNavigationTimeout))
-	defer cancel()
-
-	var targetIndex int64
-	err := chromedp.Run(timedCtx, chromedp.ActionFunc(func(runCtx context.Context) error {
-		current, entries, err := page.GetNavigationHistory().Do(runCtx)
-		if err != nil {
-			return fmt.Errorf("reading navigation history: %w", err)
-		}
-		targetIndex = current + offset
-		if targetIndex < 0 || targetIndex >= int64(len(entries)) {
-			return errNoHistoryEntry
-		}
-		return page.NavigateToHistoryEntry(entries[targetIndex].ID).Do(runCtx)
-	}))
-	if err != nil {
-		return withContextCause(timedCtx, err)
-	}
-
-	if err := waitForHistoryEntry(timedCtx, targetIndex); err != nil {
-		return err
-	}
-
-	if err := WaitStable(ctx, stableCheckInterval); err != nil {
-		return fmt.Errorf("waiting for page to settle: %w", err)
-	}
-	return nil
-}
-
-// waitForHistoryEntry polls until the session history index is targetIndex and the
-// document has finished loading.
-//
-// Takes targetIndex (int64) which is the history index the navigation moves to.
-//
-// Returns error carrying the cause of ctx ending, and the last lookup error if there was
-// one, when the entry is not loaded before ctx ends.
-func waitForHistoryEntry(ctx context.Context, targetIndex int64) error {
-	readyStateScript := scripts.MustGet(documentReadyStateScript)
-	ticker := time.NewTicker(DefaultPollingInterval)
-	defer ticker.Stop()
-
-	var lastErr error
-	for {
-		loaded, err := historyEntryLoaded(ctx, targetIndex, readyStateScript)
-		if loaded {
-			return nil
-		}
-		if err != nil {
-			lastErr = err
-		}
-
-		if err := waitForTick(ctx, ticker); err != nil {
-			if lastErr != nil {
-				return fmt.Errorf("waiting for history entry %d to load: %w (last error: %w)", targetIndex, err, lastErr)
-			}
-			return fmt.Errorf("waiting for history entry %d to load: %w", targetIndex, err)
-		}
-	}
-}
-
-// historyEntryLoaded reports whether the current history entry is targetIndex and its
-// document has finished loading.
-//
-// Takes targetIndex (int64) which is the history index expected to be current.
-// Takes readyStateScript (string) which reads document.readyState.
-//
-// Returns bool which is true when the entry is current and its document is complete.
-// Returns error when the history or the ready state cannot be read.
-func historyEntryLoaded(ctx context.Context, targetIndex int64, readyStateScript string) (bool, error) {
-	var readyState string
-	var current int64
-	err := chromedp.Run(ctx, chromedp.ActionFunc(func(runCtx context.Context) error {
-		var historyErr error
-		current, _, historyErr = page.GetNavigationHistory().Do(runCtx)
-		return historyErr
-	}))
-	if err != nil {
-		return false, fmt.Errorf("reading navigation history: %w", err)
-	}
-	if current != targetIndex {
-		return false, nil
-	}
-
-	if err := chromedp.Run(ctx, chromedp.Evaluate(readyStateScript, &readyState)); err != nil {
-		return false, fmt.Errorf("reading document ready state: %w", err)
-	}
-	return readyState == "complete", nil
-}
-
 // verifyPageHasContent checks that the page has a body element with content.
 //
 // Returns error when the page is unresponsive, the ready state is unexpected, no body
@@ -316,4 +220,115 @@ func getCurrentURL(ctx context.Context) string {
 		return "<unknown>"
 	}
 	return url
+}
+
+// navigateHistory moves through the tab's history by offset entries and waits until the
+// main frame shows that entry.
+//
+// It waits for the frame to commit rather than for a load event, because a page restored
+// from the back/forward cache never fires one.
+//
+// Takes ctx (*ActionContext) which provides the browser context.
+// Takes offset (int64) which is -1 to go back and 1 to go forward.
+// Takes actionName (string) which names the action in errors.
+//
+// Returns error when there is no history entry at the offset, the navigation does not
+// finish within historyNavigationTimeout, the page does not settle or ctx ends.
+func navigateHistory(ctx *ActionContext, offset int64, actionName string) error {
+	timedCtx, cancel := context.WithTimeoutCause(ctx.Ctx, historyNavigationTimeout,
+		fmt.Errorf("navigation %s exceeded %s timeout", actionName, historyNavigationTimeout))
+	defer cancel()
+
+	err := chromedp.Run(timedCtx, chromedp.ActionFunc(func(runCtx context.Context) error {
+		current, entries, err := page.GetNavigationHistory().Do(runCtx)
+		if err != nil {
+			return fmt.Errorf("reading navigation history: %w", err)
+		}
+
+		target := current + offset
+		if target < 0 || target >= int64(len(entries)) {
+			return errNoHistoryEntry
+		}
+
+		frameTree, err := page.GetFrameTree().Do(runCtx)
+		if err != nil {
+			return fmt.Errorf("reading the frame tree: %w", err)
+		}
+
+		committed, stopListening := listenForMainFrameCommit(runCtx, frameTree.Frame.ID)
+		defer stopListening()
+
+		if err := page.NavigateToHistoryEntry(entries[target].ID).Do(runCtx); err != nil {
+			return fmt.Errorf("navigating to history entry: %w", err)
+		}
+
+		select {
+		case <-committed:
+		case <-runCtx.Done():
+			return context.Cause(runCtx)
+		}
+		return waitForDocumentComplete(runCtx)
+	}))
+	if err != nil {
+		return fmt.Errorf("%s: %w", actionName, withContextCause(timedCtx, err))
+	}
+
+	if err := WaitStable(ctx.Ctx, stableCheckInterval); err != nil {
+		return fmt.Errorf("waiting for page to settle: %w", err)
+	}
+	return nil
+}
+
+// listenForMainFrameCommit returns a channel that is closed when the main frame commits a
+// navigation, whether it loads a new document, restores one from the back/forward cache,
+// or stays within the same document.
+//
+// Takes mainFrameID (cdp.FrameID) which identifies the tab's main frame.
+//
+// Returns <-chan struct{} which is closed on the first main-frame commit.
+// Returns func() which stops the listener; call it once the wait is over.
+func listenForMainFrameCommit(ctx context.Context, mainFrameID cdp.FrameID) (<-chan struct{}, func()) {
+	committed := make(chan struct{})
+	closeCommitted := sync.OnceFunc(func() { close(committed) })
+
+	listenCtx, stopListening := context.WithCancelCause(ctx)
+	chromedp.ListenTarget(listenCtx, func(ev any) {
+		var frameID cdp.FrameID
+		switch event := ev.(type) {
+		case *page.EventFrameNavigated:
+			if event.Frame == nil {
+				return
+			}
+			frameID = event.Frame.ID
+		case *page.EventNavigatedWithinDocument:
+			frameID = event.FrameID
+		default:
+			return
+		}
+		if frameID == mainFrameID {
+			closeCommitted()
+		}
+	})
+	return committed, func() { stopListening(errListenerStopped) }
+}
+
+// waitForDocumentComplete polls until the current document has finished loading.
+//
+// Returns error when ctx ends before the document is complete.
+func waitForDocumentComplete(ctx context.Context) error {
+	ticker := time.NewTicker(DefaultPollingInterval)
+	defer ticker.Stop()
+
+	js := scripts.MustGet(documentReadyStateScript)
+	for {
+		var readyState string
+		if err := chromedp.Evaluate(js, &readyState).Do(ctx); err == nil && readyState == "complete" {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		case <-ticker.C:
+		}
+	}
 }

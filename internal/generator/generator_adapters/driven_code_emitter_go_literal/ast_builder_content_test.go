@@ -29,6 +29,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
+	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/i18n/i18n_domain"
 )
@@ -437,5 +438,51 @@ func TestBuildReturnStatement_SitemapNoindex(t *testing.T) {
 		output := renderStatements(t, &annotator_dto.AnnotationResult{})
 
 		assert.NotContains(t, output, "RobotsRule")
+	})
+}
+
+func TestDeferredComponentsEmission(t *testing.T) {
+	t.Parallel()
+
+	deferring := &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{{
+		NodeType: ast_domain.NodeElement,
+		TagName:  "main",
+		Children: []*ast_domain.TemplateNode{
+			{NodeType: ast_domain.NodeElement, TagName: "pk-settings",
+				Attributes: []ast_domain.HTMLAttribute{{Name: ast_domain.DeferredLoadAttribute, Value: "manual"}}},
+			{NodeType: ast_domain.NodeElement, TagName: "pk-editor",
+				Attributes: []ast_domain.HTMLAttribute{{Name: ast_domain.DeferredLoadAttribute, Value: "idle"}}},
+			{NodeType: ast_domain.NodeElement, TagName: "pk-palette"},
+		},
+	}}}
+	print := func(t *testing.T, node any) string {
+		t.Helper()
+		var buffer bytes.Buffer
+		require.NoError(t, printer.Fprint(&buffer, token.NewFileSet(), node))
+		return buffer.String()
+	}
+
+	t.Run("declares the sorted policies of a deferring template", func(t *testing.T) {
+		t.Parallel()
+		decl := buildDeferredComponentsStaticVar(deferring)
+		require.NotNil(t, decl)
+		assert.Equal(t,
+			`var _pikoDeferredComponents = map[string]string{"pk-editor": "idle", "pk-settings": "manual"}`,
+			print(t, decl))
+	})
+
+	t.Run("the metadata literal carries them, for the tree and the html target alike", func(t *testing.T) {
+		t.Parallel()
+		literal := print(t, buildInternalMetadataLiteral(&annotator_dto.AnnotationResult{AnnotatedAST: deferring}, "customTags"))
+		assert.Contains(t, literal, "DeferredComponents: _pikoDeferredComponents")
+	})
+
+	t.Run("a template that defers nothing emits nothing", func(t *testing.T) {
+		t.Parallel()
+		eager := &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{{NodeType: ast_domain.NodeElement, TagName: "pk-palette"}}}
+		assert.Nil(t, buildDeferredComponentsStaticVar(eager))
+		assert.Nil(t, buildDeferredComponentsStaticVar(nil))
+		literal := print(t, buildInternalMetadataLiteral(&annotator_dto.AnnotationResult{AnnotatedAST: eager}, "customTags"))
+		assert.NotContains(t, literal, "DeferredComponents")
 	})
 }

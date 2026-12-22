@@ -252,8 +252,11 @@ func (p *ssrReadinessProbe) CheckReadiness(ctx context.Context) readiness.Snapsh
 //
 // Returns ReadinessInfoKeyFilter which decides the keys dropped before egress.
 func (p *ssrReadinessProbe) keyFilter() ReadinessInfoKeyFilter {
-	if p.server != nil && p.server.Container != nil {
-		if fn := p.server.Container.GetReadinessInfoKeyFilter(); fn != nil {
+	if p.server == nil {
+		return DefaultReadinessInfoKeyFilter
+	}
+	if container := p.server.container.Load(); container != nil {
+		if fn := container.GetReadinessInfoKeyFilter(); fn != nil {
 			return fn
 		}
 	}
@@ -267,10 +270,14 @@ func (p *ssrReadinessProbe) keyFilter() ReadinessInfoKeyFilter {
 // Returns monitoring_domain.HealthProbeService which runs the readiness checks.
 // Returns monitoring_domain.ProviderInfoInspector which supplies per-dependency info.
 func (p *ssrReadinessProbe) resolve() (monitoring_domain.HealthProbeService, monitoring_domain.ProviderInfoInspector) {
-	if p.server == nil || p.server.Container == nil {
+	if p.server == nil {
 		return nil, nil
 	}
-	monitoringService := p.server.Container.GetMonitoringService()
+	container := p.server.container.Load()
+	if container == nil {
+		return nil, nil
+	}
+	monitoringService := container.GetMonitoringService()
 	if monitoringService == nil {
 		return nil, nil
 	}

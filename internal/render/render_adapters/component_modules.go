@@ -20,6 +20,8 @@ package render_adapters
 
 import (
 	"context"
+	"regexp"
+	"slices"
 	"strings"
 
 	"piko.sh/piko/internal/assetpath"
@@ -126,4 +128,39 @@ func parseComponentJS(ctx context.Context, componentJS string) (*js_ast.AST, boo
 	}
 
 	return result.tree, true
+}
+
+// childTagPattern matches an element a compiled component template creates:
+// dom.el("tag", ...), whose tag is a valid custom element name.
+var childTagPattern = regexp.MustCompile(`\.el\("([a-z][a-z0-9._]*-[a-z0-9._-]*)"`)
+
+// extractChildTags lists the custom element tags a compiled component's template creates,
+// other than its own, sorted and unique. A tag the registry does not know is harmless: the
+// page asks the registry for each and drops those with no component.
+//
+// Takes componentJS (string) which is the compiled component module.
+// Takes self (string) which is the component's own tag.
+//
+// Returns []string which lists the tags, or nil when it creates none.
+func extractChildTags(componentJS string, self string) []string {
+	if componentJS == "" || len(componentJS) > maxComponentJSBytes {
+		return nil
+	}
+	seen := map[string]struct{}{}
+	for _, m := range childTagPattern.FindAllStringSubmatch(componentJS, -1) {
+		tag := m[1]
+		if tag == self || strings.HasPrefix(tag, "piko:") {
+			continue
+		}
+		seen[tag] = struct{}{}
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	tags := make([]string, 0, len(seen))
+	for tag := range seen {
+		tags = append(tags, tag)
+	}
+	slices.Sort(tags)
+	return tags
 }

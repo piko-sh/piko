@@ -102,6 +102,10 @@ type Connection struct {
 	// rate limiter status and counters.
 	rateLimiterClient pb.RateLimiterInspectorServiceClient
 
+	// goscriptClient provides access to the GoScript inspector service: the app's
+	// lang="gs" scripts.
+	goscriptClient pb.GoScriptInspectorServiceClient
+
 	// providerInfoClient provides access to the provider info service for querying
 	// registered providers across hexagons.
 	providerInfoClient pb.ProviderInfoServiceClient
@@ -187,6 +191,7 @@ func newConnectionClients(conn *grpc.ClientConn) *Connection {
 		registryClient:     pb.NewRegistryInspectorServiceClient(conn),
 		dispatcherClient:   pb.NewDispatcherInspectorServiceClient(conn),
 		rateLimiterClient:  pb.NewRateLimiterInspectorServiceClient(conn),
+		goscriptClient:     pb.NewGoScriptInspectorServiceClient(conn),
 		providerInfoClient: pb.NewProviderInfoServiceClient(conn),
 		profilingClient:    pb.NewProfilingServiceClient(conn),
 		watchdogClient:     pb.NewWatchdogInspectorServiceClient(conn),
@@ -355,6 +360,9 @@ func NewProviders(address string, opts ...Option) (*tui_domain.Providers, error)
 		},
 		RateLimiter: []tui_domain.RateLimiterInspector{
 			NewRateLimiterInspector(conn),
+		},
+		GoScript: []tui_domain.GoScriptInspector{
+			NewGoScriptInspector(conn),
 		},
 		Profiling: []tui_domain.ProfilingInspector{
 			NewProfilingInspector(conn),

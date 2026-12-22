@@ -94,15 +94,14 @@ func acquireOwnerLock(dir string) (*ownerLock, int, error) {
 
 // release closes the lock file unless the lock is nil or already released.
 //
-// Returns error when closing the file fails. Unlock errors are ignored.
+// Returns error when unlocking or closing the file fails.
 //
 // Concurrency: Calls on the same lock must not overlap.
 func (l *ownerLock) release() error {
 	if l == nil || l.file == nil {
 		return nil
 	}
-	_ = filelock.Unlock(l.file.Fd())
-	err := l.file.Close()
+	err := errors.Join(filelock.Unlock(l.file.Fd()), l.file.Close())
 	l.file = nil
 	return err
 }

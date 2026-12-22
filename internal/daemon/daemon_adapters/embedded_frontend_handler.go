@@ -72,6 +72,10 @@ type embeddedFrontendHandler struct {
 	// coreRuntimeBuild is the build of the runtime sent at the URLs of the modules with
 	// build variants.
 	coreRuntimeBuild daemon_frontend.CoreRuntimeBuild
+
+	// assets is the server's framework asset store: it holds the embedded bundles and
+	// resolves content-addressed and stable bundle names to the bytes they select.
+	assets *daemon_frontend.FrameworkAssets
 }
 
 // ServeHTTP serves a versioned or unversioned framework bundle request.
@@ -107,7 +111,7 @@ func (handler *embeddedFrontendHandler) serveVersioned(w http.ResponseWriter, r 
 		return
 	}
 
-	asset, found := findEmbeddedAsset(r, path.Join("built", handler.coreRuntimeBuild.ServedFileName(fileName)))
+	asset, found := handler.findEmbeddedAsset(r, path.Join("built", handler.coreRuntimeBuild.ServedFileName(fileName)))
 	if !found || !asset.Embedded {
 		http.NotFound(w, r)
 		return
@@ -127,16 +131,55 @@ func (handler *embeddedFrontendHandler) serveVersioned(w http.ResponseWriter, r 
 // Takes assetPath (string) which is the requested path below the bundle prefix.
 func (handler *embeddedFrontendHandler) serveUnversioned(w http.ResponseWriter, r *http.Request, assetPath string) {
 	basePath := path.Join("built", assetPath)
+	if handler.serveSelectedAsset(w, r, assetPath) {
+		return
+	}
 	if handler.serveReexportModule(w, r, basePath, assetPath) {
 		return
 	}
 
-	asset, found := findEmbeddedAsset(r, path.Join("built", handler.coreRuntimeBuild.ServedFileName(assetPath)))
+	asset, found := handler.findEmbeddedAsset(r, path.Join("built", handler.coreRuntimeBuild.ServedFileName(assetPath)))
 	if !found {
 		http.NotFound(w, r)
 		return
 	}
 	writeEmbeddedAsset(w, r, asset, basePath, headerValCacheNoCache)
+}
+
+// serveSelectedAsset serves a bundle name the framework asset store selects bytes for.
+//
+// Content-addressed names are immutable, so they are cached for good. With stable
+// framework URLs, a stable bundle name answers with the selected build's bytes, and
+// revalidates on every use, instead of re-exporting a versioned URL: an in-process host
+// relies on one URL per module whose bytes the build identifies.
+//
+// Takes w (http.ResponseWriter) which receives the bundle.
+// Takes r (*http.Request) which is the bundle request.
+// Takes assetPath (string) which is the requested path below the bundle prefix.
+//
+// Returns bool which is true when the response was written.
+func (handler *embeddedFrontendHandler) serveSelectedAsset(w http.ResponseWriter, r *http.Request, assetPath string) bool {
+	if handler.assets == nil || !isPlainFileName(assetPath) {
+		return false
+	}
+	selectedPath, immutable := handler.assets.Resolve(assetPath)
+	if !immutable && !handler.assets.StableURLs() {
+		return false
+	}
+	asset, found := handler.findEmbeddedAsset(r, selectedPath)
+	if !found {
+		if immutable {
+			http.NotFound(w, r)
+			return true
+		}
+		return false
+	}
+	cacheControl := headerValCacheNoCache
+	if immutable {
+		cacheControl = handler.versionedCacheControl
+	}
+	writeEmbeddedAsset(w, r, asset, selectedPath, cacheControl)
+	return true
 }
 
 // serveReexportModule answers an unversioned request for an embedded ES module bundle
@@ -157,15 +200,25 @@ func (handler *embeddedFrontendHandler) serveReexportModule(w http.ResponseWrite
 	if handler.runtimeVersion == "" || !strings.HasSuffix(fileName, esModuleSuffix) || !isPlainFileName(fileName) {
 		return false
 	}
-	asset, found := daemon_frontend.GetAsset(r.Context(), basePath)
+	asset, found := handler.assets.GetAsset(r.Context(), basePath)
 	if !found || !asset.Embedded {
 		return false
 	}
 
-	version := handler.versionFor(fileName)
-	module := "export * from \"./" + version + "/" + fileName + "\";\n"
+	target := "./" + handler.versionFor(fileName) + "/" + fileName
+	etagVersion := handler.versionFor(fileName)
+	if handler.assets.ImportMap() != "" {
+		// Content-addressed pages load the bundle from its immutable URL, so the stable
+		// name re-exports that same URL and the page keeps a single copy of the module.
+		if stable := path.Join(daemon_frontend.DefaultDistPath, fileName); handler.assets.PageURL(stable) != stable {
+			immutable := handler.assets.PageURL(stable)
+			target = immutable
+			etagVersion = path.Base(immutable)
+		}
+	}
+	module := "export * from \"" + target + "\";\n"
 	h := w.Header()
-	h[headerETag] = []string{reexportETagPrefix + version + `"`}
+	h[headerETag] = []string{reexportETagPrefix + etagVersion + `"`}
 	h[headerCacheControl] = headerValCacheNoCache
 	h[headerContentType] = headerValContentTypeJavaScript
 	http.ServeContent(w, r, fileName, time.Time{}, strings.NewReader(module))
@@ -237,12 +290,39 @@ func (handler *embeddedFrontendHandler) rejectUnknownVersion(w http.ResponseWrit
 func newEmbeddedFrontendHandler(
 	runtimeVersion, versionedCacheControl string,
 	coreRuntimeBuild daemon_frontend.CoreRuntimeBuild,
+	assets *daemon_frontend.FrameworkAssets,
 ) *embeddedFrontendHandler {
+	if assets == nil {
+		assets = daemon_frontend.Default()
+	}
+	if assets.StableURLs() {
+		runtimeVersion = ""
+	}
 	return &embeddedFrontendHandler{
 		runtimeVersion:        runtimeVersion,
 		coreRuntimeVersion:    coreRuntimeBuild.VersionOf(runtimeVersion),
 		versionedCacheControl: []string{versionedCacheControl},
 		coreRuntimeBuild:      coreRuntimeBuild,
+		assets:                assets,
+	}
+}
+
+// mountFrameworkRoutes serves the framework bundles at the configured dist path, and at
+// the default one when they differ, so the specifiers compiled components import stay
+// reachable. HEAD requests are answered too.
+//
+// Takes router (*chi.Mux) which receives the routes.
+// Takes dist (string) which is the configured dist serve path.
+// Takes handler (*embeddedFrontendHandler) which serves the bundles.
+func mountFrameworkRoutes(router *chi.Mux, dist string, handler *embeddedFrontendHandler) {
+	mount := func(prefix string) {
+		router.Get(prefix+"/*", handler.ServeHTTP)
+		router.Head(prefix+"/*", handler.ServeHTTP)
+	}
+	dist = strings.TrimRight(dist, "/")
+	mount(dist)
+	if dist != daemon_frontend.DefaultDistPath {
+		mount(daemon_frontend.DefaultDistPath)
 	}
 }
 
@@ -253,8 +333,8 @@ func newEmbeddedFrontendHandler(
 //
 // Takes w (http.ResponseWriter) which receives the script.
 // Takes r (*http.Request) which is the script request.
-func serveRuntimeRecovery(w http.ResponseWriter, r *http.Request) {
-	asset, found := findEmbeddedAsset(r, daemon_frontend.RuntimeRecoveryAssetPath)
+func (handler *embeddedFrontendHandler) serveRuntimeRecovery(w http.ResponseWriter, r *http.Request) {
+	asset, found := handler.findEmbeddedAsset(r, daemon_frontend.RuntimeRecoveryAssetPath)
 	if !found {
 		http.NotFound(w, r)
 		return
@@ -302,12 +382,12 @@ func isPlainFileName(name string) bool {
 //
 // Returns *daemon_frontend.EmbeddedAsset which is the asset to serve.
 // Returns bool which is false when neither the encoded nor the plain asset exists.
-func findEmbeddedAsset(r *http.Request, basePath string) (*daemon_frontend.EmbeddedAsset, bool) {
-	finalPath := daemon_frontend.DetermineBestAssetPath(r.Context(), basePath, r.Header.Get(headerAcceptEncoding))
-	if asset, found := daemon_frontend.GetAsset(r.Context(), finalPath); found {
+func (handler *embeddedFrontendHandler) findEmbeddedAsset(r *http.Request, basePath string) (*daemon_frontend.EmbeddedAsset, bool) {
+	finalPath := handler.assets.DetermineBestAssetPath(r.Context(), basePath, r.Header.Get(headerAcceptEncoding))
+	if asset, found := handler.assets.GetAsset(r.Context(), finalPath); found {
 		return asset, true
 	}
-	return daemon_frontend.GetAsset(r.Context(), basePath)
+	return handler.assets.GetAsset(r.Context(), basePath)
 }
 
 // writeEmbeddedAsset writes an embedded asset with its cache headers.

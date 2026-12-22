@@ -33,3 +33,12 @@ func TestGetSecretManager_ReturnsTheSharedManager(t *testing.T) {
 	require.NotNil(t, manager)
 	assert.Same(t, manager, GetSecretManager())
 }
+
+func TestGetSecretManagerIsASingleton(t *testing.T) {
+	t.Parallel()
+
+	manager := GetSecretManager()
+
+	assert.NotNil(t, manager)
+	assert.Same(t, manager, GetSecretManager())
+}

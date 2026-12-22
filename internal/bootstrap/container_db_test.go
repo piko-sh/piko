@@ -19,8 +19,13 @@
 package bootstrap
 
 import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strconv"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -28,6 +33,7 @@ import (
 	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/orchestrator/orchestrator_domain"
 	"piko.sh/piko/internal/persistence"
+	"piko.sh/piko/internal/registry/registry_domain"
 	"piko.sh/piko/internal/registry/registry_schema"
 	"piko.sh/piko/internal/storage/storage_schema"
 )
@@ -62,4 +68,96 @@ func TestTaskAndRecordConfigDefaultsMatchTheCode(t *testing.T) {
 		require.True(t, found, field)
 		assert.Equal(t, strconv.FormatInt(want, 10), structField.Tag.Get("default"), field)
 	}
+}
+
+// countingBlobFlusher records flushes and fails with err when set.
+type countingBlobFlusher struct {
+	err     error
+	flushes atomic.Int32
+}
+
+func (f *countingBlobFlusher) Flush(context.Context) error {
+	f.flushes.Add(1)
+	return f.err
+}
+
+func TestFlushPersistenceSnapshot(t *testing.T) {
+	t.Parallel()
+
+	healthy := &countingBlobFlusher{}
+	failing := &countingBlobFlusher{err: errors.New("disk full")}
+	c := NewContainer()
+	c.deferredBlobStores = []blobFlusher{healthy, failing, healthy}
+
+	err := c.FlushPersistenceSnapshot(t.Context())
+
+	require.ErrorIs(t, err, failing.err)
+	assert.Contains(t, err.Error(), "syncing build blobs")
+	assert.Equal(t, int32(2), healthy.flushes.Load())
+	assert.Equal(t, int32(1), failing.flushes.Load())
+}
+
+func TestFlushPersistenceSnapshot_NothingToFlush(t *testing.T) {
+	t.Parallel()
+
+	assert.NoError(t, NewContainer().FlushPersistenceSnapshot(t.Context()))
+}
+
+func TestFlushPersistenceSnapshot_CheckpointsTheOtterWAL(t *testing.T) {
+	c := newShutdownScopedContainer(t)
+	registryDAL, err := c.createOtterRegistryDAL()
+	require.NoError(t, err)
+	store, ok := registryDAL.(registry_domain.MetadataStore)
+	require.True(t, ok, "the otter registry DAL is a metadata store")
+	_, err = store.IncrementBlobRefCount(t.Context(), registry_domain.BlobReference{StorageKey: "blob-key", StorageBackendID: "disk"})
+	require.NoError(t, err)
+	walDirectory := filepath.Join(*c.serverConfig.Paths.BaseDir, ".piko", "wal", "persistence")
+	snapshots := []string{
+		filepath.Join(walDirectory, "registry", "snapshot.piko"),
+		filepath.Join(walDirectory, "orchestrator", "snapshot.piko"),
+	}
+	for _, snapshot := range snapshots {
+		require.NoFileExists(t, snapshot, "no snapshot exists before the flush")
+	}
+
+	require.NoError(t, c.FlushPersistenceSnapshot(t.Context()))
+
+	for _, snapshot := range snapshots {
+		assert.FileExists(t, snapshot, "the flush checkpoints each cache into a snapshot")
+	}
+}
+
+func TestOtterDALs_ReportAnUnusableWALDirectory(t *testing.T) {
+	directory := writeBuildTestProject(t, map[string]string{".piko": "a file where the directory should be"})
+	c := NewContainer()
+	c.serverConfig.Paths.BaseDir = new(directory)
+
+	registryDAL, registryErr := c.createOtterRegistryDAL()
+	orchestratorDAL, orchestratorErr := c.createOtterOrchestratorDAL()
+
+	require.Error(t, registryErr)
+	assert.Nil(t, registryDAL)
+	require.Error(t, orchestratorErr)
+	assert.Nil(t, orchestratorDAL)
+	assert.Nil(t, c.dbProvider)
+	info, err := os.Stat(filepath.Join(directory, ".piko"))
+	require.NoError(t, err)
+	assert.False(t, info.IsDir())
+}
+
+func TestOtterDALs_ShareOneProvider(t *testing.T) {
+	directory := writeBuildTestProject(t, nil)
+	c := NewContainer()
+	c.serverConfig.Paths.BaseDir = new(directory)
+
+	registryDAL, registryErr := c.createOtterRegistryDAL()
+	orchestratorDAL, orchestratorErr := c.createOtterOrchestratorDAL()
+
+	require.NoError(t, registryErr)
+	assert.NotNil(t, registryDAL)
+	require.NoError(t, orchestratorErr)
+	assert.NotNil(t, orchestratorDAL)
+	provider, err := c.getOtterProvider()
+	require.NoError(t, err)
+	assert.Same(t, c.dbProvider, provider)
 }

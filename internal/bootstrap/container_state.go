@@ -29,6 +29,7 @@ import (
 
 	"piko.sh/piko/internal/analytics/analytics_domain"
 	"piko.sh/piko/internal/annotator/annotator_domain"
+	"piko.sh/piko/internal/buildcapture"
 	"piko.sh/piko/internal/cache/cache_domain"
 	"piko.sh/piko/internal/capabilities"
 	"piko.sh/piko/internal/captcha/captcha_domain"
@@ -47,6 +48,7 @@ import (
 	"piko.sh/piko/internal/events/events_domain"
 	"piko.sh/piko/internal/generator/generator_adapters"
 	"piko.sh/piko/internal/generator/generator_domain"
+	"piko.sh/piko/internal/gsclient"
 	"piko.sh/piko/internal/healthprobe/healthprobe_domain"
 	"piko.sh/piko/internal/highlight/highlight_domain"
 	"piko.sh/piko/internal/i18n/i18n_domain"
@@ -85,6 +87,7 @@ import (
 // containerOnceGuards holds the sync.Once guards that make each lazily created service a
 // singleton.
 type containerOnceGuards struct {
+	frameworkOnce sync.Once
 	// sourceIndexReady publishes the source index to readers that may run before it exists.
 	sourceIndexReady atomic.Pointer[sourceset_domain.SourceIndex]
 
@@ -1012,7 +1015,9 @@ type containerFeatureFlags struct {
 
 	// sriEnabled controls whether Subresource Integrity (SRI) hashes are added to script and
 	// link tags. Nil means use the default (enabled).
-	sriEnabled *bool
+	sriEnabled       *bool
+	frameworkAssets  *daemon_frontend.FrameworkAssets
+	frameworkURLMode daemon_frontend.FrameworkURLMode
 
 	// seoProductionMode reports whether SEO artefacts are generated for a production run.
 	//
@@ -1103,6 +1108,16 @@ type containerFeatureFlags struct {
 	// mode to trigger automatic page refreshes on rebuild.
 	devHotreloadEnabled bool
 
+	// buildExtension is the registered build-capture extension, or nil. Generation and
+	// the orchestrator take the capture paths only when it is set, so a server that
+	// registered none does none of that work.
+	buildExtension buildcapture.Extension
+
+	// goScriptStore is the GoScript product store, opened on first use.
+	goScriptStore *gsclient.Store
+
+	// goScriptStoreOnce guards goScriptStore.
+	goScriptStoreOnce sync.Once
 	// viewTransitionsOff turns off View Transitions for SPA navigation in every page.
 	viewTransitionsOff bool
 
@@ -1123,12 +1138,10 @@ type containerLifecycle struct {
 	// appCancel cancels the application context during shutdown.
 	appCancel context.CancelCauseFunc
 
-	// profilingServer is the running pprof server; nil until it starts.
-	profilingServer *profiler.ServerHandle
-
-	// initialTasksDone closes when the daemon's initial tasks finish and stays nil when the
-	// daemon has no background startup tasks.
-	initialTasksDone <-chan struct{}
+	// profilingServer is the running pprof server; nil until it starts. It is atomic because
+	// an embedder may ask for the profiling address from another goroutine while Start
+	// is still building the daemon that starts it.
+	profilingServer atomic.Pointer[profiler.ServerHandle]
 
 	// onServerBound is an optional callback invoked after the main HTTP server binds to a
 	// port. Used to print the startup banner with the actual port.
@@ -1155,6 +1168,10 @@ type containerLifecycle struct {
 	// dropped before readiness info egresses off-box (registered via
 	// WithReadinessInfoKeyFilter). Nil when the built-in default filter applies.
 	readinessInfoKeyFilter func(string) bool
+
+	// initialTasks records the completion and error of the lifecycle service's initial
+	// tasks; nil when the run mode starts none (dev-i) or no daemon has been built.
+	initialTasks *initialTasksState
 
 	// typeExportCacheDirectory is the directory the package loader keeps dependency export
 	// data in, with empty retaining the loader's default under the user cache directory.
@@ -1195,14 +1212,9 @@ type containerLifecycle struct {
 	// entryResultCacheBytesOverride sets the coordinator's annotation result cache bound,
 	// with zero retaining the origin's default.
 	entryResultCacheBytesOverride int64
-}
 
-// newContainerLifecycle creates the lifecycle state with the default registry metadata
-// cache provider and no callbacks set.
-//
-// Returns containerLifecycle which holds the initial lifecycle state.
-func newContainerLifecycle() containerLifecycle {
-	lifecycle := containerLifecycle{}
-	lifecycle.metadataCacheProvider = defaultMetadataCacheProvider
-	return lifecycle
+	// daemonAssembled is set by Daemon once a builder has assembled a daemon from this
+	// container, so AwaitInitialTasks can tell "this run mode has no initial tasks" from
+	// "called before the daemon was built".
+	daemonAssembled bool
 }

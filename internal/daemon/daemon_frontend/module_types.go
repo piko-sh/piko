@@ -22,9 +22,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"html"
+	"maps"
 	"path"
+	"slices"
 	"strings"
-	"sync/atomic"
 
 	"piko.sh/json"
 )
@@ -76,15 +78,6 @@ type moduleHTMLSnapshot struct {
 	// config holds the pre-built HTML for module configuration script elements.
 	config string
 }
-
-var (
-	// cachedModuleHTML holds the current immutable snapshot of module HTML fragments.
-	cachedModuleHTML atomic.Pointer[moduleHTMLSnapshot]
-
-	// cachedDevWidgetHTML holds the HTML element for the dev tools overlay widget. Set once
-	// at startup in dev mode; empty in production.
-	cachedDevWidgetHTML atomic.Pointer[string]
-)
 
 // AnalyticsConfig holds settings for the analytics module. It supports Google Analytics
 // (GA4) direct integration and/or Google Tag Manager (GTM) container loading.
@@ -196,6 +189,9 @@ func (m FrontendModule) AssetPath() string {
 //
 // Takes build (CoreRuntimeBuild) which is the build the server sends.
 //
+// Content-addressed pages use the same import map target for this specifier and
+// for the corresponding preload and module tags.
+//
 // Returns string which is the URL path, or empty if the module is unknown.
 func (m FrontendModule) ServeURL(build CoreRuntimeBuild) string {
 	assetPath := m.AssetPath()
@@ -218,20 +214,6 @@ func (m FrontendModule) ImportURL() string {
 		return ""
 	}
 	return runtimeDistPath + path.Base(assetPath)
-}
-
-// SRIHash returns the SRI hash of the bytes a build sends at this module's URL.
-//
-// Takes build (CoreRuntimeBuild) which is the build the server sends.
-//
-// Returns string which is the integrity hash, or empty when SRI is disabled or the module
-// is unknown.
-func (m FrontendModule) SRIHash(build CoreRuntimeBuild) string {
-	assetPath := m.AssetPath()
-	if assetPath == "" {
-		return ""
-	}
-	return build.ModuleSRIHash(path.Base(assetPath))
 }
 
 // CustomFrontendModule represents a user-provided frontend JavaScript module. The content
@@ -287,59 +269,81 @@ func (m *CustomFrontendModule) AssetPath() string {
 // Takes preloadHTML (string) which contains the preload link elements.
 // Takes scriptHTML (string) which contains the script elements.
 // Takes configHTML (string) which contains the configuration elements.
-func SetModuleHTML(preloadHTML, scriptHTML, configHTML string) {
-	cachedModuleHTML.Store(&moduleHTMLSnapshot{
+func (assets *FrameworkAssets) SetModuleHTML(preloadHTML, scriptHTML, configHTML string) {
+	assets.cachedModuleHTML.Store(&moduleHTMLSnapshot{
 		preload: preloadHTML,
 		script:  scriptHTML,
 		config:  configHTML,
 	})
-	assetsGeneration.Add(1)
+	assets.generation.Add(1)
+}
+
+// moduleHTML returns the current module HTML snapshot, or an empty one before
+// SetModuleHTML.
+//
+// Returns moduleHTMLSnapshot which holds the cached fragments.
+func (assets *FrameworkAssets) moduleHTML() moduleHTMLSnapshot {
+	if assets == nil {
+		return moduleHTMLSnapshot{}
+	}
+	if snapshot := assets.cachedModuleHTML.Load(); snapshot != nil {
+		return *snapshot
+	}
+	return moduleHTMLSnapshot{}
+}
+
+// ModuleTags returns the cached framework tags, applying the nonce only to tags generated
+// by GenerateModuleHTML. Configuration data is preserved byte for byte.
+func (assets *FrameworkAssets) ModuleTags(nonce string) (preload, script, config string) {
+	snapshot := assets.moduleHTML()
+	preload, script, config = snapshot.preload, snapshot.script, snapshot.config
+	if nonce != "" {
+		attr := ` nonce="` + html.EscapeString(nonce) + `" `
+		preload = strings.ReplaceAll(preload, "<link ", "<link"+attr)
+		script = strings.ReplaceAll(script, "<script ", "<script"+attr)
+		config = strings.Replace(config, "<script ", "<script"+attr, 1)
+	}
+	return
 }
 
 // GetModulePreloadHTML returns the cached preload HTML for frontend modules.
 //
 // Returns string which contains the HTML link elements for module preloading.
-func GetModulePreloadHTML() string {
-	if snapshot := cachedModuleHTML.Load(); snapshot != nil {
-		return snapshot.preload
-	}
-	return ""
+func (assets *FrameworkAssets) GetModulePreloadHTML() string {
+	return assets.moduleHTML().preload
 }
 
 // GetModuleScriptHTML returns the cached script HTML for frontend modules.
 //
 // Returns string which contains the pre-built HTML script tags.
-func GetModuleScriptHTML() string {
-	if snapshot := cachedModuleHTML.Load(); snapshot != nil {
-		return snapshot.script
-	}
-	return ""
+func (assets *FrameworkAssets) GetModuleScriptHTML() string {
+	return assets.moduleHTML().script
 }
 
 // GetModuleConfigHTML returns the cached HTML script for frontend module settings.
 //
 // Returns string which contains the pre-rendered HTML script configuration.
-func GetModuleConfigHTML() string {
-	if snapshot := cachedModuleHTML.Load(); snapshot != nil {
-		return snapshot.config
-	}
-	return ""
+func (assets *FrameworkAssets) GetModuleConfigHTML() string {
+	return assets.moduleHTML().config
 }
 
 // SetDevWidgetHTML sets the HTML element for the dev tools overlay widget. Call once at
 // startup in dev mode.
 //
 // Takes html (string) which contains the HTML element for the dev widget.
-func SetDevWidgetHTML(html string) {
-	cachedDevWidgetHTML.Store(new(html))
-	assetsGeneration.Add(1)
+func (assets *FrameworkAssets) SetDevWidgetHTML(html string) {
+	assets.cachedDevWidgetHTML.Store(new(html))
+	assets.generation.Add(1)
 }
 
 // GetDevWidgetHTML returns the cached dev widget HTML element. Empty in production mode.
 //
 // Returns string which holds the dev widget HTML, or empty in production.
-func GetDevWidgetHTML() string {
-	if html := cachedDevWidgetHTML.Load(); html != nil {
+func (assets *FrameworkAssets) GetDevWidgetHTML() string {
+	if assets == nil {
+		return ""
+	}
+	if html := assets.cachedDevWidgetHTML.Load(); html != nil {
 		return *html
 	}
 	return ""
@@ -359,7 +363,7 @@ func GetDevWidgetHTML() string {
 // Returns scriptHTML (string) which contains script tags for module loading.
 // Returns configHTML (string) which contains a JSON script tag with module settings, or
 // an empty string if no modules have settings.
-func GenerateModuleHTML(
+func (assets *FrameworkAssets) GenerateModuleHTML(
 	build CoreRuntimeBuild,
 	moduleEntries []ModuleEntry,
 	customModules map[string]*CustomFrontendModule,
@@ -369,11 +373,10 @@ func GenerateModuleHTML(
 	allConfigs := make(map[string]any)
 
 	for _, entry := range moduleEntries {
-		url := entry.Module.ServeURL(build)
+		url, sriHash := assets.moduleURLAndIntegrity(build, entry.Module)
 		if url == "" {
 			continue
 		}
-		sriHash := entry.Module.SRIHash(build)
 		writeModulePreloadTag(&preloadBuffer, url, sriHash)
 		writeModuleScriptTag(&scriptBuffer, url, sriHash)
 
@@ -382,9 +385,10 @@ func GenerateModuleHTML(
 		}
 	}
 
-	for _, module := range customModules {
+	for _, name := range slices.Sorted(maps.Keys(customModules)) {
+		module := customModules[name]
 		url := module.ServeURL()
-		sriHash := GetSRIHash(module.AssetPath())
+		sriHash := assets.GetSRIHash(module.AssetPath())
 		writeModulePreloadTag(&preloadBuffer, url, sriHash)
 		writeModuleScriptTag(&scriptBuffer, url, sriHash)
 
@@ -411,6 +415,7 @@ func GenerateModuleHTML(
 // Takes sriHash (string) which is the SRI hash for the integrity attribute, or empty to
 // omit integrity.
 func writeModulePreloadTag(buffer *strings.Builder, url, sriHash string) {
+	url, sriHash = html.EscapeString(url), html.EscapeString(sriHash)
 	if sriHash != "" {
 		_, _ = fmt.Fprintf(buffer, "<link rel=\"modulepreload\" href=%q integrity=%q crossorigin=\"anonymous\">", url, sriHash)
 	} else {
@@ -426,6 +431,7 @@ func writeModulePreloadTag(buffer *strings.Builder, url, sriHash string) {
 // Takes sriHash (string) which is the SRI hash for the integrity attribute, or empty to
 // omit integrity.
 func writeModuleScriptTag(buffer *strings.Builder, url, sriHash string) {
+	url, sriHash = html.EscapeString(url), html.EscapeString(sriHash)
 	if sriHash != "" {
 		_, _ = fmt.Fprintf(buffer, "<script type=\"module\" src=%q integrity=%q crossorigin=\"anonymous\"></script>", url, sriHash)
 	} else {

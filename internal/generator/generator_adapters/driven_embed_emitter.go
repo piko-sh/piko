@@ -31,6 +31,7 @@ import (
 
 	"piko.sh/piko/internal/generator/generator_domain"
 	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/gsclient"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/safedisk"
 )
@@ -74,7 +75,7 @@ const (
 var (
 	// embedPayloadTrees are the .piko subtrees the runtime reads from an embedded
 	// filesystem.
-	embedPayloadTrees = []string{"blobs", "storage"}
+	embedPayloadTrees = []string{"blobs", "storage", gsclient.StoreDirectory}
 
 	// ErrEmbedGoSourceAsset reports that the embed payload holds a Go source file.
 	ErrEmbedGoSourceAsset = errors.New("embed payload holds Go source")
@@ -270,6 +271,12 @@ func (e *DrivenEmbedEmitter) copyTree(ctx context.Context, tree string) (int, []
 			return nil
 		}
 
+		if tree == gsclient.StoreDirectory {
+			private, err := gsclient.PrivateDebugFile(entryPath, e.source.Stat)
+			if err != nil || private {
+				return err
+			}
+		}
 		if copyErr := e.copyFile(ctx, e.source, entryPath); copyErr != nil {
 			return copyErr
 		}

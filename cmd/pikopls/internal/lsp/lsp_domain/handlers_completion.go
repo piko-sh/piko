@@ -38,6 +38,10 @@ func (s *Server) Completion(ctx context.Context, params *protocol.CompletionPara
 
 	l.Debug(ctx, "Completion request received", logger_domain.String("uri", params.TextDocument.URI.Filename()))
 
+	if result, handled := s.goScriptCompletion(ctx, params); handled {
+		return result, nil
+	}
+
 	if result := s.tryFastPathCompletion(ctx, params); result != nil {
 		l.Debug(ctx, "Completion: fast-path succeeded",
 			logger_domain.String("uri", params.TextDocument.URI.Filename()),

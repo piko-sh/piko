@@ -830,6 +830,8 @@ func (p *Page) Close() {
 		p.pageHelper.Close()
 	}
 
+	// Close the tab, not only its context; open tabs hold connections to the test
+	// server.
 	if p.incognitoPage != nil {
 		_ = p.incognitoPage.Close()
 	}
@@ -964,8 +966,8 @@ func (p *Page) actionCtx() *browser_provider_chromedp.ActionContext {
 	}
 }
 
-// recreatePage closes the current page and creates a fresh one. Recovers from
-// unresponsive CDP connections.
+// recreatePage closes the current page, releasing its pool slot, and creates a fresh
+// one. Recovers from unresponsive CDP connections.
 //
 // Returns error when the browser fails to create a new incognito page.
 func (p *Page) recreatePage() error {

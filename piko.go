@@ -27,14 +27,17 @@ import (
 	"net/http"
 	"os"
 	"reflect"
+	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"piko.sh/piko/internal/bootstrap"
 	"piko.sh/piko/internal/bootstrap/embedregistry"
+	"piko.sh/piko/internal/buildcapture"
 	"piko.sh/piko/internal/component/component_dto"
 	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/config/config_domain"
@@ -44,7 +47,7 @@ import (
 	"piko.sh/piko/internal/i18n/i18n_domain"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/logger/logger_dto"
-	"piko.sh/piko/internal/profiler"
+	"piko.sh/piko/internal/monitoring/monitoring_domain"
 	"piko.sh/piko/internal/schemagen/schemagen_dto"
 	"piko.sh/piko/internal/seo/seo_domain"
 	"piko.sh/piko/internal/seo/seo_dto"
@@ -110,9 +113,27 @@ const (
 	// start before the start is considered failed.
 	defaultComponentStartTimeout = 30 * time.Second
 
-	// serverStopTimeout bounds how long closing or stopping the SSR server, or stopping a
-	// previous daemon during a dev rebuild, may take.
-	serverStopTimeout = 10 * time.Second
+	// serverIdle is the lifecycle state of a server that Setup, Generate, Run and Start
+	// have not touched yet.
+	serverIdle int32 = 0
+
+	// serverBuilt is the lifecycle state of a server that Setup, Generate, RetireRelease
+	// or Run has built a container for. Start is refused from here on.
+	serverBuilt int32 = 1
+
+	// serverStarted is the lifecycle state of a server that Start has been called on,
+	// whether that Start succeeded or not. Every other entry point is refused from here on.
+	serverStarted int32 = 2
+
+	// serverClosed is the lifecycle state of a server that can never start: Close or
+	// Shutdown has been called on it, or its Start was refused because another server owns
+	// the process. Start returns ErrServerClosed from here on.
+	serverClosed int32 = 3
+
+	// stopTimeout bounds closing or stopping the SSR server, the daemon stop that Close
+	// performs for a server that Start brought up, and stopping the previous daemon during
+	// a dev-i rebuild.
+	stopTimeout = 10 * time.Second
 
 	// GenerateModeManifest is the generation mode for manifest output.
 	GenerateModeManifest = bootstrap.GenerateModeManifest
@@ -162,6 +183,58 @@ var (
 	coreRuntimeBuilds = map[string]daemon_frontend.CoreRuntimeBuild{
 		RunModeProd: daemon_frontend.CoreRuntimeBuildProduction,
 	}
+	// ErrServerAlreadyStarted is returned when Start is called on a server that Start has
+	// already been called on, or while another server in the same process is started, and
+	// when Setup, Generate, Run or RetireRelease is called on a server that Start has been
+	// called on.
+	ErrServerAlreadyStarted = errors.New("piko: server already started")
+
+	// ErrServerAlreadyBuilt is returned when Start is called on a server that Setup,
+	// Generate, Run or RetireRelease has already built.
+	ErrServerAlreadyBuilt = errors.New("piko: server already built")
+
+	// ErrMonitoringUnavailable reports that application monitoring is not enabled, so no
+	// diagnostic snapshot can be collected. Enable it with WithMonitoring.
+	ErrMonitoringUnavailable = monitoring_domain.ErrDiagnosticsUnavailable
+
+	// ErrNativeAOTUnavailable means the generator requested native outputs without a producer.
+	ErrNativeAOTUnavailable = errors.New("piko: native AOT output requested; add aotgen.Option() to cmd/generator")
+
+	// ErrServerClosed is returned when Start is called on a server that Close or Shutdown
+	// has been called on, or whose earlier Start was refused because another server owned
+	// the process.
+	ErrServerClosed = errors.New("piko: server closed")
+
+	// ErrShutdownIncomplete is returned, joined with the context's cause, when Shutdown's
+	// context ends before the teardown finished. The server keeps the process, so call
+	// Shutdown or Close again to finish it.
+	ErrShutdownIncomplete = errors.New("piko: shutdown incomplete")
+
+	// errServerShuttingDown is the cause given to an in-flight Start that Shutdown ends.
+	errServerShuttingDown = errors.New("piko: server is shutting down")
+
+	// errDrainTimeout is the cause of the context that bounds Close's wait for in-flight
+	// in-process requests.
+	errDrainTimeout = fmt.Errorf("piko: waiting for in-process requests exceeded %s", stopTimeout)
+
+	// errServerClosing is the cause given to an in-flight Start that Close ends.
+	errServerClosing = errors.New("piko: server is closing")
+
+	// errServerStopping is the cause given to an in-flight Start that Stop ends.
+	errServerStopping = errors.New("piko: server is stopping")
+
+	// errStartReturned is the cause that ends Start's own context once Start returns.
+	errStartReturned = errors.New("piko: Start returned")
+
+	// errStopTimeout is the cause of the context that bounds stopping the daemon.
+	errStopTimeout = fmt.Errorf("piko: stopping the daemon exceeded %s", stopTimeout)
+
+	// errCloseTimeout is the cause of the context that bounds Close's cleanup.
+	errCloseTimeout = fmt.Errorf("piko: Close cleanup exceeded %s", stopTimeout)
+
+	// processStartOwner is the server that Start has claimed this process for, or nil.
+	// piko keeps process-wide state, so only one server may be started at a time.
+	processStartOwner atomic.Pointer[SSRServer]
 
 	// WithComponents registers external PKC components with the Piko framework, letting
 	// third-party component libraries provide components that can be used in templates.
@@ -259,17 +332,11 @@ type PublicConfig struct {
 
 // SSRServer is the main struct for working with the Piko framework.
 type SSRServer struct {
-	// AppRouter is the HTTP router for web requests.
-	AppRouter *chi.Mux
-
-	// Container holds the dependency injection container for the server.
-	Container *bootstrap.Container
-
-	// daemon holds the running daemon service instance; nil until Run is called.
-	daemon daemon_domain.DaemonService
-
 	// interpreterProvider supplies the interpreter pool for dev-i mode.
 	interpreterProvider templater_domain.InterpreterProviderPort
+
+	// AppRouter is the HTTP router for web requests.
+	AppRouter *chi.Mux
 
 	// symbols holds optional interpreter exports for registration.
 	symbols templater_domain.SymbolExports
@@ -278,6 +345,36 @@ type SSRServer struct {
 	// invalidated, but before the new daemon starts building. This allows tests to reset spy
 	// statistics in a race-free window.
 	PreBuildHook func()
+
+	// phases holds the bootstrap steps this server runs in place of piko's own; nil, or a
+	// nil field, means piko's own step. Only tests set it.
+	phases *serverPhases
+
+	// inFlightStart describes the Start that is running, or nil. Guarded by startMutex.
+	inFlightStart *startRun
+
+	// requestGate is the gate in front of the handler Start returned, or nil until Start
+	// has returned one. Guarded by startMutex.
+	requestGate daemon_domain.InProcessGate
+
+	// container holds the dependency injection container once Setup, Generate, Run,
+	// RetireRelease or Start has built it. It is atomic because DiagnosticSnapshot,
+	// ProfilingURL and the health handlers may read it from other goroutines while Start
+	// is building it.
+	container atomic.Pointer[bootstrap.Container]
+
+	// teardownSlot is a one-slot semaphore that serialises Close and Shutdown, so a
+	// waiting Shutdown can give up when its context ends. Created by teardownOnce.
+	teardownSlot chan struct{}
+
+	// teardown records which steps of tearing down a started server are done, so a
+	// Shutdown whose context ended can be finished by a later Shutdown or Close. Guarded
+	// by teardownSlot.
+	teardown teardownProgress
+
+	// daemon holds the current daemon and its single stop; nil until Run, Start or
+	// Generate(dev-i) builds one. A dev-i rebuild swaps in a new handle.
+	daemon atomic.Pointer[daemonHandle]
 
 	// lifecycleComponents holds registered components for lifecycle management.
 	lifecycleComponents []LifecycleComponent
@@ -288,6 +385,91 @@ type SSRServer struct {
 	// lifecycleStartedCount is the number of leading lifecycle components whose OnStart has
 	// succeeded. Shutdown hooks skip OnStop for components at or beyond this index.
 	lifecycleStartedCount atomic.Int64
+	// startMutex guards inFlightStart, the move into serverStarted and the list of
+	// lifecycle components, so Close, Stop and RegisterLifecycle see a consistent view
+	// of a Start. It is never held across a blocking call.
+	startMutex sync.Mutex
+
+	// teardownOnce creates teardownSlot.
+	teardownOnce sync.Once
+
+	// lifecycleState is serverIdle, serverBuilt, serverStarted or serverClosed. Start
+	// moves it to serverStarted, and Close, Shutdown or a refused Start to serverClosed,
+	// while holding startMutex.
+	lifecycleState atomic.Int32
+
+	// touchedGlobals is set before this server first touches process-wide state (the
+	// shutdown manager, logger, frontend asset store), so Close and Shutdown on a server
+	// that never did, such as one whose Start was refused, leave that state to its owner.
+	// Cleared once a teardown has cleaned it up.
+	touchedGlobals atomic.Bool
+
+	// startAttempted is set once Start has claimed the process, so a teardown knows to
+	// drain the gate and stop the daemon Start built.
+	startAttempted atomic.Bool
+}
+
+// teardownProgress records the steps of a teardown that are done.
+type teardownProgress struct {
+	// gateDrained is set once the request gate has closed and drained.
+	gateDrained bool
+
+	// daemonStopped is set once the daemon Start built has been stopped, successfully or
+	// not, so a later teardown does not report the same failure again.
+	daemonStopped bool
+}
+
+// daemonHandle pairs a daemon with the result of stopping it, so the daemon is stopped
+// exactly once however many callers ask, and every caller waits for that stop and sees
+// its error.
+type daemonHandle struct {
+	// service is the daemon this handle stops.
+	service daemon_domain.DaemonService
+
+	// stopErr is the result of the single stop. It is written inside stopOnce.
+	stopErr error
+
+	// stopOnce runs the stop.
+	stopOnce sync.Once
+}
+
+// startRun describes a Start in progress, so Close and Stop can end it and wait for it.
+type startRun struct {
+	// cancel ends the context Start checks between its steps.
+	cancel context.CancelCauseFunc
+
+	// settled is closed once Start has returned.
+	settled chan struct{}
+}
+
+// DiagnosticSnapshot is a point-in-time view over the monitoring, watchdog, profiling
+// and span collectors.
+type DiagnosticSnapshot = monitoring_domain.DiagnosticSnapshot
+
+// DiagnosticRequest selects the trace and the limit of a diagnostic snapshot.
+type DiagnosticRequest = monitoring_domain.DiagnosticRequest
+
+// diagnosticSource is the part of the monitoring service that collects snapshots.
+type diagnosticSource interface {
+	// DiagnosticSnapshot collects a snapshot, stopping when the context ends.
+	DiagnosticSnapshot(ctx context.Context, request DiagnosticRequest) (DiagnosticSnapshot, error)
+}
+
+// serverPhases holds the bootstrap steps that assemble, build and run a server. Tests
+// replace them to drive startup without assembling a real daemon.
+type serverPhases struct {
+	// buildDaemon assembles the daemon service for a run mode.
+	buildDaemon func(ctx context.Context, runMode string, container *bootstrap.Container,
+		deps *bootstrap.Dependencies) (daemon_domain.DaemonService, error)
+
+	// awaitInitialTasks waits for the one-time tasks the daemon starts.
+	awaitInitialTasks func(ctx context.Context, container *bootstrap.Container) error
+
+	// buildProject runs a generate-mode build.
+	buildProject func(ctx context.Context, runMode string, container *bootstrap.Container) error
+
+	// listenForShutdown blocks until a shutdown signal arrives and then exits the process.
+	listenForShutdown func()
 }
 
 // Configure appends additional bootstrap options to the server based on the supplied
@@ -319,7 +501,9 @@ func (s *SSRServer) Configure(publicConfig PublicConfig) {
 // If the component also implements HealthProbe, it will be added to the health monitoring
 // system and shown via the /health, /live, and /ready endpoints.
 //
-// May be called many times, but must be called before Run.
+// May be called many times, but must be called before Run or Start. A component
+// registered once Start has been called is never started or stopped, so it is refused
+// and an error is logged.
 //
 // Takes component (LifecycleComponent) which is the component to add.
 //
@@ -329,26 +513,39 @@ func (s *SSRServer) RegisterLifecycle(component LifecycleComponent) {
 	if component == nil {
 		return
 	}
-	s.lifecycleComponents = append(s.lifecycleComponents, component)
+	s.startMutex.Lock()
+	started := s.lifecycleState.Load() == serverStarted
+	if !started {
+		s.lifecycleComponents = append(s.lifecycleComponents, component)
+	}
+	s.startMutex.Unlock()
+
+	if started {
+		ctx, l := logger_domain.From(context.Background(), log)
+		l.Error(ctx, "Lifecycle component registered after Start was called; it will not be started or stopped",
+			logger_domain.String(logger_domain.FieldStrComponent, component.Name()))
+	}
 }
 
 // Setup bootstraps the configuration and creates the DI container without starting the
 // server. Use it when you need access to services without running the daemon, such as in
-// tests.
+// tests. A server that has been set up can no longer Start.
 //
 // Returns error when the container fails to initialise.
 func (s *SSRServer) Setup() error {
+	if err := s.markBuilt(); err != nil {
+		return err
+	}
+
 	dependencies := &bootstrap.Dependencies{
 		AppRouter:           s.AppRouter,
 		InterpreterPool:     nil,
 		InterpreterProvider: nil,
 	}
 
-	container, err := bootstrap.ConfigAndContainer(context.Background(), dependencies, s.options...)
-	if err != nil {
+	if _, err := s.buildContainer(context.Background(), dependencies, s.options); err != nil {
 		return fmt.Errorf("failed to initialise container: %w", err)
 	}
-	s.Container = container
 	return nil
 }
 
@@ -409,6 +606,9 @@ func (s *SSRServer) Generate(ctx context.Context, runMode string) error {
 			runMode, GenerateModeAll, GenerateModeManifest, GenerateModeAssets, GenerateModeSQL, GenerateModeSchemas,
 			RunModeDevInterpreted)
 	}
+	if err := s.markBuilt(); err != nil {
+		return err
+	}
 
 	dependencies := &bootstrap.Dependencies{
 		AppRouter:           s.AppRouter,
@@ -427,11 +627,25 @@ func (s *SSRServer) Generate(ctx context.Context, runMode string) error {
 		return err
 	}
 
+	var extension buildcapture.Extension
+	if os.Getenv(buildcapture.EnvRequest) == "1" {
+		if runMode != GenerateModeAll {
+			return fmt.Errorf("native AOT output requires generate mode %q", GenerateModeAll)
+		}
+		extension = bootstrap.BuildExtension(container)
+		if extension == nil {
+			return ErrNativeAOTUnavailable
+		}
+		var endGeneration func()
+		ctx, endGeneration = extension.BeginGeneration(ctx)
+		defer endGeneration()
+	}
+
 	if runMode == RunModeDevInterpreted {
 		return s.replaceInterpretedDaemon(ctx, container, dependencies)
 	}
 
-	if err := bootstrap.BuildProject(ctx, runMode, container); err != nil {
+	if err := s.buildProject(ctx, runMode, container); err != nil {
 		return err
 	}
 
@@ -440,9 +654,7 @@ func (s *SSRServer) Generate(ctx context.Context, runMode string) error {
 	}
 
 	if runMode == GenerateModeAll {
-		if err := container.EmitEmbeddedRuntime(ctx); err != nil {
-			return fmt.Errorf("emitting embedded runtime payload: %w", err)
-		}
+		return emitFullGenerationOutputs(ctx, container, extension)
 	}
 
 	return nil
@@ -458,6 +670,10 @@ func (s *SSRServer) Generate(ctx context.Context, runMode string) error {
 // components fail to start, daemon bootstrap fails, or the daemon exits with an
 // unexpected error.
 func (s *SSRServer) Run(runMode string) error {
+	if err := s.markBuilt(); err != nil {
+		return err
+	}
+
 	ctx, l := logger_domain.From(context.Background(), log)
 	l = l.With(logger_domain.String(logger_domain.FieldStrContext, "piko.Run"))
 
@@ -465,18 +681,8 @@ func (s *SSRServer) Run(runMode string) error {
 	if err != nil {
 		return err
 	}
-
-	container, err := bootstrap.ConfigAndContainer(ctx, dependencies, withCoreRuntimeBuild(runMode, withEmbeddedDefaults(runMode, s.options))...)
+	container, err := s.prepareRun(ctx, runMode, dependencies, withCoreRuntimeBuild(runMode, withEmbeddedDefaults(runMode, s.options)))
 	if err != nil {
-		return fmt.Errorf("failed during configuration bootstrap: %w", err)
-	}
-	s.Container = container
-
-	if err := s.installCrashOutput(ctx, container); err != nil {
-		return err
-	}
-
-	if err := prepareContainerForMode(ctx, container, runMode); err != nil {
 		return err
 	}
 
@@ -491,9 +697,10 @@ func (s *SSRServer) Run(runMode string) error {
 	s.registerLifecycleHealthProbes(container)
 	s.registerLifecycleShutdownHooks(ctx)
 
+	listenForShutdown := s.listenForShutdown
 	go func() {
 		defer goroutine.RecoverPanic(ctx, "piko.signalShutdownListener")
-		shutdown.ListenAndShutdown(shutdown.DefaultTimeout)
+		listenForShutdown()
 	}()
 
 	if err := s.startLifecycleComponents(ctx); err != nil {
@@ -505,44 +712,281 @@ func (s *SSRServer) Run(runMode string) error {
 	return s.startAndRunDaemon(ctx, runMode, container, dependencies)
 }
 
-// Close performs graceful cleanup of all services created during Generate(). Call this
-// after Generate() when you do not intend to call Run(), to ensure background goroutines
-// (orchestrator, coordinator, event bus, cache, etc.) are properly terminated.
+// Start assembles the server for runMode exactly as Run does, starts its lifecycle
+// components and background services, waits for the one-time initial tasks (theme
+// seeding, asset seeding) to finish, and returns an http.Handler that serves the
+// application in-process. It opens no network listener, installs no signal handlers and
+// never calls os.Exit; the embedding host owns the process.
 //
-// Safe to call multiple times.
-func (*SSRServer) Close() {
-	ctx, cancel := context.WithTimeoutCause(context.Background(), serverStopTimeout,
-		errors.New("SSR server Close exceeded 10s timeout"))
-	defer cancel()
-	shutdown.Cleanup(ctx, serverStopTimeout)
-	shutdown.Reset()
+// The returned handler wraps the final router with the same per-request carrier and
+// trace-context extraction the network server uses. Embedders use it and never
+// GetHandler, which returns the raw router. It is safe for concurrent use. Once Shutdown,
+// Stop or Close has begun it answers every new request 503 Service Unavailable with
+// Retry-After: 0, so a request never reaches a daemon that is being stopped.
+//
+// In RunModeProd the daemon turns watch mode off, as Run does. In RunModeDev and
+// RunModeDevInterpreted it subscribes to coordinator build notifications, as Run does;
+// the teardown ends that subscription.
+//
+// Unlike Run, which serves while the initial tasks run and only logs their failure, Start
+// returns only once they have finished and returns their error, so /theme.css is served
+// on the first request. Startup therefore takes longer as the asset count grows.
+//
+// ctx is checked before Start begins and between its assembly steps, and it bounds the
+// lifecycle component starts and the wait for the initial tasks. When ctx ends, Start
+// returns early with an error that wraps its cause. Building the container and the daemon
+// cannot be interrupted, so Start notices only once that step is done.
+//
+// The services Start builds are detached from ctx, so ending ctx after Start returns does
+// not stop them. A ctx that has already ended when the wait begins is reported even if the
+// tasks have finished too, so a cancelled Start fails the same way every time.
+//
+// RunModeDevInterpreted starts no initial tasks, so there Start does not wait for theme
+// seeding: /theme.css is not guaranteed on the first request in that mode.
+//
+// Start sets the shutdown drain delay to zero, because there is no load balancer to drain
+// in-process; WithShutdownDrainDelay still overrides it.
+//
+// Teardown: call Shutdown with a deadline. It refuses new requests, waits for the
+// in-flight ones, stops the daemon, runs the cleanup and frees the process for another
+// server. Close does the same with fixed time limits and no error. Both may be called
+// while Start is still running: they end it and wait for it to return first.
+//
+// Start may be called at most once per server, and not after Run, Generate, Setup or
+// RetireRelease; those are refused after Start in turn. A failed Start still counts: a
+// second call is refused whatever stage the first one reached. Only one server per process
+// may be started at a time. The process is claimed before anything is built, so a Start
+// refused because another server owns the process builds nothing, touches no
+// process-wide state and leaves the server closed; Close on it is safe and does nothing.
+// A Start that fails before it touches process-wide state frees the process at once.
+// Otherwise the process is freed by Shutdown or Close, after which a new server may Start.
+// piko keeps process-wide state (shutdown manager, frontend asset store and module HTML,
+// SRI flag, logger, OTel propagator, render caches), which the teardown cleans up.
+//
+// Takes runMode (string) which is RunModeProd, RunModeDev or RunModeDevInterpreted.
+//
+// Returns http.Handler which serves the application in-process.
+// Returns error when runMode is not a run mode, ctx has already ended, Start already ran
+// on this server (ErrServerAlreadyStarted), another server in the process is started
+// (ErrServerAlreadyStarted), Run, Generate, Setup or RetireRelease already built its
+// container (ErrServerAlreadyBuilt), Close or Shutdown was called (ErrServerClosed),
+// bootstrap or daemon assembly fails, a lifecycle component fails to start, a panic
+// occurs during startup, ctx ends or a teardown begins during startup, or an initial task
+// fails.
+func (s *SSRServer) Start(ctx context.Context, runMode string) (handler http.Handler, err error) {
+	if !isRunMode(runMode) {
+		return nil, fmt.Errorf("run mode %q is not one of %q, %q or %q",
+			runMode, RunModeProd, RunModeDev, RunModeDevInterpreted)
+	}
+	if ctx.Err() != nil {
+		return nil, fmt.Errorf("start cancelled before it began: %w", context.Cause(ctx))
+	}
+
+	startCtx, run, err := s.beginStart(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer s.finishStart(run)
+
+	serviceCtx, l := logger_domain.From(context.WithoutCancel(ctx), log)
+	l = l.With(logger_domain.String(logger_domain.FieldStrContext, "piko.Start"))
+
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			l.Warn(serviceCtx, "Panic during Start",
+				logger_domain.String("panic", fmt.Sprint(recovered)),
+				logger_domain.String("stack", string(debug.Stack())))
+			panicErr := s.stopAfterFailedStart(fmt.Errorf("piko: panic during Start: %v", recovered))
+			if s.touchedGlobals.Load() {
+				shutdown.Cleanup(serviceCtx, shutdown.DefaultTimeout)
+			}
+			s.releaseUntouchedProcess()
+			handler = nil
+			err = panicErr
+		}
+	}()
+
+	daemonService, container, err := s.startInProcess(startCtx, serviceCtx, runMode)
+	if err != nil {
+		s.releaseUntouchedProcess()
+		return nil, err
+	}
+
+	if awaitErr := s.awaitInitialTasks(startCtx, container); awaitErr != nil {
+		return nil, s.stopAfterFailedStart(fmt.Errorf("waiting for initial tasks: %w", awaitErr))
+	}
+
+	inProcess := daemonService.InProcessHandler(serviceCtx)
+	s.recordRequestGate(inProcess)
+	return inProcess, nil
 }
 
-// Stop initiates a graceful shutdown of the running daemon service.
+// Shutdown tears down a server brought up with Start, honouring ctx's deadline
+// throughout. In order it:
+//
+//  1. ends a Start that is still running and waits for it to return;
+//  2. closes the in-process request gate, so new requests are answered 503, and waits
+//     for the requests already admitted to return;
+//  3. stops the daemon, bounded by ctx;
+//  4. runs the process-wide cleanup (lifecycle components' OnStop, logger, services)
+//     with the time ctx has left;
+//  5. frees the process, so another server may Start.
+//
+// If ctx ends first, Shutdown returns an error that wraps ErrShutdownIncomplete and the
+// cause, and the server keeps the process: call Shutdown or Close again to finish. The
+// steps already done are not repeated; cleanup functions the deadline skipped are not
+// run again. A long-lived in-flight request (an event stream, a hijacked connection)
+// keeps step 2 waiting until it returns, so end those before calling Shutdown or give
+// it a deadline.
+//
+// Shutdown is safe to call concurrently and more than once: concurrent calls run one at
+// a time, and a call after a completed teardown returns nil. A server that never touched
+// process-wide state (it was never built, or its Start was refused) has nothing to clean
+// up, so Shutdown only marks it closed. After Shutdown, Start returns ErrServerClosed.
+//
+// Shutdown does not stop a daemon that Run or Generate built; those are stopped by the
+// shutdown hooks the cleanup runs, as with Close.
+//
+// Returns error wrapping ErrShutdownIncomplete and the context's cause when ctx ends
+// before the teardown finished, or the daemon's stop error when the daemon failed to
+// stop for another reason; the teardown still completes in that case.
+func (s *SSRServer) Shutdown(ctx context.Context) error {
+	release, err := s.acquireTeardown(ctx)
+	if err != nil {
+		return shutdownIncomplete(err)
+	}
+	defer release()
+
+	if err := s.settleInFlightStartWithin(ctx, errServerShuttingDown); err != nil {
+		return shutdownIncomplete(err)
+	}
+	s.markClosed()
+
+	var stopErr error
+	if s.startAttempted.Load() {
+		if err := s.drainRequestGate(ctx); err != nil {
+			return shutdownIncomplete(err)
+		}
+		stopErr = s.stopStartedDaemon(ctx)
+		if ctx.Err() != nil {
+			return shutdownIncomplete(errors.Join(stopErr, context.Cause(ctx)))
+		}
+	}
+
+	if err := s.cleanupGlobals(ctx); err != nil {
+		return shutdownIncomplete(err)
+	}
+	s.releaseProcess()
+	return stopErr
+}
+
+// Close performs graceful cleanup of all services created during Generate, Run or Start.
+// Call this after Generate when you do not intend to call Run. For a server brought up
+// with Start, prefer Shutdown, which honours a deadline and reports an incomplete
+// teardown; Close is Shutdown with fixed time limits that logs instead of returning.
+//
+// For a server brought up with Start, Close also refuses new in-process requests, waits
+// for the in-flight ones and stops the daemon when Stop has not already done so, so no
+// background work outlives it. A Start that is still running is ended first, and Close
+// waits for it to return. Waiting for requests, stopping the daemon and running the
+// cleanup each have their own time limit, so a slow step does not take time from the
+// next.
+//
+// Close on a server that never touched process-wide state, such as one whose Start was
+// refused because another server owns the process, does nothing to that state, so it
+// never stops the server that is already running. After Close, Start returns
+// ErrServerClosed.
+//
+// Safe to call multiple times.
+func (s *SSRServer) Close() {
+	ctx, l := logger_domain.From(context.Background(), log)
+	release, _ := s.acquireTeardown(ctx)
+	defer release()
+
+	s.settleInFlightStart(errServerClosing)
+	s.markClosed()
+
+	if s.startAttempted.Load() {
+		drainCtx, cancelDrain := context.WithTimeoutCause(ctx, stopTimeout, errDrainTimeout)
+		if err := s.drainRequestGate(drainCtx); err != nil {
+			l.Warn(ctx, "In-process requests were still running when Close stopped waiting", logger_domain.Error(err))
+		}
+		cancelDrain()
+
+		stopCtx, cancelStop := context.WithTimeoutCause(ctx, stopTimeout, errStopTimeout)
+		if err := s.stopStartedDaemon(stopCtx); err != nil {
+			l.Warn(ctx, "Stopping the daemon during Close failed", logger_domain.Error(err))
+		}
+		cancelStop()
+	}
+
+	cleanupCtx, cancelCleanup := context.WithTimeoutCause(ctx, stopTimeout, errCloseTimeout)
+	defer cancelCleanup()
+	if err := s.cleanupGlobals(cleanupCtx); err != nil {
+		l.Warn(ctx, "Close cleanup did not finish in time", logger_domain.Error(err))
+	}
+	s.releaseProcess()
+}
+
+// Stop initiates a graceful shutdown of the running daemon service, bounded by a fixed
+// time limit. Prefer Shutdown, which also drains requests, runs the cleanup and honours
+// the caller's deadline.
+//
+// After Start, Stop closes the in-process request gate, so later requests are answered
+// 503, but does not wait for the requests already in flight: call it only once they have
+// finished, then call Close. It ends the development build subscription Start set up, and
+// with a zero shutdown drain delay (the default for Start) it returns without a drain
+// wait. A Start that is still running is ended first, and Stop waits for it to return.
+//
+// The daemon is stopped once: concurrent and later calls wait for that stop and return
+// its result.
 //
 // Returns error when the shutdown fails or times out.
 func (s *SSRServer) Stop() error {
-	if s.daemon == nil {
-		return nil
+	s.settleInFlightStart(errServerStopping)
+	if gate := s.currentRequestGate(); gate != nil {
+		gate.CloseGate()
 	}
-	ctx, cancel := context.WithTimeoutCause(context.Background(), serverStopTimeout,
-		errors.New("SSR server Stop exceeded 10s timeout"))
+	ctx, cancel := context.WithTimeoutCause(context.Background(), stopTimeout, errStopTimeout)
 	defer cancel()
-	return s.daemon.Stop(ctx)
+	return s.stopDaemon(ctx)
 }
 
-// GetHandler returns the HTTP handler for serving requests, or nil if the daemon has not
+// GetHandler returns the raw router for serving requests, or nil if the daemon has not
 // been built yet.
 //
-// Use it to test without starting the full server. The daemon must be built first via
-// Generate or Run.
+// The raw router has no per-request carrier or trace extraction; RealIPMiddleware
+// backfills a bare carrier without DevelopmentMode or OtelExtracted. Embedders must use
+// the handler returned by Start. GetHandler remains for piko's own test harnesses, which
+// build the daemon with Generate in dev-i mode.
 //
-// Returns http.Handler which processes incoming HTTP requests.
+// Returns http.Handler which processes incoming HTTP requests, or nil before the daemon
+// is built.
 func (s *SSRServer) GetHandler() http.Handler {
-	if s.daemon == nil {
+	daemon := s.currentDaemon()
+	if daemon == nil {
 		return nil
 	}
-	return s.daemon.GetHandler()
+	return daemon.GetHandler()
+}
+
+// DiagnosticSnapshot collects a snapshot from the running server's monitoring
+// collectors. It starts no polling and enables no collector. The server satisfies
+// debugging.MonitoringProvider, so it can be passed to debugging.MonitoringHandler;
+// mount that handler only where trusted clients can reach it.
+//
+// Takes request (DiagnosticRequest) which selects the trace and the limit.
+//
+// Returns DiagnosticSnapshot which holds what was collected.
+// Returns error wrapping ErrMonitoringUnavailable when monitoring is not enabled, or
+// carrying the context cause when the context ends during collection.
+func (s *SSRServer) DiagnosticSnapshot(ctx context.Context, request DiagnosticRequest) (DiagnosticSnapshot, error) {
+	source := s.diagnosticSource()
+	if source == nil {
+		var missing *monitoring_domain.Service
+		return missing.DiagnosticSnapshot(ctx, request)
+	}
+	return source.DiagnosticSnapshot(ctx, request)
 }
 
 // RetireRelease garbage-collects a retired release from the registry backend.
@@ -559,6 +1003,10 @@ func (s *SSRServer) GetHandler() http.Handler {
 //
 // Returns error when the container cannot be initialised or the retire fails.
 func (s *SSRServer) RetireRelease(ctx context.Context, release string) error {
+	if err := s.markBuilt(); err != nil {
+		return err
+	}
+
 	dependencies, err := s.buildDependencies(ctx, RunModeProd)
 	if err != nil {
 		return fmt.Errorf("building dependencies to retire release %q: %w", release, err)
@@ -568,6 +1016,494 @@ func (s *SSRServer) RetireRelease(ctx context.Context, release string) error {
 		return fmt.Errorf("initialising container to retire release %q: %w", release, err)
 	}
 	return container.RetireRegistryRelease(ctx, release)
+}
+
+// diagnosticSource resolves the monitoring service from the container at call time,
+// because the container is built after the application obtains the server.
+//
+// Returns diagnosticSource which collects snapshots, or nil when monitoring is off.
+func (s *SSRServer) diagnosticSource() diagnosticSource {
+	if s == nil {
+		return nil
+	}
+	container := s.container.Load()
+	if container == nil {
+		return nil
+	}
+	source, ok := container.GetMonitoringService().(diagnosticSource)
+	if !ok {
+		return nil
+	}
+	return source
+}
+
+// buildContainer builds the server's container from options and publishes it. It marks
+// the server as having touched process-wide state first, because configuration
+// bootstrap sets up the logger and registers shutdown hooks even when it then fails.
+//
+// Takes deps (*bootstrap.Dependencies) which carries the router and interpreter
+// dependencies.
+// Takes options ([]bootstrap.Option) which are the options to build the container with.
+//
+// Returns *bootstrap.Container which is the built container, also stored on s.
+// Returns error when configuration bootstrap fails.
+func (s *SSRServer) buildContainer(
+	ctx context.Context,
+	deps *bootstrap.Dependencies,
+	options []bootstrap.Option,
+) (*bootstrap.Container, error) {
+	s.touchedGlobals.Store(true)
+	container, err := bootstrap.ConfigAndContainer(ctx, deps, options...)
+	if err != nil {
+		return nil, err
+	}
+	s.container.Store(container)
+	return container, nil
+}
+
+// prepareRun performs the part of startup that Run and Start share once the
+// dependencies are built: it builds the container for runMode, installs the crash-output
+// mirror, enables the development frontend modules in dev modes and performs the global
+// setup.
+//
+// Takes runMode (string) which is the requested run mode.
+// Takes deps (*bootstrap.Dependencies) which carries the router and interpreter
+// dependencies.
+// Takes options ([]bootstrap.Option) which are the options to build the container with.
+//
+// Returns *bootstrap.Container which is the initialised container, also stored on s.
+// Returns error when the configuration bootstrap, crash output or global setup fail.
+func (s *SSRServer) prepareRun(
+	ctx context.Context,
+	runMode string,
+	deps *bootstrap.Dependencies,
+	options []bootstrap.Option,
+) (*bootstrap.Container, error) {
+	container, err := s.buildContainer(ctx, deps, options)
+	if err != nil {
+		return nil, fmt.Errorf("failed during configuration bootstrap: %w", err)
+	}
+
+	if err := s.installCrashOutput(ctx, container); err != nil {
+		return nil, err
+	}
+
+	if err := prepareContainerForMode(ctx, container, runMode); err != nil {
+		return nil, err
+	}
+
+	return container, nil
+}
+
+// startInProcess performs Start's assembly: the startup Run and Start share, the
+// lifecycle health probes and shutdown hooks, the lifecycle components and the daemon.
+// Unlike Run it starts no signal listener, no banner callbacks and no network servers.
+//
+// The container and the daemon are built under serviceCtx, which never ends, because
+// they outlive Start. The lifecycle components start under startCtx, whose end they see,
+// because each start is bounded and nothing outlives it. startCtx is also checked between
+// the steps, so an embedder that gives up is told so at the next step instead of after
+// the whole assembly.
+//
+// Takes startCtx (context.Context) which ends when the caller's context ends or a
+// teardown ends the Start.
+// Takes serviceCtx (context.Context) which the long-lived services are built under.
+// Takes runMode (string) which is the requested run mode.
+//
+// Returns daemon_domain.DaemonService which is the assembled daemon, also stored on s.
+// Returns *bootstrap.Container which is the container the daemon was built from.
+// Returns error when any assembly step fails or startCtx ends between steps.
+func (s *SSRServer) startInProcess(
+	startCtx context.Context,
+	serviceCtx context.Context,
+	runMode string,
+) (daemon_domain.DaemonService, *bootstrap.Container, error) {
+	deps, err := s.buildDependencies(serviceCtx, runMode)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	options := append([]bootstrap.Option{bootstrap.WithShutdownDrainDelay(0)}, s.options...)
+	container, err := s.prepareRun(serviceCtx, runMode, deps, withCoreRuntimeBuild(runMode, withEmbeddedDefaults(runMode, options)))
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := startCancelled(startCtx, "building the container"); err != nil {
+		return nil, nil, err
+	}
+
+	s.registerLifecycleHealthProbes(container)
+	s.registerLifecycleShutdownHooks(serviceCtx)
+
+	if err := s.startLifecycleComponents(startCtx); err != nil {
+		shutdown.Cleanup(serviceCtx, shutdown.DefaultTimeout)
+		return nil, nil, fmt.Errorf("failed to start lifecycle components: %w", err)
+	}
+	if err := startCancelled(startCtx, "starting the lifecycle components"); err != nil {
+		return nil, nil, err
+	}
+
+	daemonService, err := s.buildDaemon(serviceCtx, runMode, container, deps)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to bootstrap daemon: %w", err)
+	}
+	s.daemon.Store(newDaemonHandle(daemonService))
+	if err := startCancelled(startCtx, "building the daemon"); err != nil {
+		return nil, nil, s.stopAfterFailedStart(err)
+	}
+
+	return daemonService, container, nil
+}
+
+// beginStart claims the process for this server, moves it into serverStarted and records
+// the Start as in flight, so Close, Stop and Shutdown can end it and wait for it.
+//
+// The process is claimed here, before any dependency or container is built, so a Start
+// refused because another server owns the process has built nothing and touched no
+// process-wide state. Such a server moves to serverClosed: it can never start, and
+// Close on it does nothing to the owner's state.
+//
+// Returns context.Context which ends when ctx ends, when a teardown ends the Start, or
+// once Start returns.
+// Returns *startRun which describes the Start; pass it to finishStart.
+// Returns error which wraps ErrServerAlreadyStarted, ErrServerAlreadyBuilt or
+// ErrServerClosed when the server cannot start.
+func (s *SSRServer) beginStart(ctx context.Context) (context.Context, *startRun, error) {
+	s.startMutex.Lock()
+	defer s.startMutex.Unlock()
+
+	if err := startRefusal(s.lifecycleState.Load()); err != nil {
+		return nil, nil, err
+	}
+	if !processStartOwner.CompareAndSwap(nil, s) {
+		s.lifecycleState.CompareAndSwap(serverIdle, serverClosed)
+		return nil, nil, fmt.Errorf("%w: another server in this process has been started and not closed",
+			ErrServerAlreadyStarted)
+	}
+	if !s.lifecycleState.CompareAndSwap(serverIdle, serverStarted) {
+		// Setup, Generate, Run or RetireRelease won the race to build the server.
+		processStartOwner.CompareAndSwap(s, nil)
+		return nil, nil, startRefusal(s.lifecycleState.Load())
+	}
+	s.startAttempted.Store(true)
+
+	startCtx, cancel := context.WithCancelCause(ctx)
+	run := &startRun{cancel: cancel, settled: make(chan struct{})}
+	s.inFlightStart = run
+	return startCtx, run, nil
+}
+
+// startRefusal returns why a server in state cannot Start, or nil when it can.
+//
+// Takes state (int32) which is the server's lifecycle state.
+//
+// Returns error which wraps ErrServerAlreadyBuilt, ErrServerAlreadyStarted or
+// ErrServerClosed, or nil for an idle server.
+func startRefusal(state int32) error {
+	switch state {
+	case serverIdle:
+		return nil
+	case serverBuilt:
+		return fmt.Errorf("%w: Start cannot follow Run, Generate, Setup or RetireRelease", ErrServerAlreadyBuilt)
+	case serverClosed:
+		return fmt.Errorf("%w: Start cannot follow Close or Shutdown, or a Start refused for another server", ErrServerClosed)
+	default:
+		return fmt.Errorf("%w: Start runs at most once per server", ErrServerAlreadyStarted)
+	}
+}
+
+// finishStart marks the Start described by run as returned and wakes every teardown
+// waiting for it.
+//
+// Takes run (*startRun) which beginStart returned.
+func (s *SSRServer) finishStart(run *startRun) {
+	s.startMutex.Lock()
+	s.inFlightStart = nil
+	s.startMutex.Unlock()
+
+	run.cancel(errStartReturned)
+	close(run.settled)
+}
+
+// settleInFlightStart ends a Start that is still running and waits for it to return. It
+// returns at once when no Start is running.
+//
+// Takes cause (error) which is given to the Start as the reason it was ended.
+func (s *SSRServer) settleInFlightStart(cause error) {
+	_ = s.settleInFlightStartWithin(context.Background(), cause)
+}
+
+// settleInFlightStartWithin ends a Start that is still running and waits for it to
+// return, or for ctx to end. Building the container or the daemon cannot be interrupted,
+// so the wait can outlast the cancel.
+//
+// Takes cause (error) which is given to the Start as the reason it was ended.
+//
+// Returns error carrying the context cause when ctx ends before the Start returned.
+func (s *SSRServer) settleInFlightStartWithin(ctx context.Context, cause error) error {
+	s.startMutex.Lock()
+	run := s.inFlightStart
+	s.startMutex.Unlock()
+
+	if run == nil {
+		return nil
+	}
+	run.cancel(cause)
+	select {
+	case <-run.settled:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("waiting for the in-flight Start to return: %w", context.Cause(ctx))
+	}
+}
+
+// recordRequestGate keeps the gate in front of the handler Start is about to return, so
+// a teardown can close it. A handler that is not a gate (a test daemon's) is not kept.
+//
+// Takes handler (http.Handler) which is the handler Start returns.
+func (s *SSRServer) recordRequestGate(handler http.Handler) {
+	gate, ok := handler.(daemon_domain.InProcessGate)
+	if !ok {
+		return
+	}
+	s.startMutex.Lock()
+	s.requestGate = gate
+	s.startMutex.Unlock()
+}
+
+// currentRequestGate returns the gate in front of the handler Start returned, or nil.
+//
+// Returns daemon_domain.InProcessGate which is the gate, or nil before Start returned.
+func (s *SSRServer) currentRequestGate() daemon_domain.InProcessGate {
+	s.startMutex.Lock()
+	defer s.startMutex.Unlock()
+	return s.requestGate
+}
+
+// markClosed moves an idle or started server into serverClosed, so Start is refused with
+// ErrServerClosed from now on. A built server stays built: Setup, Generate and Run may
+// still be called on it, as before Close.
+func (s *SSRServer) markClosed() {
+	s.startMutex.Lock()
+	defer s.startMutex.Unlock()
+
+	if !s.lifecycleState.CompareAndSwap(serverIdle, serverClosed) {
+		s.lifecycleState.CompareAndSwap(serverStarted, serverClosed)
+	}
+}
+
+// acquireTeardown takes the teardown slot, so only one Close or Shutdown tears the server
+// down at a time.
+//
+// Returns func() which gives the slot back.
+// Returns error carrying the context cause when ctx ends before the slot is free.
+func (s *SSRServer) acquireTeardown(ctx context.Context) (func(), error) {
+	s.teardownOnce.Do(func() { s.teardownSlot = make(chan struct{}, 1) })
+	select {
+	case s.teardownSlot <- struct{}{}:
+		return func() { <-s.teardownSlot }, nil
+	case <-ctx.Done():
+		return func() {}, fmt.Errorf("waiting for another teardown of this server: %w", context.Cause(ctx))
+	}
+}
+
+// drainRequestGate closes the in-process request gate and waits for the admitted
+// requests to return. It does nothing when Start returned no gate or the gate has
+// already drained. Called with the teardown slot held.
+//
+// Returns error carrying the context cause when ctx ends before the requests return.
+func (s *SSRServer) drainRequestGate(ctx context.Context) error {
+	if s.teardown.gateDrained {
+		return nil
+	}
+	gate := s.currentRequestGate()
+	if gate == nil {
+		s.teardown.gateDrained = true
+		return nil
+	}
+	gate.CloseGate()
+	if err := gate.AwaitDrained(ctx); err != nil {
+		return err
+	}
+	s.teardown.gateDrained = true
+	return nil
+}
+
+// stopStartedDaemon stops the daemon Start built, once per teardown. Called with the
+// teardown slot held.
+//
+// Returns error when the stop fails or ctx ends during it.
+func (s *SSRServer) stopStartedDaemon(ctx context.Context) error {
+	if s.teardown.daemonStopped {
+		return nil
+	}
+	err := s.stopDaemon(ctx)
+	s.teardown.daemonStopped = true
+	return err
+}
+
+// cleanupGlobals runs the process-wide cleanup and resets the shutdown manager, but only
+// when this server touched process-wide state, so a server that never did cannot clean
+// up what belongs to the server that owns the process. Called with the teardown slot held.
+//
+// The cleanup gets the time ctx has left, or stopTimeout when ctx has no deadline.
+//
+// Returns error carrying the context cause when ctx ended before the cleanup finished;
+// the server is then still marked as having touched process-wide state.
+func (s *SSRServer) cleanupGlobals(ctx context.Context) error {
+	if !s.touchedGlobals.Load() {
+		return nil
+	}
+	budget := stopTimeout
+	if deadline, ok := ctx.Deadline(); ok {
+		budget = time.Until(deadline)
+	}
+	shutdown.Cleanup(ctx, budget)
+	if ctx.Err() != nil {
+		return fmt.Errorf("running the process cleanup: %w", context.Cause(ctx))
+	}
+	shutdown.Reset()
+	s.touchedGlobals.Store(false)
+	return nil
+}
+
+// releaseProcess frees the process for another server when this server owns it.
+func (s *SSRServer) releaseProcess() {
+	processStartOwner.CompareAndSwap(s, nil)
+}
+
+// releaseUntouchedProcess frees the process after a failed Start that touched no
+// process-wide state, so another server may Start without a Close of this one. A Start
+// that did touch it keeps the process until Close or Shutdown cleans up.
+func (s *SSRServer) releaseUntouchedProcess() {
+	if s.touchedGlobals.Load() {
+		return
+	}
+	s.releaseProcess()
+}
+
+// shutdownIncomplete marks err as an incomplete teardown.
+//
+// Takes err (error) which carries the context cause.
+//
+// Returns error which wraps ErrShutdownIncomplete and err.
+func shutdownIncomplete(err error) error {
+	return errors.Join(ErrShutdownIncomplete, err)
+}
+
+// stopDaemon stops the current daemon, once. Concurrent and later calls wait for that
+// stop and return its result.
+//
+// Returns error when the stop fails or times out.
+func (s *SSRServer) stopDaemon(ctx context.Context) error {
+	handle := s.daemon.Load()
+	if handle == nil {
+		return nil
+	}
+	if err := handle.stop(ctx); err != nil {
+		return fmt.Errorf("stopping the daemon: %w", err)
+	}
+	return nil
+}
+
+// stopAfterFailedStart stops the daemon Start built when a later step of Start fails, so
+// an embedder that answers a Start error with Close alone still releases it. The stop is
+// bounded by stopTimeout. The server stays started, so a later Start is still refused.
+//
+// Takes cause (error) which is why Start failed.
+//
+// Returns error which is cause, joined with any error from stopping the daemon.
+func (s *SSRServer) stopAfterFailedStart(cause error) error {
+	ctx, cancel := context.WithTimeoutCause(context.Background(), stopTimeout, errStopTimeout)
+	defer cancel()
+	if stopErr := s.stopDaemon(ctx); stopErr != nil {
+		return errors.Join(cause, fmt.Errorf("stopping the daemon after a failed start: %w", stopErr))
+	}
+	return cause
+}
+
+// currentDaemon returns the daemon the server holds, or nil before one is built.
+//
+// Returns daemon_domain.DaemonService which is the current daemon, or nil.
+func (s *SSRServer) currentDaemon() daemon_domain.DaemonService {
+	handle := s.daemon.Load()
+	if handle == nil {
+		return nil
+	}
+	return handle.service
+}
+
+// The bootstrap steps below each call piko's own step unless a test replaced it. They are
+// separate methods, not one table of function values, so that the linker sees only the
+// steps an entry point really reaches: a table would make Run reach BuildProject, and
+// with it the whole generator (goimports, the x/tools stdlib index), in every web-only
+// binary.
+
+// buildDaemon assembles the daemon service for a run mode.
+//
+// Takes runMode (string) which is the run mode.
+// Takes container (*bootstrap.Container) which provides the services.
+// Takes deps (*bootstrap.Dependencies) which carries the router and interpreter.
+//
+// Returns daemon_domain.DaemonService which is the assembled daemon.
+// Returns error when assembly fails.
+func (s *SSRServer) buildDaemon(ctx context.Context, runMode string, container *bootstrap.Container,
+	deps *bootstrap.Dependencies) (daemon_domain.DaemonService, error) {
+	if s.phases != nil && s.phases.buildDaemon != nil {
+		return s.phases.buildDaemon(ctx, runMode, container, deps)
+	}
+	return bootstrap.Daemon(ctx, runMode, container, deps)
+}
+
+// awaitInitialTasks waits for the one-time tasks the daemon starts.
+//
+// Takes container (*bootstrap.Container) which records the tasks.
+//
+// Returns error when a task fails or ctx ends first.
+func (s *SSRServer) awaitInitialTasks(ctx context.Context, container *bootstrap.Container) error {
+	if s.phases != nil && s.phases.awaitInitialTasks != nil {
+		return s.phases.awaitInitialTasks(ctx, container)
+	}
+	return bootstrap.AwaitInitialTasks(ctx, container)
+}
+
+// buildProject runs a generate-mode build.
+//
+// Takes runMode (string) which is the generate mode.
+// Takes container (*bootstrap.Container) which provides the services.
+//
+// Returns error when the build fails.
+func (s *SSRServer) buildProject(ctx context.Context, runMode string, container *bootstrap.Container) error {
+	if s.phases != nil && s.phases.buildProject != nil {
+		return s.phases.buildProject(ctx, runMode, container)
+	}
+	return bootstrap.BuildProject(ctx, runMode, container)
+}
+
+// listenForShutdown blocks until a shutdown signal arrives and then exits the process.
+func (s *SSRServer) listenForShutdown() {
+	if s.phases != nil && s.phases.listenForShutdown != nil {
+		s.phases.listenForShutdown()
+		return
+	}
+	shutdown.ListenAndShutdown(shutdown.DefaultTimeout)
+}
+
+// markBuilt moves the server into the built state for Setup, Generate, RetireRelease and
+// Run. These may be called again on a built server, but never on a server Start has been
+// called on.
+//
+// Returns error which wraps ErrServerAlreadyStarted when Start has been called.
+func (s *SSRServer) markBuilt() error {
+	for {
+		current := s.lifecycleState.Load()
+		if current == serverStarted {
+			return fmt.Errorf("%w: Setup, Generate, Run and RetireRelease cannot follow Start", ErrServerAlreadyStarted)
+		}
+		if current == serverBuilt || s.lifecycleState.CompareAndSwap(current, serverBuilt) {
+			return nil
+		}
+	}
 }
 
 // prepareInterpretedDependencies builds the interpreter pool and loads queued modules for
@@ -604,16 +1540,17 @@ func (s *SSRServer) replaceInterpretedDaemon(ctx context.Context, container *boo
 	if err := s.stopPreviousDaemon(ctx, container); err != nil {
 		return err
 	}
-	daemon, err := bootstrap.Daemon(ctx, RunModeDevInterpreted, container, dependencies)
+	daemon, err := s.buildDaemon(ctx, RunModeDevInterpreted, container, dependencies)
 	if err != nil {
 		return fmt.Errorf("failed to build daemon for dev-i mode: %w", err)
 	}
-	s.daemon = daemon
+	s.daemon.Store(newDaemonHandle(daemon))
 	return nil
 }
 
 // stopPreviousDaemon stops the previous interpreted daemon before resetting its services
-// and running the pre-build hook.
+// and running the pre-build hook. A daemon that Stop has already stopped is not stopped
+// again.
 //
 // A stop failure prevents the reset because the daemon may still use its services.
 //
@@ -621,15 +1558,15 @@ func (s *SSRServer) replaceInterpretedDaemon(ctx context.Context, container *boo
 //
 // Returns error when the previous daemon cannot be stopped.
 func (s *SSRServer) stopPreviousDaemon(ctx context.Context, container *bootstrap.Container) error {
-	if s.daemon != nil {
-		stopCtx, stopCancel := context.WithTimeoutCause(ctx, serverStopTimeout,
+	if previous := s.daemon.Load(); previous != nil {
+		stopCtx, stopCancel := context.WithTimeoutCause(ctx, stopTimeout,
 			errors.New("stopping previous daemon exceeded 10s timeout"))
-		stopErr := s.daemon.Stop(stopCtx)
+		stopErr := previous.stop(stopCtx)
 		stopCancel()
 		if stopErr != nil {
 			return fmt.Errorf("stopping the previous dev-i daemon: %w", stopErr)
 		}
-		s.daemon = nil
+		s.daemon.CompareAndSwap(previous, nil)
 	}
 
 	container.ResetInterpretedServices(ctx)
@@ -652,20 +1589,73 @@ func (s *SSRServer) stopPreviousDaemon(ctx context.Context, container *bootstrap
 // Returns *bootstrap.Container which is the initialised container.
 // Returns error when configuration bootstrap or global setup fails.
 func (s *SSRServer) ensureContainer(ctx context.Context, dependencies *bootstrap.Dependencies, runMode string) (*bootstrap.Container, error) {
-	if s.Container != nil {
-		return s.Container, nil
+	if existing := s.container.Load(); existing != nil {
+		return existing, nil
 	}
 
-	container, err := bootstrap.ConfigAndContainer(ctx, dependencies, withCoreRuntimeBuild(runMode, s.options)...)
+	container, err := s.buildContainer(ctx, dependencies, withCoreRuntimeBuild(runMode, s.options))
 	if err != nil {
 		return nil, fmt.Errorf("failed during configuration bootstrap for generate command: %w", err)
 	}
-	s.Container = container
 
 	if err := prepareContainerForMode(ctx, container, runMode); err != nil {
 		return nil, err
 	}
 	return container, nil
+}
+
+// stop stops the daemon the first time it is called, bounded by the first caller's ctx;
+// each caller sets its own limit (Shutdown its caller's deadline, Stop and Close
+// stopTimeout). Concurrent callers wait for that stop; every caller gets its result.
+//
+// Returns error when the daemon's stop fails or ctx ends during it.
+func (h *daemonHandle) stop(ctx context.Context) error {
+	h.stopOnce.Do(func() {
+		h.stopErr = h.service.Stop(ctx)
+	})
+	return h.stopErr
+}
+
+// newDaemonHandle wraps a daemon so it is stopped exactly once.
+//
+// Takes service (daemon_domain.DaemonService) which is the daemon to wrap.
+//
+// Returns *daemonHandle which stops service at most once.
+func newDaemonHandle(service daemon_domain.DaemonService) *daemonHandle {
+	return &daemonHandle{service: service, stopErr: nil, stopOnce: sync.Once{}}
+}
+
+// emitFullGenerationOutputs writes the outputs only a full generation produces: the
+// embedded runtime payload and, when a build-capture extension is registered (native
+// AOT), that extension's outputs such as the native AOT manifest.
+//
+// Takes container (*bootstrap.Container) which writes the outputs.
+//
+// Returns error when either output cannot be written.
+func emitFullGenerationOutputs(ctx context.Context, container *bootstrap.Container, extension buildcapture.Extension) error {
+	if err := container.EmitEmbeddedRuntime(ctx); err != nil {
+		return fmt.Errorf("emitting embedded runtime payload: %w", err)
+	}
+	if extension == nil {
+		return nil
+	}
+	if err := extension.AfterEmit(ctx); err != nil {
+		return fmt.Errorf("emitting native AOT manifest: %w", err)
+	}
+	return nil
+}
+
+// startCancelled reports whether ctx has ended, so Start can stop between its assembly
+// steps.
+//
+// Takes step (string) which names the step that has just finished.
+//
+// Returns error which wraps the cause of ctx ending, or nil while ctx is live.
+func startCancelled(ctx context.Context, step string) error {
+	if ctx.Err() == nil {
+		return nil
+	}
+	return fmt.Errorf("start cancelled after %s: %w", step, context.Cause(ctx))
 }
 
 // installCrashOutput wires the runtime crash mirror into the running process.
@@ -760,7 +1750,7 @@ func (s *SSRServer) startAndRunDaemon(ctx context.Context, runMode string, conta
 
 		if profilingConfig := container.GetProfilingConfig(); profilingConfig != nil {
 			if profilingAddress := container.GetProfilingAddress(); profilingAddress != "" {
-				bannerInfo.ProfilingURL = "http://" + profilingAddress + profiler.BasePath + "/debug/pprof/"
+				bannerInfo.ProfilingURL = profilingURLFor(profilingAddress)
 				bannerInfo.ProfilingExposed = daemon_domain.IsExposedBindAddress(profilingConfig.BindAddress)
 			}
 		}
@@ -768,11 +1758,11 @@ func (s *SSRServer) startAndRunDaemon(ctx context.Context, runMode string, conta
 		daemon_domain.PrintStartupBanner(ctx, bannerEnabled, bannerInfo)
 	})
 
-	daemonService, err := bootstrap.Daemon(ctx, runMode, container, dependencies)
+	daemonService, err := s.buildDaemon(ctx, runMode, container, dependencies)
 	if err != nil {
 		return fmt.Errorf("failed to bootstrap daemon: %w", err)
 	}
-	s.daemon = daemonService
+	s.daemon.Store(newDaemonHandle(daemonService))
 
 	return s.runDaemonForMode(ctx, runMode)
 }
@@ -790,9 +1780,9 @@ func (s *SSRServer) runDaemonForMode(ctx context.Context, runMode string) error 
 	var runErr error
 	switch runMode {
 	case RunModeProd:
-		runErr = s.daemon.RunProd(ctx)
+		runErr = s.currentDaemon().RunProd(ctx)
 	case RunModeDev, RunModeDevInterpreted:
-		runErr = s.daemon.RunDev(ctx)
+		runErr = s.currentDaemon().RunDev(ctx)
 	default:
 		return fmt.Errorf("invalid run mode: %s", runMode)
 	}
@@ -895,7 +1885,7 @@ func (s *SSRServer) registerLifecycleHealthProbes(container *bootstrap.Container
 		return
 	}
 
-	ctx, l := logger_domain.From(s.Container.GetAppContext(), log)
+	ctx, l := logger_domain.From(container.GetAppContext(), log)
 	probeCount := 0
 	for _, component := range s.lifecycleComponents {
 		if probe, ok := component.(LifecycleHealthProbe); ok {
@@ -1290,7 +2280,7 @@ func performGlobalSetup(ctx context.Context, container *bootstrap.Container, dev
 		}
 	}
 
-	if err := daemon_frontend.InitAssetStore(ctx); err != nil {
+	if err := container.FrameworkAssets().InitAssetStore(ctx); err != nil {
 		return fmt.Errorf("failed to initialise embedded asset store: %w", err)
 	}
 
@@ -1314,22 +2304,22 @@ func setupFrontendModules(ctx context.Context, container *bootstrap.Container, d
 	ctx, l := logger_domain.From(ctx, log)
 
 	if devMode {
-		daemon_frontend.SetSRIEnabled(false)
+		container.FrameworkAssets().SetSRIEnabled(false)
 	} else {
-		daemon_frontend.SetSRIEnabled(container.IsSRIEnabled())
+		container.FrameworkAssets().SetSRIEnabled(container.IsSRIEnabled())
 	}
 	for name, module := range container.GetCustomFrontendModules() {
-		if err := daemon_frontend.RegisterCustomModule(ctx, name, module.Content, module.ETag); err != nil {
+		if err := container.FrameworkAssets().RegisterCustomModule(ctx, name, module.Content, module.ETag); err != nil {
 			return fmt.Errorf("failed to register custom frontend module %q: %w", name, err)
 		}
 	}
 
-	preloadHTML, scriptHTML, configHTML := daemon_frontend.GenerateModuleHTML(
+	preloadHTML, scriptHTML, configHTML := container.FrameworkAssets().GenerateModuleHTML(
 		container.CoreRuntimeBuild(),
 		container.GetFrontendModules(),
 		container.GetCustomFrontendModules(),
 	)
-	daemon_frontend.SetModuleHTML(preloadHTML, scriptHTML, configHTML)
+	container.FrameworkAssets().SetModuleHTML(preloadHTML, scriptHTML, configHTML)
 
 	if preloadHTML != "" || scriptHTML != "" {
 		l.Internal(ctx, "Frontend modules configured",

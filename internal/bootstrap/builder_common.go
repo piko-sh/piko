@@ -20,8 +20,10 @@ package bootstrap
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
+	"runtime/debug"
 
 	"piko.sh/piko/internal/daemon/daemon_adapters"
 	"piko.sh/piko/internal/daemon/daemon_domain"
@@ -41,29 +43,127 @@ import (
 	"piko.sh/piko/internal/sourceset/sourceset_domain"
 	"piko.sh/piko/internal/templater/templater_domain"
 	"piko.sh/piko/internal/typegen/typegen_adapters"
-	"piko.sh/piko/wdk/goroutine"
 	"piko.sh/safedisk"
 )
 
-// runInitialTasksInBackground starts the lifecycle service's one-time startup tasks.
+var (
+	// errInitialTasksPanicked is the error AwaitInitialTasks reports when the initial
+	// tasks panicked instead of returning.
+	errInitialTasksPanicked = errors.New("initial tasks panicked")
+
+	// errAwaitNilContainer is the error AwaitInitialTasks returns for a nil container.
+	errAwaitNilContainer = errors.New("awaiting initial tasks: container is nil")
+
+	// errAwaitNoDaemon is the error AwaitInitialTasks returns when no daemon has been
+	// assembled from the container, so no initial tasks were started.
+	errAwaitNoDaemon = errors.New("awaiting initial tasks: no daemon has been assembled from this container")
+)
+
+// initialTasksState records the outcome of the lifecycle service's one-time initial tasks
+// so that an embedder can wait for them (see AwaitInitialTasks).
+type initialTasksState struct {
+	// err holds the error the initial tasks returned, or nil. It is written before done
+	// is closed and must only be read after done is closed.
+	err error
+
+	// done is closed once the initial tasks have returned.
+	done chan struct{}
+}
+
+// runInitialTasksInBackground spawns a goroutine that runs the lifecycle service's
+// one-time startup tasks (theme seeding, configuration loading, asset discovery). Errors
+// are logged unless the context has already been cancelled.
 //
-// Takes lifecycleService (lifecycle_domain.LifecycleService) which runs the tasks.
+// The outcome is also recorded on the container before the goroutine starts, so
+// AwaitInitialTasks can block until the tasks finish and report their error. Run keeps
+// serving while the tasks run; only an embedder that asks waits. A panic in the tasks is
+// recovered and recorded as an error, so a waiter never reports panicked seeding as done.
 //
-// Returns <-chan struct{} which closes after the tasks finish.
-//
-// Concurrency: The tasks run in a goroutine under the application's context. Errors are
-// logged unless the context has already been cancelled.
-func runInitialTasksInBackground(appCtx context.Context, lifecycleService lifecycle_domain.LifecycleService) <-chan struct{} {
-	done := make(chan struct{})
+// Takes appCtx (context.Context) which controls the lifetime of the goroutine and carries
+// its logger.
+// Takes c (*Container) which records the tasks' completion and error.
+// Takes lifecycleService (lifecycle_domain.LifecycleService) which provides the initial
+// tasks to run.
+func runInitialTasksInBackground(appCtx context.Context, c *Container, lifecycleService lifecycle_domain.LifecycleService) {
+	state := &initialTasksState{err: nil, done: make(chan struct{})}
+	c.initialTasks = state
+
 	go func() {
-		defer close(done)
-		defer goroutine.RecoverPanic(appCtx, "bootstrap.runInitialTasks")
-		if err := lifecycleService.RunInitialTasks(appCtx); err != nil && appCtx.Err() == nil {
+		defer close(state.done)
+		err := runInitialTasks(appCtx, lifecycleService)
+		state.err = err
+		if err != nil && appCtx.Err() == nil && !errors.Is(err, errInitialTasksPanicked) {
 			_, l := logger_domain.From(appCtx, log)
 			l.Error(appCtx, "Initial tasks failed", logger_domain.Error(err))
 		}
 	}()
-	return done
+}
+
+// runInitialTasks runs the lifecycle service's initial tasks and turns a panic in them
+// into an error. The stack is logged once at Warn; the returned error carries only the
+// panic value.
+//
+// Takes lifecycleService (lifecycle_domain.LifecycleService) which provides the initial
+// tasks to run.
+//
+// Returns error which is the tasks' error, or errInitialTasksPanicked wrapped with the
+// panic value when they panicked.
+func runInitialTasks(ctx context.Context, lifecycleService lifecycle_domain.LifecycleService) (err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			_, l := logger_domain.From(ctx, log)
+			l.Warn(ctx, "Initial tasks panicked",
+				logger_domain.String("panic", fmt.Sprint(recovered)),
+				logger_domain.String("stack", string(debug.Stack())))
+			err = fmt.Errorf("%w: %v", errInitialTasksPanicked, recovered)
+		}
+	}()
+	return lifecycleService.RunInitialTasks(ctx)
+}
+
+// AwaitInitialTasks blocks until the lifecycle service's initial tasks (theme seeding,
+// asset seeding) finish and returns their error.
+//
+// It returns an error wrapping the cause of ctx ending when ctx ends first; the tasks
+// keep running in the background in that case. A ctx that has already ended is reported
+// even when the tasks have finished too, so the outcome of a cancelled wait never
+// depends on scheduling. Once a daemon has been assembled from c, a run mode that starts
+// no initial tasks (dev-i) returns nil at once. Called before any daemon was assembled
+// from c, it returns an error rather than report tasks that were never started as done.
+//
+// Takes c (*Container) which is the container the daemon was built from.
+//
+// Returns error when c is nil, no daemon has been assembled from c, ctx has ended, or the
+// initial tasks failed.
+func AwaitInitialTasks(ctx context.Context, c *Container) error {
+	if c == nil {
+		return errAwaitNilContainer
+	}
+
+	state := c.initialTasks
+	if state == nil && !c.daemonAssembled {
+		return errAwaitNoDaemon
+	}
+	if ctx.Err() != nil {
+		return awaitEndedError(ctx)
+	}
+	if state == nil {
+		return nil
+	}
+
+	select {
+	case <-state.done:
+		return state.err
+	case <-ctx.Done():
+		return awaitEndedError(ctx)
+	}
+}
+
+// awaitEndedError reports why the wait for the initial tasks ended early.
+//
+// Returns error which wraps the cause of ctx ending.
+func awaitEndedError(ctx context.Context) error {
+	return fmt.Errorf("awaiting initial tasks: %w", context.Cause(ctx))
 }
 
 // wireMonitoringInspectors connects the orchestrator and registry inspectors to the
@@ -87,6 +187,10 @@ func wireMonitoringInspectors(c *Container, renderRegistry render_domain.Registr
 
 		if inspector := createProviderInfoAggregator(c); inspector != nil {
 			monitoringService.SetProviderInfoInspector(inspector)
+		}
+
+		if store := c.GoScriptStore(ctx); store != nil {
+			monitoringService.SetGoScriptInspector(goscriptInspector{store: store})
 		}
 
 		if cacheStats, ok := renderRegistry.(monitoring_domain.RenderCacheStatsProvider); ok {

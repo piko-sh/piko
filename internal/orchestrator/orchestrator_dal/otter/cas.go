@@ -22,15 +22,35 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"time"
 
 	"piko.sh/piko/internal/orchestrator/orchestrator_domain"
 )
 
+const (
+	// purgeScanFactor bounds how many terminal tasks one purge call looks at, as a multiple
+	// of how many it may delete.
+	purgeScanFactor = 4
+)
+
 var (
 	_ orchestrator_domain.TaskStoreV2 = (*DAL)(nil)
 )
+
+// purgeCursor is the (time, ID) position in the terminal index where the last purge
+// stopped looking.
+type purgeCursor struct {
+	// at is the update time of the last task looked at.
+	at time.Time
+
+	// id identifies the last task looked at.
+	id string
+
+	// started is false when the next purge starts at the beginning of the index.
+	started bool
+}
 
 // dispatchCursor is the (time, ID) position a dispatch page scan has reached in the
 // execution index.
@@ -279,7 +299,10 @@ func (d *DAL) ListExpiredNodes(_ context.Context, now time.Time, limit int) ([]s
 // PurgeTerminal deletes completed and failed tasks last written before a cutoff, keeping
 // any whose workflow still has a pending receipt.
 //
-// The DAL write lock serialises this operation.
+// The DAL write lock serialises this operation. One call looks at no more than
+// purgeScanFactor times limit tasks, so a long run of tasks that must be kept does not
+// hold the lock for long. The next call carries on from where this one stopped, so a
+// call that deletes fewer than limit tasks has not always reached the cutoff.
 //
 // Takes before (time.Time) which is the cutoff.
 // Takes limit (int) which caps the number of tasks deleted.
@@ -595,37 +618,103 @@ func (d *DAL) ownerAlive(instance string, now time.Time) bool {
 
 // purgeTerminalLocked deletes old terminal tasks. Caller must hold mu.
 //
+// It walks the terminal index in time order past tasks it must keep, such as those whose
+// workflow still has a pending receipt, as the SQL stores filter before they apply their
+// limit. It stops once limit tasks are deleted, the cutoff is reached, or it has looked at
+// purgeScanFactor times limit tasks. It starts where the previous call stopped, and from
+// the beginning again once a call reaches the cutoff.
+//
 // Takes before (time.Time) which is the cutoff.
 // Takes limit (int) which caps the number deleted.
 //
 // Returns int which is the number of tasks deleted.
-// Returns error when the cache cannot be written.
+// Returns error when the context ends or the cache cannot be written.
 func (d *DAL) purgeTerminalLocked(ctx context.Context, before time.Time, limit int) (int, error) {
 	if limit <= 0 {
 		return 0, nil
 	}
-	purged := 0
-	for _, id := range d.terminalIndex.KeysThrough(before, limit) {
-		task, found, err := d.tasks.GetIfPresent(ctx, id)
+	scanBudget := limit
+	if limit <= math.MaxInt/purgeScanFactor {
+		scanBudget = limit * purgeScanFactor
+	}
+	purged, scanned := 0, 0
+	for purged < limit && scanned < scanBudget {
+		if ctx.Err() != nil {
+			return purged, fmt.Errorf("purging terminal tasks: %w", context.Cause(ctx))
+		}
+		cursor := d.purgeCursor
+		page := d.terminalIndex.KeysAfterThrough(cursor.id, cursor.at, cursor.started, before,
+			min(limit-purged, scanBudget-scanned))
+		if len(page) == 0 {
+			d.purgeCursor = purgeCursor{}
+			return purged, nil
+		}
+		scanned += len(page)
+		lastID := page[len(page)-1]
+		lastAt, indexed := d.terminalIndex.At(lastID)
+		if !indexed {
+			d.purgeCursor = purgeCursor{}
+			return purged, fmt.Errorf("purging terminal tasks: task %s left the index", lastID)
+		}
+		d.purgeCursor = purgeCursor{at: lastAt, id: lastID, started: true}
+		deleted, err := d.purgeTerminalPageLocked(ctx, page, before)
+		purged += deleted
 		if err != nil {
 			return purged, err
 		}
-		if !found {
-			d.terminalIndex.Remove(id)
-			continue
-		}
-		if !task.UpdatedAt.Before(before) || d.hasPendingReceiptLocked(task.WorkflowID) {
-			continue
-		}
-		d.rememberTask(ctx, id)
-		if err := d.tasks.Invalidate(ctx, id); err != nil {
-			return purged, err
-		}
-		d.unindexTaskLocked(task)
-		d.forgetPublished(id)
-		purged++
 	}
 	return purged, nil
+}
+
+// purgeTerminalPageLocked deletes the tasks of one page of the terminal index that may be
+// purged. Caller must hold mu.
+//
+// Takes ids ([]string) which holds the page.
+// Takes before (time.Time) which is the cutoff.
+//
+// Returns int which is the number of tasks deleted.
+// Returns error when the cache cannot be read or written.
+func (d *DAL) purgeTerminalPageLocked(ctx context.Context, ids []string, before time.Time) (int, error) {
+	purged := 0
+	for _, id := range ids {
+		deleted, err := d.purgeTerminalTaskLocked(ctx, id, before)
+		if err != nil {
+			return purged, err
+		}
+		if deleted {
+			purged++
+		}
+	}
+	return purged, nil
+}
+
+// purgeTerminalTaskLocked deletes one terminal task when it was last written before the
+// cutoff and its workflow has no pending receipt. Caller must hold mu.
+//
+// Takes id (string) which identifies the task.
+// Takes before (time.Time) which is the cutoff.
+//
+// Returns bool which is true when the task was deleted.
+// Returns error when the cache cannot be read or written.
+func (d *DAL) purgeTerminalTaskLocked(ctx context.Context, id string, before time.Time) (bool, error) {
+	task, found, err := d.tasks.GetIfPresent(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	if !found {
+		d.terminalIndex.Remove(id)
+		return false, nil
+	}
+	if !task.UpdatedAt.Before(before) || d.hasPendingReceiptLocked(task.WorkflowID) {
+		return false, nil
+	}
+	d.rememberTask(ctx, id)
+	if err := d.tasks.Invalidate(ctx, id); err != nil {
+		return false, err
+	}
+	d.unindexTaskLocked(task)
+	d.forgetPublished(id)
+	return true, nil
 }
 
 // hasPendingReceiptLocked reports whether a workflow has a receipt still waiting. Caller

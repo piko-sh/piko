@@ -1,0 +1,52 @@
+#piko.aot-types/1
+fn 21 1 33 2 aaa
+use 21 1 action TimelineAction
+use 21 1 ref TimelineAction
+fn 35 1 47 2 aaa
+use 35 1 action TimelineAction
+use 35 1 ref TimelineAction
+fn 49 1 53 2 aanaa
+fn 55 1 81 2 aan
+use 55 1 action TimelineAction
+use 55 1 ref TimelineAction
+use 55 1 time TimelineAction
+fn 83 1 113 2 aan
+use 83 1 action TimelineAction
+use 83 1 ref TimelineAction
+use 83 1 class TimelineAction
+use 83 1 time TimelineAction
+fn 115 1 125 2 aa
+use 115 1 action TimelineAction
+use 115 1 ref TimelineAction
+fn 127 1 160 2 aanaa
+use 127 1 ref TimelineAction
+use 127 1 action TimelineAction
+use 127 1 time TimelineAction
+use 127 1 value TimelineAction
+fn 162 1 172 2 aana
+rec 162 1 1 TimelineAction
+use 162 1 ref TimelineAction
+use 162 1 speed TimelineAction
+use 162 1 time TimelineAction
+fn 174 1 184 2 aana
+rec 174 1 1 TimelineAction
+use 174 1 ref TimelineAction
+use 174 1 speed TimelineAction
+use 174 1 time TimelineAction
+fn 197 1 237 2 an
+fn 248 1 293 2 aannan
+fn 341 1 360 2 a
+use 341 1 media TimelineEntry
+use 341 1 actions TimelineEntry
+fn 362 1 443 2 a
+use 362 1 media TimelineEntry
+fn 381 41 381 66 aa
+rec 381 41 0 TimelineAction
+rec 381 41 1 TimelineAction
+use 381 41 time TimelineAction
+field left n
+field speed n
+field time n
+field top n
+type TimelineAction time:n action:v ref:v speed:v class:v value:v params:v
+type TimelineEntry media:v actions:[]@TimelineAction

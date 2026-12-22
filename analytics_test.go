@@ -285,3 +285,91 @@ func TestAddAnalyticsProperty_DropsPropertiesBeyondTheLimit(t *testing.T) {
 	assert.Len(t, pctx.AnalyticsProperties, maxAnalyticsProperties)
 	assert.NotContains(t, pctx.AnalyticsProperties, fmt.Sprintf("key-%d", maxAnalyticsProperties))
 }
+
+// recordingCollector is an analytics collector that hands each event's client IP and
+// event name to received.
+type recordingCollector struct {
+	// received carries the client IP and event name of each collected event.
+	received chan [2]string
+}
+
+func (*recordingCollector) Start(_ context.Context) {}
+
+func (c *recordingCollector) Collect(_ context.Context, event *analytics_dto.Event) error {
+	c.received <- [2]string{event.ClientIP, event.EventName}
+	return nil
+}
+
+func (*recordingCollector) Flush(_ context.Context) error { return nil }
+
+func (*recordingCollector) Close(_ context.Context) error { return nil }
+
+func (*recordingCollector) Name() string { return "recording" }
+
+func TestSetAnalyticsActionName(t *testing.T) {
+	pctx := daemon_dto.AcquirePikoRequestCtx()
+	defer daemon_dto.ReleasePikoRequestCtx(pctx)
+	ctx := daemon_dto.WithPikoRequestCtx(t.Context(), pctx)
+
+	SetAnalyticsActionName(ctx, "contact.submit")
+	assert.Equal(t, "contact.submit", pctx.AnalyticsActionName)
+
+	SetAnalyticsActionName(t.Context(), "ignored")
+}
+
+func TestAnalyticsNamesAreClamped(t *testing.T) {
+	pctx := daemon_dto.AcquirePikoRequestCtx()
+	defer daemon_dto.ReleasePikoRequestCtx(pctx)
+	ctx := daemon_dto.WithPikoRequestCtx(t.Context(), pctx)
+	longName := strings.Repeat("n", 4096)
+
+	SetAnalyticsEventName(ctx, longName)
+	SetAnalyticsActionName(ctx, longName)
+
+	assert.Less(t, len(pctx.AnalyticsEventName), len(longName), "a long event name is shortened")
+	assert.Less(t, len(pctx.AnalyticsActionName), len(longName), "a long action name is shortened")
+}
+
+func TestAddAnalyticsPropertyDropsPropertiesPastTheLimit(t *testing.T) {
+	pctx := daemon_dto.AcquirePikoRequestCtx()
+	defer daemon_dto.ReleasePikoRequestCtx(pctx)
+	ctx := daemon_dto.WithPikoRequestCtx(t.Context(), pctx)
+
+	for index := range maxAnalyticsProperties + 1 {
+		AddAnalyticsProperty(ctx, fmt.Sprintf("key-%d", index), "value")
+	}
+
+	assert.Len(t, pctx.AnalyticsProperties, maxAnalyticsProperties)
+	assert.NotContains(t, pctx.AnalyticsProperties, fmt.Sprintf("key-%d", maxAnalyticsProperties))
+}
+
+// TestTrackAnalyticsEvent is not parallel: it starts the process-wide analytics service
+// and shutdown manager.
+func TestTrackAnalyticsEvent(t *testing.T) {
+	shutdown.Reset()
+	t.Cleanup(func() {
+		shutdown.Cleanup(context.Background(), stopTimeout)
+		shutdown.Reset()
+	})
+
+	TrackAnalyticsEvent(t.Context(), nil)
+	TrackAnalyticsEvent(t.Context(), &analytics_dto.Event{EventName: "before-start"})
+
+	collector := &recordingCollector{received: make(chan [2]string, 1)}
+	container := bootstrap.NewContainer(WithBackendAnalytics(collector))
+	require.NotNil(t, container.GetAnalyticsService())
+
+	pctx := daemon_dto.AcquirePikoRequestCtx()
+	defer daemon_dto.ReleasePikoRequestCtx(pctx)
+	pctx.ClientIP = "198.51.100.7"
+	ctx := daemon_dto.WithPikoRequestCtx(t.Context(), pctx)
+
+	TrackAnalyticsEvent(ctx, &analytics_dto.Event{EventName: "signup"})
+
+	select {
+	case received := <-collector.received:
+		assert.Equal(t, [2]string{"198.51.100.7", "signup"}, received, "the event is enriched from the request")
+	case <-time.After(10 * time.Second):
+		require.Fail(t, "the collector never received the event")
+	}
+}

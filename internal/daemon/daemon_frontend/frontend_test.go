@@ -237,32 +237,29 @@ func TestGenerateModuleHTML(t *testing.T) {
 	})
 }
 
-func TestSetModuleHTML_GetModulePreloadHTML(t *testing.T) {
-	SetModuleHTML(
-		"<link preload-test>",
-		"<script script-test>",
-		"<script config-test>",
-	)
-
-	assert.Equal(t, "<link preload-test>", GetModulePreloadHTML())
-	assert.Equal(t, "<script script-test>", GetModuleScriptHTML())
-	assert.Equal(t, "<script config-test>", GetModuleConfigHTML())
-}
-
-func TestSetModuleHTML_EmptyValues(t *testing.T) {
-	SetModuleHTML("", "", "")
-
-	assert.Empty(t, GetModulePreloadHTML())
-	assert.Empty(t, GetModuleScriptHTML())
-	assert.Empty(t, GetModuleConfigHTML())
+func TestModuleTagsUseTheRequestNonce(t *testing.T) {
+	assets := &FrameworkAssets{}
+	preload, script, config := assets.ModuleTags("")
+	assert.Empty(t, preload)
+	assert.Empty(t, script)
+	assert.Empty(t, config)
+	const settings = `{"text":"<script embedded>"}`
+	assets.SetModuleHTML(`<link href="/one"><link href="/two">`, `<script src="/one"></script>`, `<script type="application/json">`+settings+`</script>`)
+	preload, script, config = assets.ModuleTags("request")
+	assert.Equal(t, `<link nonce="request" href="/one"><link nonce="request" href="/two">`, preload)
+	assert.Equal(t, `<script nonce="request" src="/one"></script>`, script)
+	assert.Equal(t, `<script nonce="request" type="application/json">`+settings+`</script>`, config)
+	_, script, _ = assets.ModuleTags("")
+	assert.Equal(t, `<script src="/one"></script>`, script)
 }
 
 func TestSetDevWidgetHTML_GetDevWidgetHTML(t *testing.T) {
-	SetDevWidgetHTML("<div>dev widget</div>")
-	assert.Equal(t, "<div>dev widget</div>", GetDevWidgetHTML())
+	assets := &FrameworkAssets{}
+	assets.SetDevWidgetHTML("<div>dev widget</div>")
+	assert.Equal(t, "<div>dev widget</div>", assets.GetDevWidgetHTML())
 
-	SetDevWidgetHTML("")
-	assert.Empty(t, GetDevWidgetHTML())
+	assets.SetDevWidgetHTML("")
+	assert.Empty(t, assets.GetDevWidgetHTML())
 }
 
 func TestFrontendModule_DevModule(t *testing.T) {
@@ -280,6 +277,7 @@ func TestFrontendModule_DevModule(t *testing.T) {
 
 	t.Run("serve URL returns the versioned dev dist path", func(t *testing.T) {
 		t.Parallel()
+		assert.Equal(t, "/_piko/dist/ppframework.dev.es.js", ModuleDev.ImportURL())
 		assert.Equal(t, "/_piko/dist/"+CoreRuntimeBuildDevelopment.RuntimeVersion()+"/ppframework.dev.es.js", ModuleDev.ServeURL(CoreRuntimeBuildDevelopment))
 	})
 }

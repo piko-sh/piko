@@ -132,6 +132,8 @@ InternalMetadata: |- # Kind: Struct
       // Field
       CustomTags []string
       // Field
+      DeferredComponents map[string]string
+      // Field
       SupportedLocales []string
       // Field
       CachePolicy templater_dto.CachePolicy

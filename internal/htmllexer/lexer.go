@@ -401,8 +401,11 @@ func (l *Lexer) SourceBytes() []byte {
 
 // Err returns the lexer's error state.
 //
-// Returns error which is io.EOF when all input is consumed, or nil when no error has
-// occurred.
+// An error found while lexing, such as ErrUnterminatedForeignContent, is set as soon as
+// the token that caused it is emitted and stays in place when the input then runs out.
+//
+// Returns error which is io.EOF when all input is consumed without an error, the error
+// found while lexing, or nil when neither has happened yet.
 func (l *Lexer) Err() error {
 	return l.err
 }
@@ -509,6 +512,14 @@ func (l *Lexer) cursorPosition() sourcePosition {
 		lineStart: l.lastNewlinePos + 1,
 		line:      l.currentLine,
 		column:    l.currentColumn,
+	}
+}
+
+// markEndOfInput records that all input is consumed. It keeps any error found while
+// lexing, so that error is still reported once the input runs out.
+func (l *Lexer) markEndOfInput() {
+	if l.err == nil {
+		l.err = io.EOF
 	}
 }
 
@@ -629,7 +640,7 @@ func (l *Lexer) nextInsideTag() TokenType {
 	l.recordTokenPosition()
 
 	if l.atEnd() {
-		l.err = io.EOF
+		l.markEndOfInput()
 		l.finaliseToken()
 
 		return ErrorToken
@@ -707,7 +718,7 @@ func (l *Lexer) nextContent() TokenType {
 	}
 
 	l.recordTokenPosition()
-	l.err = io.EOF
+	l.markEndOfInput()
 	l.finaliseToken()
 
 	return ErrorToken

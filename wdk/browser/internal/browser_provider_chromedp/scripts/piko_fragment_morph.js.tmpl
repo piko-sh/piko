@@ -1,6 +1,12 @@
 (async () => {
-    const { morph } = await import('/_piko/dist/ppframework.core.es.js');
+    const { piko } = await import('/_piko/dist/ppframework.core.es.js');
     const el = document.querySelector({{jsStr .Selector}});
     if (!el) throw new Error('Element not found: ' + {{jsStr .Selector}});
-    morph(el, {{jsStr .NewHTML}});
+    const replacement = el.cloneNode(false);
+    replacement.innerHTML = {{jsStr .NewHTML}};
+    const expected = replacement.innerHTML;
+    piko.patchPartial(replacement.outerHTML, {{jsStr .Selector}});
+    if (el.innerHTML !== expected) {
+        throw new Error('fragment morph did not apply: the selector ' + {{jsStr .Selector}} + ' must match the element on its own, outside the page');
+    }
 })()

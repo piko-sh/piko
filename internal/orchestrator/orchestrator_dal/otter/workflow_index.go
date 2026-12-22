@@ -42,9 +42,20 @@ type workflowEntry struct {
 //
 // Returns *workflowIndex which is ready for use.
 func newWorkflowIndex() *workflowIndex {
+	return newWorkflowIndexSized(0, 0)
+}
+
+// newWorkflowIndexSized creates an empty index with room for the given numbers of
+// workflows and tasks.
+//
+// Takes workflows (int) which is the number of distinct workflows expected.
+// Takes tasks (int) which is the number of tasks expected.
+//
+// Returns *workflowIndex which is ready for use.
+func newWorkflowIndexSized(workflows, tasks int) *workflowIndex {
 	return &workflowIndex{
-		byWorkflow: make(map[string]workflowEntry),
-		byTask:     make(map[string]string),
+		byWorkflow: make(map[string]workflowEntry, workflows),
+		byTask:     make(map[string]string, tasks),
 	}
 }
 

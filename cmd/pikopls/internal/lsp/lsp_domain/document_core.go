@@ -163,7 +163,7 @@ func (d *document) isPositionInClientScript(position protocol.Position) bool {
 	}
 	for i := range sfc.Scripts {
 		script := &sfc.Scripts[i]
-		if script.IsClientScript() && d.isPositionInScriptContent(script, position) {
+		if script.IsClientScript() && !script.IsGS() && d.isPositionInScriptContent(script, position) {
 			return true
 		}
 	}

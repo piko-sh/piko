@@ -321,10 +321,7 @@ func TestPlaceCursorInElement(t *testing.T) {
 
 			time.Sleep(100 * time.Millisecond)
 
-			result, err := GetElementText(page.Ctx(), "#result")
-			if err != nil {
-				t.Fatalf("GetElementText() error = %v", err)
-			}
+			result := eventuallyElementText(t, page, "#result")
 			if !containsString(result, "inside:bold") {
 				t.Errorf("expected cursor inside bold, got %q", result)
 			}
@@ -338,10 +335,7 @@ func TestPlaceCursorInElement(t *testing.T) {
 
 			time.Sleep(100 * time.Millisecond)
 
-			result, err := GetElementText(page.Ctx(), "#result")
-			if err != nil {
-				t.Fatalf("GetElementText() error = %v", err)
-			}
+			result := eventuallyElementText(t, page, "#result")
 			if !containsString(result, "inside:italic") {
 				t.Errorf("expected cursor inside italic, got %q", result)
 			}
@@ -386,10 +380,7 @@ func TestPlaceCursorInElementInShadowDOM(t *testing.T) {
 
 			time.Sleep(150 * time.Millisecond)
 
-			result, err := GetElementText(page.Ctx(), "#result")
-			if err != nil {
-				t.Fatalf("GetElementText() error = %v", err)
-			}
+			result := eventuallyElementText(t, page, "#result")
 			if !containsString(result, "inside:bold") {
 				t.Errorf("expected cursor inside bold in shadow DOM, got %q", result)
 			}
@@ -403,10 +394,7 @@ func TestPlaceCursorInElementInShadowDOM(t *testing.T) {
 
 			time.Sleep(150 * time.Millisecond)
 
-			result, err := GetElementText(page.Ctx(), "#result")
-			if err != nil {
-				t.Fatalf("GetElementText() error = %v", err)
-			}
+			result := eventuallyElementText(t, page, "#result")
 			if !containsString(result, "inside:italic") {
 				t.Errorf("expected cursor inside italic in shadow DOM, got %q", result)
 			}

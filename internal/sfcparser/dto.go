@@ -29,6 +29,20 @@ const (
 	// MimeTypeScript is the MIME type for TypeScript content.
 	MimeTypeScript = "application/typescript"
 
+	// MimeGS is the MIME type for GoScript client content, the Go subset the goscript
+	// compiler lowers to JavaScript or WebAssembly.
+	MimeGS = "application/x-goscript"
+
+	// LangGS is the lang attribute value of a GoScript client script. The server block
+	// keeps "go" and "golang".
+	LangGS = "gs"
+
+	// LangTS is the client language name of a TypeScript script.
+	LangTS = "ts"
+
+	// LangJS is the client language name of a JavaScript script.
+	LangJS = "js"
+
 	// MimeGo is the MIME type for Go source files.
 	MimeGo = "application/x-go"
 
@@ -275,11 +289,41 @@ func (s *Script) IsTypeScript() bool {
 	return false
 }
 
+// IsGS checks if the script block is a GoScript client script, declared with lang="gs" or
+// type="application/x-goscript". GoScript runs in the browser; it is not the server Go
+// block, which keeps lang="go".
+//
+// Returns bool which is true for a GoScript client script.
+func (s *Script) IsGS() bool {
+	if lang, ok := s.Attributes[attributeLang]; ok && strings.EqualFold(lang, LangGS) {
+		return true
+	}
+	if scriptType, ok := s.Attributes[attributeType]; ok && strings.EqualFold(scriptType, MimeGS) {
+		return true
+	}
+	return false
+}
+
+// ClientLang names the language of a client script: LangGS, LangTS or LangJS.
+//
+// Returns string which is the language, or "" for a script that is not a client script.
+func (s *Script) ClientLang() string {
+	switch {
+	case s.IsGS():
+		return LangGS
+	case s.IsTypeScript():
+		return LangTS
+	case s.IsJavaScript():
+		return LangJS
+	}
+	return ""
+}
+
 // IsClientScript checks if the script block is a client-side script.
 //
-// Returns true for JavaScript or TypeScript scripts, false for Go scripts.
+// Returns true for JavaScript, TypeScript or GoScript scripts, false for Go scripts.
 func (s *Script) IsClientScript() bool {
-	return s.IsJavaScript() || s.IsTypeScript()
+	return s.IsGS() || s.IsJavaScript() || s.IsTypeScript()
 }
 
 // HasRecognisedScriptType checks if the script block has a recognised language or type
@@ -294,10 +338,11 @@ func (s *Script) IsClientScript() bool {
 //     type="text/javascript", type="module", lang="js", or lang="javascript"
 //   - TypeScript MIME or lang values such as lang="ts", lang="typescript", or
 //     type="application/typescript"
+//   - GoScript: lang="gs" or type="application/x-goscript"
 //
 // Returns bool which is true if the script type is explicitly and validly declared.
 func (s *Script) HasRecognisedScriptType() bool {
-	if s.IsGo() || s.IsTypeScript() {
+	if s.IsGo() || s.IsTypeScript() || s.IsGS() {
 		return true
 	}
 
@@ -314,8 +359,8 @@ func (s *Script) HasRecognisedScriptType() bool {
 	return false
 }
 
-// ClientScripts returns all script blocks that are client-side scripts (JavaScript or
-// TypeScript).
+// ClientScripts returns all script blocks that are client-side scripts (JavaScript,
+// TypeScript or GoScript).
 //
 // Returns []Script which contains only the scripts where IsClientScript is true.
 func (pr *ParseResult) ClientScripts() []Script {
@@ -328,14 +373,27 @@ func (pr *ParseResult) ClientScripts() []Script {
 	return clientScripts
 }
 
-// ClientScript returns the first client-side script block, such as JavaScript or
-// TypeScript.
+// ClientScript returns the first client-side script block: JavaScript, TypeScript or
+// GoScript. Callers that parse the script as JavaScript check ClientLang first.
 //
 // Returns *Script which is the first client script found, or nil if none.
 // Returns bool which is true if a client script was found.
 func (pr *ParseResult) ClientScript() (*Script, bool) {
 	for i := range pr.Scripts {
 		if pr.Scripts[i].IsClientScript() {
+			return &pr.Scripts[i], true
+		}
+	}
+	return nil, false
+}
+
+// GSScript returns the first GoScript client script block.
+//
+// Returns *Script which is the first lang="gs" script, or nil if none.
+// Returns bool which is true when one was found.
+func (pr *ParseResult) GSScript() (*Script, bool) {
+	for i := range pr.Scripts {
+		if pr.Scripts[i].IsGS() {
 			return &pr.Scripts[i], true
 		}
 	}

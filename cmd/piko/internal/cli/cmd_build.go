@@ -26,8 +26,13 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"time"
+
+	"piko.sh/piko/aot"
 )
 
 const (
@@ -106,8 +111,8 @@ var (
 
 // RunGenerateWithIO validates the arguments and runs the project generator.
 //
-// Only the all and schemas modes accept --accept-breaking. The flag allows a breaking
-// schema change to replace the compatibility snapshot.
+// The default mode is "all". Native generation uses the VCS stamping policy of the
+// production server.
 //
 // Takes arguments ([]string) which may specify a mode and the --accept-breaking flag.
 // Takes stdout (io.Writer) which receives generator standard output.
@@ -123,12 +128,12 @@ func RunGenerateWithIO(ctx context.Context, arguments []string, stdout, stderr i
 	if code := ensurePikoProject(stderr); code != 0 {
 		return code
 	}
-	return runGoCommand(ctx, goInvocation{
+	return runProjectGenerator(ctx, goInvocation{
 		stdout:      stdout,
 		stderr:      stderr,
 		arguments:   []string{goRunSubcommand, "./cmd/generator", mode},
 		environment: acceptBreakingEnvironment(acceptBreaking),
-	})
+	}, false)
 }
 
 // parseGenerateArguments reads the generate mode and the --accept-breaking flag.
@@ -163,8 +168,9 @@ func parseGenerateArguments(arguments []string) (mode string, acceptBreaking boo
 // RunBuildWithIO runs the project generator and builds the server binary.
 //
 // The default build runs the all mode and writes a self-contained binary to bin/app. With
-// --no-embed, the server reads dist/ and .piko/ from disk. The --help flag works outside
-// a project and exits successfully.
+// --no-embed, the server reads dist/ and .piko/ from disk. With --native-aot the build
+// fails unless the generator, run with --mode all and aotgen.Option(), wrote a fresh
+// dist/aot/manifest.json. The --help flag works outside a project and exits successfully.
 //
 // Takes arguments ([]string) which supply the build flags.
 // Takes stdout (io.Writer) which receives build standard output.
@@ -179,6 +185,8 @@ func RunBuildWithIO(ctx context.Context, arguments []string, stdout, stderr io.W
 	mode := flags.String("mode", "all", "generate mode: all, manifest, assets, sql, or schemas")
 	noEmbed := flags.Bool("no-embed", false, "build without the embedded runtime payload")
 	acceptBreaking := flags.Bool(acceptBreakingFlag, false, "accept a schema change that breaks the compatibility snapshot")
+	nativeAOT := flags.Bool("native-aot", false,
+		"check that the generator wrote dist/aot/manifest.json for a native build (needs --mode all and aotgen.Option() in the generator)")
 	flags.Usage = buildUsage(flags, stdout)
 
 	if err := flags.Parse(arguments); err != nil {
@@ -199,14 +207,26 @@ func RunBuildWithIO(ctx context.Context, arguments []string, stdout, stderr io.W
 		return code
 	}
 
+	if *nativeAOT && *mode != nativeAOTMode {
+		fmt.Fprintf(stderr, "piko build: %v (got %q)\n", errNativeAOTMode, *mode)
+		return 1
+	}
+
 	generate := goInvocation{
 		stdout:      stdout,
 		stderr:      stderr,
 		arguments:   []string{goRunSubcommand, "./cmd/generator", *mode},
 		environment: acceptBreakingEnvironment(*acceptBreaking),
 	}
-	if code := runGoCommand(ctx, generate); code != 0 {
+	buildStart := time.Now()
+	if code := runProjectGenerator(ctx, generate, *nativeAOT); code != 0 {
 		return code
+	}
+	if *nativeAOT {
+		if err := verifyAOTManifest(distDirectory, buildStart); err != nil {
+			fmt.Fprintf(stderr, "piko build: --native-aot: %v\n", err)
+			return 1
+		}
 	}
 
 	buildArgs := []string{"build"}
@@ -215,6 +235,44 @@ func RunBuildWithIO(ctx context.Context, arguments []string, stdout, stderr io.W
 	}
 	buildArgs = append(buildArgs, "-o", *output, "./cmd/main")
 	return runGoCommand(ctx, goInvocation{stdout: stdout, stderr: stderr, arguments: buildArgs, environment: nil})
+}
+
+// runProjectGenerator runs the project generator.
+//
+// A native-output generator is built with the same VCS stamping policy as the
+// production server: the Go tool omits automatic VCS stamps from go run, which would give
+// the manifest a different release in a Git checkout. Other generations use go run.
+//
+// Takes invocation (goInvocation) which runs ./cmd/generator with go run; its last
+// argument is the generate mode.
+// Takes native (bool) which requests native output.
+//
+// Returns int which is the generator's exit code.
+func runProjectGenerator(ctx context.Context, invocation goInvocation, native bool) int {
+	if !native && os.Getenv(aot.EnvRequest) != "1" {
+		return runGoCommand(ctx, invocation)
+	}
+	dir, err := os.MkdirTemp(os.Getenv("GOTMPDIR"), "piko-generator-*")
+	if err != nil {
+		fmt.Fprintf(invocation.stderr, "piko: preparing the native generator: %v\n", err)
+		return 1
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+
+	program := filepath.Join(dir, "generator.exe")
+	// The generator runs here even when the server targets a different platform.
+	build := goInvocation{
+		stdout:      invocation.stdout,
+		stderr:      invocation.stderr,
+		arguments:   []string{"build", "-o", program, "./cmd/generator"},
+		environment: []string{"GOOS=" + runtime.GOOS, "GOARCH=" + runtime.GOARCH},
+	}
+	if code := runGoCommand(ctx, build); code != 0 {
+		return code
+	}
+	mode := invocation.arguments[len(invocation.arguments)-1]
+	environment := append(slices.Clone(invocation.environment), aot.EnvRequest+"=1")
+	return runProcess(ctx, invocation.stdout, invocation.stderr, environment, program, mode)
 }
 
 // RunDevWithIO generates the project and starts the compiled development server.
@@ -330,16 +388,29 @@ Flags:
 //
 // Returns int which is the child exit code, or 1 when no numeric code is available.
 func runGo(ctx context.Context, invocation goInvocation) int {
-	//nolint:gosec // The command runs Go directly with a validated mode.
-	cmd := exec.CommandContext(ctx, "go", invocation.arguments...)
-	if len(invocation.environment) > 0 {
-		cmd.Env = append(os.Environ(), invocation.environment...)
-	}
-	cmd.Stdout = invocation.stdout
-	cmd.Stderr = invocation.stderr
+	return runProcess(ctx, invocation.stdout, invocation.stderr, invocation.environment, "go", invocation.arguments...)
+}
+
+// runProcess starts the toolchain or the freshly built project generator.
+//
+// Takes stdout (io.Writer) which receives the process standard output.
+// Takes stderr (io.Writer) which receives the process error output.
+// Takes env ([]string) which holds extra KEY=value variables added to the inherited
+// environment.
+// Takes program (string) which is the program to run.
+// Takes args (...string) which are its arguments.
+//
+// Returns int which is the child exit code, or 1 when no numeric code is available.
+func runProcess(ctx context.Context, stdout, stderr io.Writer, env []string, program string, args ...string) int {
+	cmd := exec.CommandContext(ctx, program, args...) //nolint:gosec // toolchain or locally built generator, no shell
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
 	cmd.Stdin = os.Stdin
+	if len(env) != 0 {
+		cmd.Env = append(cmd.Environ(), env...)
+	}
 	if err := cmd.Run(); err != nil {
-		fmt.Fprintf(invocation.stderr, "piko: `go %s` failed: %v\n", strings.Join(invocation.arguments, " "), err)
+		fmt.Fprintf(stderr, "piko: `%s %s` failed: %v\n", program, strings.Join(args, " "), err)
 		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 			if code := exitErr.ExitCode(); code >= 0 {
 				return code

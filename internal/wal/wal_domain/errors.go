@@ -49,6 +49,10 @@ var (
 	// ErrEntryTooLarge reports an encoded entry that exceeds the reader's record-size limit.
 	ErrEntryTooLarge = errors.New("wal: entry too large")
 
+	// ErrSnapshotTooLarge reports a snapshot whose data is larger than the store's
+	// configured limit.
+	ErrSnapshotTooLarge = errors.New("wal: snapshot too large")
+
 	// ErrCodecRequired indicates a codec must be provided for the WAL.
 	ErrCodecRequired = errors.New("wal: codec is required")
 

@@ -769,7 +769,11 @@ func TestDecodeTypeData_EveryByteCorruptedStaysBounded(t *testing.T) {
 				decoded++
 				continue
 			}
-			require.Truef(t, errors.Is(err, errCorruptTypeData) || errors.Is(err, errTypeDataSchemaMismatch),
+			// A corrupted length or count can claim more than the verification limits
+			// allow; periwinkle reports that as a limit violation before it reads past the
+			// frame, which DecodeTypeData classifies as errTypeDataLimitExceeded.
+			require.Truef(t, errors.Is(err, errCorruptTypeData) || errors.Is(err, errTypeDataSchemaMismatch) ||
+				errors.Is(err, errTypeDataLimitExceeded),
 				"byte %d set to %#x: unexpected error %v", offset, replacement, err)
 			corruptErrors++
 		}

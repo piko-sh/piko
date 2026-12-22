@@ -18,6 +18,17 @@
 
 package registry_dto
 
+const (
+	// DefaultGCBatchSize is the normal number of hints read per request.
+	DefaultGCBatchSize = 100
+
+	// MaxGCHintPageSize keeps a batch delete within the smallest bind parameter limit.
+	MaxGCHintPageSize = 999
+
+	// MaxGCItems bounds one cleanup run, including a busy queue after a build.
+	MaxGCItems = 10_000
+)
+
 // GCHint provides information needed to garbage collect an orphaned blob. When variants
 // are replaced or deleted, their storage keys are recorded as hints for background
 // cleanup processes.

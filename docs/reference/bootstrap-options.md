@@ -483,6 +483,7 @@ These options are passed inside `WithHealthTLS(...)`:
 | `WithWebsiteConfig(config piko.WebsiteConfig)` | Theme colours, fonts, favicons, supported locales, i18n strategy and site name. When it is set, Piko does not read `config.json`. |
 | `WithWebsiteConfigMaxBytes(maxBytes int64)` | Maximum size of `config.json` during generation and start-up. Zero or less uses 1 MiB. |
 | `WithSRI(enabled)` | Adds Subresource Integrity hashes to script and link tags. Enabled by default. |
+| `WithFrameworkURLs(mode)` | Select `piko.ContentAddressed` (default) for immutable framework bundles and an import map on full pages, or `piko.Stable` for hosts that load stable specifiers directly. The run mode picks the bytes behind every framework URL: production serves the minified builds (`ppframework.<name>.min.es.js`, without the development checks and warnings), and `dev` and `dev-i` serve the readable ones. |
 
 ## Analytics
 

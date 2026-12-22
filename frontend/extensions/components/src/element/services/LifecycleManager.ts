@@ -16,6 +16,7 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
+import {debugSpan} from '../../../../../shared/utils/debugTrace';
 import type {UpdatedCallback, VoidCallback} from "../types";
 
 /**
@@ -69,11 +70,34 @@ export interface LifecycleManager {
 }
 
 /**
+ * Runs lifecycle callbacks in order inside a trace span.
+ *
+ * @param spanName - The trace span name.
+ * @param component - Tag name of the component, used to label the span.
+ * @param callbacks - The callbacks to run.
+ * @param args - The arguments passed to every callback.
+ */
+function runCallbacks<A extends unknown[]>(
+    spanName: string,
+    component: string | undefined,
+    callbacks: readonly ((...args: A) => void)[],
+    ...args: A
+): void {
+    const end = debugSpan(spanName, component);
+    try {
+        callbacks.forEach((callback) => callback(...args));
+    } finally {
+        end?.();
+    }
+}
+
+/**
  * Creates a LifecycleManager for managing lifecycle callback registration and execution.
  *
+ * @param component - Tag name of the component, used to label trace entries.
  * @returns A new LifecycleManager instance.
  */
-export function createLifecycleManager(): LifecycleManager {
+export function createLifecycleManager(component?: string): LifecycleManager {
     const onConnectedCallbacks: VoidCallback[] = [];
     const onDisconnectedCallbacks: VoidCallback[] = [];
     const onBeforeRenderCallbacks: VoidCallback[] = [];
@@ -114,27 +138,27 @@ export function createLifecycleManager(): LifecycleManager {
             }
             connectedOnce = true;
 
-            onConnectedCallbacks.forEach((cb) => cb());
+            runCallbacks('lifecycle.connected', component, onConnectedCallbacks);
         },
 
         executeDisconnected(): void {
-            onDisconnectedCallbacks.forEach((cb) => cb());
+            runCallbacks('lifecycle.disconnected', component, onDisconnectedCallbacks);
         },
 
         executeBeforeRender(): void {
-            onBeforeRenderCallbacks.forEach((cb) => cb());
+            runCallbacks('lifecycle.before-render', component, onBeforeRenderCallbacks);
         },
 
         executeAfterRender(): void {
-            onAfterRenderCallbacks.forEach((cb) => cb());
+            runCallbacks('lifecycle.after-render', component, onAfterRenderCallbacks);
         },
 
         executeUpdated(changedProperties: Set<string>): void {
-            onUpdatedCallbacks.forEach((cb) => cb(changedProperties));
+            runCallbacks('lifecycle.updated', component, onUpdatedCallbacks, changedProperties);
         },
 
         executeCleanups(): void {
-            onCleanupCallbacks.forEach((cb) => cb());
+            runCallbacks('lifecycle.cleanup', component, onCleanupCallbacks);
             onCleanupCallbacks.length = 0;
         },
 

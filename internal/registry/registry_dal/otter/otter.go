@@ -19,15 +19,20 @@
 package otter
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"iter"
+	"math"
+	"slices"
 	"sync"
 	"time"
 
 	"piko.sh/piko/internal/cache/cache_adapters/provider_otter"
 	"piko.sh/piko/internal/cache/cache_domain"
 	"piko.sh/piko/internal/cache/cache_dto"
+	"piko.sh/piko/internal/limitutil"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/registry/registry_dal"
 	"piko.sh/piko/internal/registry/registry_domain"
@@ -38,6 +43,9 @@ const (
 	// defaultCacheCapacity is the default number of items the cache can store.
 	defaultCacheCapacity = 100_000
 
+	// defaultPendingHints bounds outstanding garbage collection work.
+	defaultPendingHints = 1_000_000
+
 	// maxTransactionTimeout is the maximum duration a RunAtomic transaction may hold the
 	// mutex before the context is cancelled.
 	maxTransactionTimeout = 30 * time.Second
@@ -47,6 +55,11 @@ const (
 )
 
 var (
+	errInvalidRecovery = errors.New("invalid recovered registry")
+
+	errHintCapacity  = errors.New("registry garbage collection queue full")
+	errInvalidAction = errors.New("invalid registry action")
+
 	// log is the package-level logger for the otter package.
 	log = logger_domain.GetLogger("piko/internal/registry/registry_dal/otter")
 
@@ -54,15 +67,6 @@ var (
 
 	_ registry_domain.RegistryInspector = (*DAL)(nil)
 )
-
-// blobRef tracks a blob's reference count alongside its metadata.
-type blobRef struct {
-	// blob holds the metadata for the referenced blob.
-	blob registry_domain.BlobReference
-
-	// refCount tracks how many times this blob is referenced.
-	refCount int
-}
 
 // DAL provides in-memory storage for registry artefacts using otter cache. It implements
 // RegistryDALWithTx and RegistryInspector.
@@ -78,11 +82,17 @@ type DAL struct {
 	// variantKeyIndex maps variant and chunk storage keys to their parent artefact ID.
 	variantKeyIndex map[string]string
 
+	// sharedVariants stores additional owners only for keys with more than one owner.
+	sharedVariants map[string]map[string]struct{}
+
 	// blobRefs maps storage keys to their reference counts for content deduplication.
-	blobRefs map[string]*blobRef
+	blobRefs map[string]int
 
 	// gcHints holds garbage collection hints for orphaned blobs queued for removal.
 	gcHints []registry_dto.GCHint
+
+	// maxPendingHints is the maximum queue size.
+	maxPendingHints int
 
 	// ownsCache indicates whether this DAL is responsible for closing the cache.
 	ownsCache bool
@@ -96,10 +106,10 @@ type Config struct {
 	// Capacity is the maximum number of items to store. Defaults to 100,000 if zero or
 	// negative.
 	Capacity int64
-}
 
-// Option configures the DAL during construction.
-type Option func(*DAL)
+	// MaxPendingHints limits queued garbage collection hints. Zero uses one million.
+	MaxPendingHints int
+}
 
 // HealthCheck verifies the DAL is operational.
 //
@@ -131,8 +141,7 @@ func (d *DAL) Close() error {
 // RunAtomic executes fn within a transaction with rollback support.
 //
 // All cache mutations are journalled so they can be undone if fn returns an error.
-// Non-cache state (blobRefs, gcHints, variantKeyIndex) is snapshotted and restored on
-// rollback.
+// Indexes follow the cache. Reference counts and pending cleanup hints roll back with it.
 //
 // Takes fn (func) which receives a transactional MetadataStore scoped to this
 // transaction.
@@ -153,7 +162,7 @@ func (d *DAL) Close() error {
 // where cross-key journalling and tag-index integrity demand consistent reads of
 // non-cache state during the callback. A sharded or per-key locking refactor would
 // require redesigning the snapshot/rollback protocol and is tracked outside this fix.
-func (d *DAL) RunAtomic(ctx context.Context, fn func(ctx context.Context, transactionStore registry_domain.MetadataStore) error) error {
+func (d *DAL) RunAtomic(ctx context.Context, fn func(ctx context.Context, transactionStore registry_domain.MetadataStore) error) (err error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, maxTransactionTimeout,
 		fmt.Errorf("transaction exceeded maximum duration of %s", maxTransactionTimeout))
 	defer cancel()
@@ -171,209 +180,63 @@ func (d *DAL) RunAtomic(ctx context.Context, fn func(ctx context.Context, transa
 
 	transactionCache := cache_domain.BeginTransaction(ctx, d.artefacts)
 	tx := &otterTransactionDAL{
-		parent:              d,
-		transactionCache:    transactionCache,
-		blobRefSnapshots:    make(map[string]*blobRef),
-		newBlobRefKeys:      make(map[string]struct{}),
-		variantKeySnapshots: make(map[string]string),
-		newVariantKeys:      make(map[string]struct{}),
-		gcHintsSnapshot:     make([]registry_dto.GCHint, len(d.gcHints)),
+		artefactReader:   artefactReader{cache: transactionCache, parent: d},
+		blobRefSnapshots: make(map[string]int),
+		hints:            d.gcHints,
 	}
-	copy(tx.gcHintsSnapshot, d.gcHints)
 
-	rollbackCtx := context.WithoutCancel(ctx)
-
-	var err error
-	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				tx.rollback(rollbackCtx)
-				panic(r)
+	committed := false
+	defer func() {
+		if !committed {
+			rollbackCtx := context.WithoutCancel(ctx)
+			if rollbackErr := transactionCache.Rollback(rollbackCtx); rollbackErr != nil {
+				if err == nil {
+					rollbackCtx, l := logger_domain.From(rollbackCtx, log)
+					l.Warn(rollbackCtx, "Rolling back registry transaction", logger_domain.Error(rollbackErr))
+				} else {
+					err = errors.Join(err, fmt.Errorf("rolling back registry transaction: %w", rollbackErr))
+				}
 			}
-		}()
-		err = fn(ctx, tx)
+			tx.rollback()
+		}
 	}()
-	if err != nil {
-		tx.rollback(rollbackCtx)
+	if err := fn(ctx, tx); err != nil {
 		return err
 	}
-
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		tx.rollback(rollbackCtx)
-		return fmt.Errorf("transaction context cancelled before commit: %w", context.Cause(ctx))
+	if cause := context.Cause(ctx); cause != nil {
+		return fmt.Errorf("transaction context cancelled before commit: %w", cause)
 	}
-
-	if commitErr := transactionCache.Commit(ctx); commitErr != nil {
-		tx.rollback(rollbackCtx)
-		return fmt.Errorf("committing transaction: %w", commitErr)
+	if err := transactionCache.Commit(ctx); err != nil {
+		return fmt.Errorf("committing transaction: %w", err)
 	}
+	committed = true
+	d.gcHints = discardHints(tx.hints, tx.consumed)
 	return nil
 }
 
 // otterTransactionDAL is a transaction-scoped MetadataStore that wraps the parent DAL.
 //
-// It uses a journalled cache for artefact mutations and snapshots non-cache state
-// (blobRefs, gcHints, variantKeyIndex) for rollback. All methods skip mutex acquisition
-// since the parent's mu is already held by RunAtomic.
+// Its reader participates in the journal and the parent already holds the lock.
 type otterTransactionDAL struct {
-	// parent is the owning DAL whose state is being mutated.
-	parent *DAL
+	artefactReader
 
-	// transactionCache journals artefact cache mutations for rollback.
-	transactionCache cache_domain.TransactionCache[string, *registry_dto.ArtefactMeta]
+	// blobRefSnapshots records the pre-transaction count on the first mutation of a key.
+	blobRefSnapshots map[string]int
 
-	// blobRefSnapshots stores the old blobRef value (or nil if absent) for each key that was
-	// mutated. Only the first mutation per key is recorded.
-	blobRefSnapshots map[string]*blobRef
-
-	// newBlobRefKeys tracks keys that were created during the transaction (did not exist
-	// before). On rollback these are deleted.
-	newBlobRefKeys map[string]struct{}
-
-	// variantKeySnapshots stores the old variantKeyIndex value (or "" if absent) for each
-	// key that was mutated.
-	variantKeySnapshots map[string]string
-
-	// newVariantKeys tracks keys that were created during the transaction.
-	newVariantKeys map[string]struct{}
-
-	// gcHintsSnapshot captures the gcHints slice at transaction start.
-	gcHintsSnapshot []registry_dto.GCHint
+	// hints borrows the parent's queue until commit. Popping moves a cursor so
+	// an unrelated artefact update never copies all pending hints.
+	hints          []registry_dto.GCHint
+	consumed       int
+	indexesChanged bool
 }
 
-// GetArtefact retrieves an artefact from the transaction cache.
-//
-// Takes artefactID (string) which identifies the artefact.
-//
-// Returns *ArtefactMeta which is the artefact.
-// Returns error when the artefact is not found.
-func (tx *otterTransactionDAL) GetArtefact(ctx context.Context, artefactID string) (*registry_dto.ArtefactMeta, error) {
-	artefact, found, _ := tx.transactionCache.GetIfPresent(ctx, artefactID)
-	if !found {
-		return nil, registry_domain.ErrArtefactNotFound
+func (tx *otterTransactionDAL) PopGCHints(ctx context.Context, limit int) ([]registry_dto.GCHint, error) {
+	if err := context.Cause(ctx); err != nil {
+		return nil, err
 	}
-	return artefact, nil
-}
-
-// GetMultipleArtefacts fetches several artefacts from the transaction cache.
-//
-// Takes artefactIDs ([]string) which lists the IDs to fetch.
-//
-// Returns []*ArtefactMeta which contains the found artefacts.
-// Returns error which is always nil.
-func (tx *otterTransactionDAL) GetMultipleArtefacts(ctx context.Context, artefactIDs []string) ([]*registry_dto.ArtefactMeta, error) {
-	results := make([]*registry_dto.ArtefactMeta, 0, len(artefactIDs))
-	for _, id := range artefactIDs {
-		artefact, found, _ := tx.transactionCache.GetIfPresent(ctx, id)
-		if !found {
-			continue
-		}
-		results = append(results, artefact)
-	}
-	return results, nil
-}
-
-// ListAllArtefactIDs returns all artefact IDs from the transaction cache.
-//
-// Returns []string which contains all artefact IDs.
-// Returns error which is always nil.
-func (tx *otterTransactionDAL) ListAllArtefactIDs(_ context.Context) ([]string, error) {
-	ids := make([]string, 0, tx.transactionCache.EstimatedSize())
-	for key := range tx.transactionCache.Keys() {
-		ids = append(ids, key)
-	}
-	return ids, nil
-}
-
-// SearchArtefacts finds artefacts matching the given tag query.
-//
-// Takes query (registry_domain.SearchQuery) which specifies the search terms.
-//
-// Returns []*ArtefactMeta which contains the matching artefacts.
-// Returns error which is always nil.
-func (tx *otterTransactionDAL) SearchArtefacts(ctx context.Context, query registry_domain.SearchQuery) ([]*registry_dto.ArtefactMeta, error) {
-	if len(query.SimpleTagQuery) == 0 {
-		return []*registry_dto.ArtefactMeta{}, nil
-	}
-
-	matchingIDs := tx.parent.intersectTagMatches(query.SimpleTagQuery)
-	if len(matchingIDs) == 0 {
-		return []*registry_dto.ArtefactMeta{}, nil
-	}
-
-	results := make([]*registry_dto.ArtefactMeta, 0, len(matchingIDs))
-	for id := range matchingIDs {
-		if artefact, found, _ := tx.transactionCache.GetIfPresent(ctx, id); found {
-			results = append(results, artefact)
-		}
-	}
-	return results, nil
-}
-
-// SearchArtefactsByTagValues searches for artefacts with a specific tag key.
-//
-// Takes tagKey (string) which specifies the tag key to match.
-// Takes tagValues ([]string) which lists acceptable values.
-//
-// Returns []*ArtefactMeta which contains the matching artefacts.
-// Returns error which is always nil.
-func (tx *otterTransactionDAL) SearchArtefactsByTagValues(ctx context.Context, tagKey string, tagValues []string) ([]*registry_dto.ArtefactMeta, error) {
-	if len(tagValues) == 0 {
-		return []*registry_dto.ArtefactMeta{}, nil
-	}
-
-	matchingIDs := make(map[string]struct{})
-	for _, tagValue := range tagValues {
-		indexKey := tagKey + tagKeySeparator + tagValue
-		for id := range tx.parent.tagIndex.Get(indexKey) {
-			matchingIDs[id] = struct{}{}
-		}
-	}
-
-	results := make([]*registry_dto.ArtefactMeta, 0, len(matchingIDs))
-	for id := range matchingIDs {
-		if artefact, found, _ := tx.transactionCache.GetIfPresent(ctx, id); found {
-			results = append(results, artefact)
-		}
-	}
-	return results, nil
-}
-
-// FindArtefactByVariantStorageKey finds an artefact by variant storage key.
-//
-// Takes storageKey (string) which identifies the variant.
-//
-// Returns *ArtefactMeta which is the artefact.
-// Returns error when no artefact has that storage key.
-func (tx *otterTransactionDAL) FindArtefactByVariantStorageKey(ctx context.Context, storageKey string) (*registry_dto.ArtefactMeta, error) {
-	artefactID, found := tx.parent.variantKeyIndex[storageKey]
-	if !found {
-		return nil, registry_domain.ErrArtefactNotFound
-	}
-
-	artefact, found, _ := tx.transactionCache.GetIfPresent(ctx, artefactID)
-	if !found {
-		return nil, registry_domain.ErrArtefactNotFound
-	}
-	return artefact, nil
-}
-
-// PopGCHints retrieves and removes garbage collection hints.
-//
-// Takes limit (int) which caps the number of hints returned.
-//
-// Returns []GCHint which contains the removed hints.
-// Returns error which is always nil.
-func (tx *otterTransactionDAL) PopGCHints(_ context.Context, limit int) ([]registry_dto.GCHint, error) {
-	if len(tx.parent.gcHints) == 0 {
-		return []registry_dto.GCHint{}, nil
-	}
-
-	count := min(limit, len(tx.parent.gcHints))
-	hints := make([]registry_dto.GCHint, count)
-	copy(hints, tx.parent.gcHints[:count])
-	tx.parent.gcHints = tx.parent.gcHints[count:]
-	return hints, nil
+	page := hintPage(tx.hints[tx.consumed:], limit)
+	tx.consumed += len(page)
+	return page, nil
 }
 
 // AtomicUpdate runs a batch of actions using the transaction cache.
@@ -383,24 +246,31 @@ func (tx *otterTransactionDAL) PopGCHints(_ context.Context, limit int) ([]regis
 // Returns error when any action fails.
 func (tx *otterTransactionDAL) AtomicUpdate(ctx context.Context, actions []registry_dto.AtomicAction) error {
 	for _, action := range actions {
+		if err := context.Cause(ctx); err != nil {
+			return err
+		}
 		switch action.Type {
 		case registry_dto.ActionTypeUpsertArtefact:
-			if action.Artefact == nil {
-				return errors.New("upsert action missing artefact")
+			if action.Artefact == nil || action.Artefact.ID == "" {
+				return fmt.Errorf("%w: upsert requires an artefact and ID", errInvalidAction)
 			}
-			tx.upsertArtefactLocked(ctx, action.Artefact)
-
+			if err := tx.upsert(ctx, action.Artefact); err != nil {
+				return err
+			}
 		case registry_dto.ActionTypeDeleteArtefact:
 			if action.ArtefactID == "" {
-				return errors.New("delete action missing artefact ID")
+				return fmt.Errorf("%w: delete requires an artefact ID", errInvalidAction)
 			}
-			tx.deleteArtefactLocked(ctx, action.ArtefactID)
-
+			if err := tx.remove(ctx, action.ArtefactID); err != nil {
+				return err
+			}
 		case registry_dto.ActionTypeAddGCHints:
-			tx.parent.gcHints = append(tx.parent.gcHints, action.GCHints...)
-
+			if len(action.GCHints) > tx.parent.maxPendingHints-len(tx.hints) {
+				return fmt.Errorf("%w: maximum %d hints", errHintCapacity, tx.parent.maxPendingHints)
+			}
+			tx.hints = append(tx.hints, action.GCHints...)
 		default:
-			return fmt.Errorf("unknown action type: %s", action.Type)
+			return fmt.Errorf("%w: unknown action type %q", errInvalidAction, action.Type)
 		}
 	}
 	return nil
@@ -414,19 +284,7 @@ func (tx *otterTransactionDAL) AtomicUpdate(ctx context.Context, actions []regis
 // Returns error which is always nil.
 func (tx *otterTransactionDAL) IncrementBlobRefCount(_ context.Context, blob registry_domain.BlobReference) (int, error) {
 	tx.snapshotBlobRef(blob.StorageKey)
-
-	ref, exists := tx.parent.blobRefs[blob.StorageKey]
-	if !exists {
-		ref = &blobRef{
-			blob:     blob,
-			refCount: 0,
-		}
-		tx.parent.blobRefs[blob.StorageKey] = ref
-	}
-
-	ref.refCount++
-	ref.blob.LastReferencedAt = time.Now()
-	return ref.refCount, nil
+	return tx.parent.incrementBlobRef(blob.StorageKey), nil
 }
 
 // DecrementBlobRefCount decrements the reference count, snapshotting first.
@@ -438,20 +296,7 @@ func (tx *otterTransactionDAL) IncrementBlobRefCount(_ context.Context, blob reg
 // Returns error when the blob does not exist.
 func (tx *otterTransactionDAL) DecrementBlobRefCount(_ context.Context, storageKey string) (int, bool, error) {
 	tx.snapshotBlobRef(storageKey)
-
-	ref, exists := tx.parent.blobRefs[storageKey]
-	if !exists || ref.refCount <= 0 {
-		return 0, false, registry_domain.ErrBlobReferenceNotFound
-	}
-
-	ref.refCount--
-	shouldDelete := ref.refCount <= 0
-
-	if shouldDelete {
-		delete(tx.parent.blobRefs, storageKey)
-	}
-
-	return ref.refCount, shouldDelete, nil
+	return tx.parent.decrementBlobRef(storageKey)
 }
 
 // GetBlobRefCount returns the current reference count for a blob.
@@ -461,10 +306,7 @@ func (tx *otterTransactionDAL) DecrementBlobRefCount(_ context.Context, storageK
 // Returns int which is the current count (0 if absent).
 // Returns error which is always nil.
 func (tx *otterTransactionDAL) GetBlobRefCount(_ context.Context, storageKey string) (int, error) {
-	if ref, exists := tx.parent.blobRefs[storageKey]; exists {
-		return ref.refCount, nil
-	}
-	return 0, nil
+	return tx.parent.blobRefs[storageKey], nil
 }
 
 // RunAtomic is not supported within an existing transaction.
@@ -488,162 +330,59 @@ func (tx *otterTransactionDAL) snapshotBlobRef(key string) {
 	if _, already := tx.blobRefSnapshots[key]; already {
 		return
 	}
-	old, exists := tx.parent.blobRefs[key]
-	if exists {
-		cp := &blobRef{
-			blob:     old.blob,
-			refCount: old.refCount,
-		}
-		tx.blobRefSnapshots[key] = cp
-	} else {
-		tx.blobRefSnapshots[key] = nil
-		tx.newBlobRefKeys[key] = struct{}{}
-	}
+	tx.blobRefSnapshots[key] = tx.parent.blobRefs[key]
 }
 
-// snapshotVariantKey records the old value for a variant key index entry.
-//
-// Takes key (string) which identifies the variant key to snapshot.
-func (tx *otterTransactionDAL) snapshotVariantKey(key string) {
-	if _, already := tx.variantKeySnapshots[key]; already {
+// rollback restores reference counts and discards additions to the borrowed queue.
+func (tx *otterTransactionDAL) rollback() {
+	for key, count := range tx.blobRefSnapshots {
+		if count == 0 {
+			delete(tx.parent.blobRefs, key)
+		} else {
+			tx.parent.blobRefs[key] = count
+		}
+	}
+	original := tx.parent.gcHints
+	clear(original[len(original):min(cap(original), len(tx.hints))])
+	if !tx.indexesChanged {
 		return
 	}
-	old, exists := tx.parent.variantKeyIndex[key]
-	if exists {
-		tx.variantKeySnapshots[key] = old
-	} else {
-		tx.variantKeySnapshots[key] = ""
-		tx.newVariantKeys[key] = struct{}{}
-	}
-}
-
-// rollback restores all state to its pre-transaction values.
-func (tx *otterTransactionDAL) rollback(ctx context.Context) {
-	_ = tx.transactionCache.Rollback(ctx)
-
-	for key, oldRef := range tx.blobRefSnapshots {
-		if oldRef == nil {
-			delete(tx.parent.blobRefs, key)
-		} else {
-			tx.parent.blobRefs[key] = oldRef
-		}
-	}
-	for key := range tx.newBlobRefKeys {
-		if _, snapshotted := tx.blobRefSnapshots[key]; !snapshotted {
-			delete(tx.parent.blobRefs, key)
-		}
-	}
-
-	tx.parent.gcHints = tx.gcHintsSnapshot
-
-	for key, oldVal := range tx.variantKeySnapshots {
-		if oldVal == "" {
-			delete(tx.parent.variantKeyIndex, key)
-		} else {
-			tx.parent.variantKeyIndex[key] = oldVal
-		}
-	}
-	for key := range tx.newVariantKeys {
-		if _, snapshotted := tx.variantKeySnapshots[key]; !snapshotted {
-			delete(tx.parent.variantKeyIndex, key)
-		}
-	}
-
 	tx.parent.tagIndex = provider_otter.NewTagIndex[string]()
+	clear(tx.parent.variantKeyIndex)
+	clear(tx.parent.sharedVariants)
 	for _, artefact := range tx.parent.artefacts.All() {
 		tx.parent.addArtefactIndexesLocked(artefact)
 	}
 }
 
-// upsertArtefactLocked inserts or updates an artefact in the transaction cache.
-//
-// Takes artefact (*registry_dto.ArtefactMeta) which is the artefact to store.
-func (tx *otterTransactionDAL) upsertArtefactLocked(ctx context.Context, artefact *registry_dto.ArtefactMeta) {
-	if old, found, _ := tx.transactionCache.GetIfPresent(ctx, artefact.ID); found {
-		tx.removeArtefactIndexesLocked(old)
+func (tx *otterTransactionDAL) upsert(ctx context.Context, artefact *registry_dto.ArtefactMeta) error {
+	old, found, err := tx.lookup(ctx, artefact.ID)
+	if err != nil {
+		return err
 	}
-
-	_ = tx.transactionCache.Set(ctx, artefact.ID, artefact)
-
-	tx.addArtefactIndexesLocked(artefact)
+	meta := artefact.Clone()
+	if err := tx.cache.Set(ctx, meta.ID, meta); err != nil {
+		return fmt.Errorf("storing artefact %q: %w", meta.ID, err)
+	}
+	tx.indexesChanged = true
+	if found {
+		tx.parent.removeArtefactIndexesLocked(old)
+	}
+	tx.parent.addArtefactIndexesLocked(meta)
+	return nil
 }
 
-// deleteArtefactLocked removes an artefact from the transaction cache.
-//
-// Takes artefactID (string) which identifies the artefact to remove.
-func (tx *otterTransactionDAL) deleteArtefactLocked(ctx context.Context, artefactID string) {
-	artefact, found, _ := tx.transactionCache.GetIfPresent(ctx, artefactID)
-	if !found {
-		return
+func (tx *otterTransactionDAL) remove(ctx context.Context, id string) error {
+	meta, found, err := tx.lookup(ctx, id)
+	if err != nil || !found {
+		return err
 	}
-
-	tx.removeArtefactIndexesLocked(artefact)
-	_ = tx.transactionCache.Invalidate(ctx, artefactID)
-}
-
-// addArtefactIndexesLocked updates indexes, snapshotting variant keys.
-//
-// Takes artefact (*registry_dto.ArtefactMeta) which is the artefact to index.
-func (tx *otterTransactionDAL) addArtefactIndexesLocked(artefact *registry_dto.ArtefactMeta) {
-	for i := range artefact.ActualVariants {
-		if artefact.ActualVariants[i].StorageKey != "" {
-			tx.snapshotVariantKey(artefact.ActualVariants[i].StorageKey)
-			tx.parent.variantKeyIndex[artefact.ActualVariants[i].StorageKey] = artefact.ID
-		}
-		for j := range artefact.ActualVariants[i].Chunks {
-			if artefact.ActualVariants[i].Chunks[j].StorageKey != "" {
-				tx.snapshotVariantKey(artefact.ActualVariants[i].Chunks[j].StorageKey)
-				tx.parent.variantKeyIndex[artefact.ActualVariants[i].Chunks[j].StorageKey] = artefact.ID
-			}
-		}
+	if err := tx.cache.Invalidate(ctx, id); err != nil {
+		return fmt.Errorf("removing artefact %q: %w", id, err)
 	}
-
-	for i := range artefact.DesiredProfiles {
-		for tagKey, tagValue := range artefact.DesiredProfiles[i].Profile.ResultingTags.All() {
-			indexKey := tagKey + tagKeySeparator + tagValue
-			tx.parent.tagIndex.AddSingle(indexKey, artefact.ID)
-		}
-	}
-
-	for i := range artefact.ActualVariants {
-		for tagKey, tagValue := range artefact.ActualVariants[i].MetadataTags.All() {
-			indexKey := tagKey + tagKeySeparator + tagValue
-			tx.parent.tagIndex.AddSingle(indexKey, artefact.ID)
-		}
-	}
-}
-
-// removeArtefactIndexesLocked removes indexes, snapshotting variant keys.
-//
-// Takes artefact (*registry_dto.ArtefactMeta) which is the artefact whose indexes should
-// be removed.
-func (tx *otterTransactionDAL) removeArtefactIndexesLocked(artefact *registry_dto.ArtefactMeta) {
-	for i := range artefact.ActualVariants {
-		if artefact.ActualVariants[i].StorageKey != "" {
-			tx.snapshotVariantKey(artefact.ActualVariants[i].StorageKey)
-			delete(tx.parent.variantKeyIndex, artefact.ActualVariants[i].StorageKey)
-		}
-		for j := range artefact.ActualVariants[i].Chunks {
-			if artefact.ActualVariants[i].Chunks[j].StorageKey != "" {
-				tx.snapshotVariantKey(artefact.ActualVariants[i].Chunks[j].StorageKey)
-				delete(tx.parent.variantKeyIndex, artefact.ActualVariants[i].Chunks[j].StorageKey)
-			}
-		}
-	}
-
-	for i := range artefact.DesiredProfiles {
-		for tagKey, tagValue := range artefact.DesiredProfiles[i].Profile.ResultingTags.All() {
-			indexKey := tagKey + tagKeySeparator + tagValue
-			tx.parent.tagIndex.RemoveSingle(indexKey, artefact.ID)
-		}
-	}
-
-	for i := range artefact.ActualVariants {
-		for tagKey, tagValue := range artefact.ActualVariants[i].MetadataTags.All() {
-			indexKey := tagKey + tagKeySeparator + tagValue
-			tx.parent.tagIndex.RemoveSingle(indexKey, artefact.ID)
-		}
-	}
+	tx.indexesChanged = true
+	tx.parent.removeArtefactIndexesLocked(meta)
+	return nil
 }
 
 // GetArtefact retrieves a single artefact by ID.
@@ -653,11 +392,9 @@ func (tx *otterTransactionDAL) removeArtefactIndexesLocked(artefact *registry_dt
 // Returns *ArtefactMeta which contains the artefact metadata.
 // Returns error when the artefact is not found.
 func (d *DAL) GetArtefact(ctx context.Context, artefactID string) (*registry_dto.ArtefactMeta, error) {
-	artefact, found, _ := d.artefacts.GetIfPresent(ctx, artefactID)
-	if !found {
-		return nil, registry_domain.ErrArtefactNotFound
-	}
-	return artefact.Clone(), nil
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return artefactReader{cache: d.artefacts, parent: d}.GetArtefact(ctx, artefactID)
 }
 
 // GetMultipleArtefacts fetches several artefacts by their IDs.
@@ -667,32 +404,21 @@ func (d *DAL) GetArtefact(ctx context.Context, artefactID string) (*registry_dto
 // Returns []*ArtefactMeta which contains the found artefacts.
 // Returns error when an artefact cannot be found.
 func (d *DAL) GetMultipleArtefacts(ctx context.Context, artefactIDs []string) ([]*registry_dto.ArtefactMeta, error) {
-	results := make([]*registry_dto.ArtefactMeta, 0, len(artefactIDs))
-	for _, id := range artefactIDs {
-		artefact, found, _ := d.artefacts.GetIfPresent(ctx, id)
-		if !found {
-			continue
-		}
-		results = append(results, artefact.Clone())
-	}
-	return results, nil
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return artefactReader{cache: d.artefacts, parent: d}.GetMultipleArtefacts(ctx, artefactIDs)
 }
 
 // ListAllArtefactIDs returns all artefact IDs in the store.
 //
 // Returns []string which contains all artefact IDs.
-// Returns error which is always nil.
+// Returns an error if the operation is cancelled.
 //
 // Safe for concurrent use.
-func (d *DAL) ListAllArtefactIDs(_ context.Context) ([]string, error) {
+func (d *DAL) ListAllArtefactIDs(ctx context.Context) ([]string, error) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-
-	ids := make([]string, 0, d.artefacts.EstimatedSize())
-	for key := range d.artefacts.Keys() {
-		ids = append(ids, key)
-	}
-	return ids, nil
+	return artefactReader{cache: d.artefacts, parent: d}.ListAllArtefactIDs(ctx)
 }
 
 // SearchArtefacts finds artefacts that match the given tag query.
@@ -705,25 +431,9 @@ func (d *DAL) ListAllArtefactIDs(_ context.Context) ([]string, error) {
 // Safe for concurrent use. Uses a read lock to protect access to the tag index and
 // artefacts cache.
 func (d *DAL) SearchArtefacts(ctx context.Context, query registry_domain.SearchQuery) ([]*registry_dto.ArtefactMeta, error) {
-	_, l := logger_domain.From(ctx, log)
-
-	if query.RawRediSearchQuery != "" {
-		l.Warn(ctx, "RawRediSearchQuery not supported by otter DAL, ignoring")
-	}
-
-	if len(query.SimpleTagQuery) == 0 {
-		return []*registry_dto.ArtefactMeta{}, nil
-	}
-
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-
-	matchingIDs := d.intersectTagMatches(query.SimpleTagQuery)
-	if len(matchingIDs) == 0 {
-		return []*registry_dto.ArtefactMeta{}, nil
-	}
-
-	return d.collectArtefactsByIDs(ctx, matchingIDs), nil
+	return artefactReader{cache: d.artefacts, parent: d}.SearchArtefacts(ctx, query)
 }
 
 // SearchArtefactsByTagValues searches for artefacts with a specific tag key and any of
@@ -733,33 +443,13 @@ func (d *DAL) SearchArtefacts(ctx context.Context, query registry_domain.SearchQ
 // Takes tagValues ([]string) which lists the acceptable values.
 //
 // Returns []*ArtefactMeta which contains the matching artefacts.
-// Returns error which is always nil.
+// Returns an error if the operation is cancelled.
 //
 // Safe for concurrent use; holds a read lock during the search.
 func (d *DAL) SearchArtefactsByTagValues(ctx context.Context, tagKey string, tagValues []string) ([]*registry_dto.ArtefactMeta, error) {
-	if len(tagValues) == 0 {
-		return []*registry_dto.ArtefactMeta{}, nil
-	}
-
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-
-	matchingIDs := make(map[string]struct{})
-	for _, tagValue := range tagValues {
-		indexKey := tagKey + tagKeySeparator + tagValue
-		for id := range d.tagIndex.Get(indexKey) {
-			matchingIDs[id] = struct{}{}
-		}
-	}
-
-	results := make([]*registry_dto.ArtefactMeta, 0, len(matchingIDs))
-	for id := range matchingIDs {
-		if artefact, found, _ := d.artefacts.GetIfPresent(ctx, id); found {
-			results = append(results, artefact)
-		}
-	}
-
-	return results, nil
+	return artefactReader{cache: d.artefacts, parent: d}.SearchArtefactsByTagValues(ctx, tagKey, tagValues)
 }
 
 // FindArtefactByVariantStorageKey finds an artefact by a variant's storage key.
@@ -772,19 +462,8 @@ func (d *DAL) SearchArtefactsByTagValues(ctx context.Context, tagKey string, tag
 // Safe for concurrent use. Uses a read lock to access the variant key index.
 func (d *DAL) FindArtefactByVariantStorageKey(ctx context.Context, storageKey string) (*registry_dto.ArtefactMeta, error) {
 	d.mu.RLock()
-	artefactID, found := d.variantKeyIndex[storageKey]
-	d.mu.RUnlock()
-
-	if !found {
-		return nil, registry_domain.ErrArtefactNotFound
-	}
-
-	artefact, found, _ := d.artefacts.GetIfPresent(ctx, artefactID)
-	if !found {
-		return nil, registry_domain.ErrArtefactNotFound
-	}
-
-	return artefact, nil
+	defer d.mu.RUnlock()
+	return artefactReader{cache: d.artefacts, parent: d}.FindArtefactByVariantStorageKey(ctx, storageKey)
 }
 
 // PopGCHints retrieves and removes garbage collection hints from the store.
@@ -792,23 +471,18 @@ func (d *DAL) FindArtefactByVariantStorageKey(ctx context.Context, storageKey st
 // Takes limit (int) which sets the maximum number of hints to return.
 //
 // Returns []GCHint which contains the removed hints.
-// Returns error which is always nil.
+// Returns an error if the operation is cancelled.
 //
 // Safe for concurrent use. Protected by a mutex lock.
-func (d *DAL) PopGCHints(_ context.Context, limit int) ([]registry_dto.GCHint, error) {
+func (d *DAL) PopGCHints(ctx context.Context, limit int) ([]registry_dto.GCHint, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-
-	if len(d.gcHints) == 0 {
-		return []registry_dto.GCHint{}, nil
+	if err := context.Cause(ctx); err != nil {
+		return nil, err
 	}
-
-	count := min(limit, len(d.gcHints))
-	hints := make([]registry_dto.GCHint, count)
-	copy(hints, d.gcHints[:count])
-	d.gcHints = d.gcHints[count:]
-
-	return hints, nil
+	page := hintPage(d.gcHints, limit)
+	d.gcHints = discardHints(d.gcHints, len(page))
+	return page, nil
 }
 
 // AtomicUpdate runs a batch of actions within a single lock.
@@ -834,19 +508,7 @@ func (d *DAL) IncrementBlobRefCount(_ context.Context, blob registry_domain.Blob
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	ref, exists := d.blobRefs[blob.StorageKey]
-	if !exists {
-		ref = &blobRef{
-			blob:     blob,
-			refCount: 0,
-		}
-		d.blobRefs[blob.StorageKey] = ref
-	}
-
-	ref.refCount++
-	ref.blob.LastReferencedAt = time.Now()
-
-	return ref.refCount, nil
+	return d.incrementBlobRef(blob.StorageKey), nil
 }
 
 // DecrementBlobRefCount atomically decrements the reference count for a blob.
@@ -862,19 +524,7 @@ func (d *DAL) DecrementBlobRefCount(_ context.Context, storageKey string) (int, 
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	ref, exists := d.blobRefs[storageKey]
-	if !exists {
-		return 0, false, registry_domain.ErrBlobReferenceNotFound
-	}
-
-	ref.refCount--
-	shouldDelete := ref.refCount <= 0
-
-	if shouldDelete {
-		delete(d.blobRefs, storageKey)
-	}
-
-	return ref.refCount, shouldDelete, nil
+	return d.decrementBlobRef(storageKey)
 }
 
 // GetBlobRefCount returns the current reference count for a blob.
@@ -889,24 +539,27 @@ func (d *DAL) GetBlobRefCount(_ context.Context, storageKey string) (int, error)
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 
-	if ref, exists := d.blobRefs[storageKey]; exists {
-		return ref.refCount, nil
-	}
-	return 0, nil
+	return d.blobRefs[storageKey], nil
 }
 
 // ListArtefactSummary returns artefact counts grouped by status.
 //
 // Returns []registry_domain.ArtefactSummary which contains counts per status.
-// Returns error which is always nil.
+// Returns an error if the operation is cancelled.
 //
 // Safe for concurrent use. Uses a read lock to access the artefact data.
-func (d *DAL) ListArtefactSummary(_ context.Context) ([]registry_domain.ArtefactSummary, error) {
+func (d *DAL) ListArtefactSummary(ctx context.Context) ([]registry_domain.ArtefactSummary, error) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 
+	if err := context.Cause(ctx); err != nil {
+		return nil, err
+	}
 	statusCounts := make(map[string]int64)
 	for _, artefact := range d.artefacts.All() {
+		if err := context.Cause(ctx); err != nil {
+			return nil, err
+		}
 		statusCounts[string(artefact.Status)]++
 	}
 
@@ -924,16 +577,25 @@ func (d *DAL) ListArtefactSummary(_ context.Context) ([]registry_domain.Artefact
 // ListVariantSummary returns variant counts grouped by status.
 //
 // Returns []registry_domain.VariantSummary which contains counts per status.
-// Returns error which is always nil.
+// Returns an error if the operation is cancelled.
 //
 // Safe for concurrent use. Uses a read lock on the internal data store.
-func (d *DAL) ListVariantSummary(_ context.Context) ([]registry_domain.VariantSummary, error) {
+func (d *DAL) ListVariantSummary(ctx context.Context) ([]registry_domain.VariantSummary, error) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 
+	if err := context.Cause(ctx); err != nil {
+		return nil, err
+	}
 	statusCounts := make(map[string]int64)
 	for _, artefact := range d.artefacts.All() {
+		if err := context.Cause(ctx); err != nil {
+			return nil, err
+		}
 		for i := range artefact.ActualVariants {
+			if err := context.Cause(ctx); err != nil {
+				return nil, err
+			}
 			statusCounts[string(artefact.ActualVariants[i].Status)]++
 		}
 	}
@@ -954,38 +616,42 @@ func (d *DAL) ListVariantSummary(_ context.Context) ([]registry_domain.VariantSu
 // Takes limit (int) which specifies the maximum number to return.
 //
 // Returns []registry_domain.ArtefactListItem which contains the artefact data.
-// Returns error which is always nil.
-//
-// Safe for concurrent use. Protected by a read lock.
-func (d *DAL) ListRecentArtefacts(_ context.Context, limit int) ([]registry_domain.ArtefactListItem, error) {
+// Returns an error on cancellation or when a variant size is invalid.
+func (d *DAL) ListRecentArtefacts(ctx context.Context, limit int) ([]registry_domain.ArtefactListItem, error) {
+	if err := context.Cause(ctx); err != nil {
+		return nil, err
+	}
+	if limit <= 0 {
+		return []registry_domain.ArtefactListItem{}, nil
+	}
 	d.mu.RLock()
-	defer d.mu.RUnlock()
-
-	type sortableItem struct {
-		artefact *registry_dto.ArtefactMeta
-	}
-	items := make([]sortableItem, 0, d.artefacts.EstimatedSize())
-	for _, artefact := range d.artefacts.All() {
-		items = append(items, sortableItem{artefact: artefact})
-	}
-
-	for i := range len(items) - 1 {
-		for j := i + 1; j < len(items); j++ {
-			if items[j].artefact.UpdatedAt.After(items[i].artefact.UpdatedAt) {
-				items[i], items[j] = items[j], items[i]
-			}
+	items := make([]*registry_dto.ArtefactMeta, 0, d.artefacts.EstimatedSize())
+	for _, meta := range d.artefacts.All() {
+		if err := context.Cause(ctx); err != nil {
+			d.mu.RUnlock()
+			return nil, err
 		}
+		items = append(items, meta)
 	}
+	d.mu.RUnlock()
 
+	slices.SortFunc(items, func(left, right *registry_dto.ArtefactMeta) int {
+		if order := right.UpdatedAt.Compare(left.UpdatedAt); order != 0 {
+			return order
+		}
+		return cmp.Compare(left.ID, right.ID)
+	})
 	count := min(limit, len(items))
 	results := make([]registry_domain.ArtefactListItem, count)
 	for i := range count {
-		artefact := items[i].artefact
-		var totalSize int64
-		for vi := range artefact.ActualVariants {
-			totalSize += artefact.ActualVariants[vi].SizeBytes
+		if err := context.Cause(ctx); err != nil {
+			return nil, err
 		}
-
+		artefact := items[i]
+		totalSize, err := variantSize(ctx, artefact)
+		if err != nil {
+			return nil, err
+		}
 		results[i] = registry_domain.ArtefactListItem{
 			ID:           artefact.ID,
 			SourcePath:   artefact.SourcePath,
@@ -1000,109 +666,35 @@ func (d *DAL) ListRecentArtefacts(_ context.Context, limit int) ([]registry_doma
 	return results, nil
 }
 
-// RebuildIndexes rebuilds all secondary indexes from the primary cache data. Call this
-// after WAL recovery to restore tagIndex and variantKeyIndex.
-//
-// Safe for concurrent use; acquires the DAL mutex.
-//
-// Note: blobRefs and gcHints are not recovered - these are ephemeral data that reset on
-// restart. Blob reference counts reset to zero, which may leave orphaned blobs (blob
-// cleanup is idempotent so this is safe).
-func (d *DAL) RebuildIndexes(ctx context.Context) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-
-	d.tagIndex = provider_otter.NewTagIndex[string]()
-	d.variantKeyIndex = make(map[string]string)
-
-	for _, artefact := range d.artefacts.All() {
-		d.addArtefactIndexesLocked(artefact)
-	}
-
-	_, l := logger_domain.From(ctx, log)
-	l.Internal(ctx, "Registry indexes rebuilt from cache",
-		logger_domain.Int("artefact_count", d.artefacts.EstimatedSize()))
+func (d *DAL) incrementBlobRef(key string) int {
+	d.blobRefs[key]++
+	return d.blobRefs[key]
 }
 
-// intersectTagMatches returns the set of artefact IDs matching ALL tag key-value pairs
-// via set intersection.
-//
-// Takes tags (map[string]string) which specifies the tag key-value pairs to match
-// against.
-//
-// Returns map[string]struct{} which contains the IDs that match all tags, or nil when no
-// matches are found.
-func (d *DAL) intersectTagMatches(tags map[string]string) map[string]struct{} {
-	var matchingIDs map[string]struct{}
-
-	for tagKey, tagValue := range tags {
-		ids := d.tagIndex.Get(tagKey + tagKeySeparator + tagValue)
-
-		if matchingIDs == nil {
-			matchingIDs = make(map[string]struct{}, len(ids))
-			for id := range ids {
-				matchingIDs[id] = struct{}{}
-			}
-			continue
-		}
-
-		for id := range matchingIDs {
-			if _, ok := ids[id]; !ok {
-				delete(matchingIDs, id)
-			}
-		}
-
-		if len(matchingIDs) == 0 {
-			return nil
-		}
+func (d *DAL) decrementBlobRef(key string) (int, bool, error) {
+	count := d.blobRefs[key]
+	if count == 0 {
+		return 0, false, registry_domain.ErrBlobReferenceNotFound
 	}
-
-	return matchingIDs
-}
-
-// collectArtefactsByIDs looks up artefacts from the cache for each ID in the set.
-//
-// Takes ids (map[string]struct{}) which specifies the set of artefact IDs to look up.
-//
-// Returns []*ArtefactMeta which contains the cached artefacts found for the given IDs.
-func (d *DAL) collectArtefactsByIDs(ctx context.Context, ids map[string]struct{}) []*registry_dto.ArtefactMeta {
-	results := make([]*registry_dto.ArtefactMeta, 0, len(ids))
-	for id := range ids {
-		if artefact, found, _ := d.artefacts.GetIfPresent(ctx, id); found {
-			results = append(results, artefact)
-		}
+	if count == 1 {
+		delete(d.blobRefs, key)
+		return 0, true, nil
 	}
-	return results
-}
-
-// upsertArtefactLocked inserts or updates an artefact. Caller must hold mu.
-//
-// Takes artefact (*registry_dto.ArtefactMeta) which is the artefact to store.
-func (d *DAL) upsertArtefactLocked(ctx context.Context, artefact *registry_dto.ArtefactMeta) {
-	if old, found, _ := d.artefacts.GetIfPresent(ctx, artefact.ID); found {
-		d.removeArtefactIndexesLocked(old)
-	}
-
-	_ = d.artefacts.Set(ctx, artefact.ID, artefact)
-
-	d.addArtefactIndexesLocked(artefact)
+	d.blobRefs[key] = count - 1
+	return count - 1, false, nil
 }
 
 // addArtefactIndexesLocked updates indexes for an artefact. Caller must hold mu.
 //
 // Takes artefact (*registry_dto.ArtefactMeta) which is the artefact to index.
 func (d *DAL) addArtefactIndexesLocked(artefact *registry_dto.ArtefactMeta) {
-	for i := range artefact.ActualVariants {
-		if artefact.ActualVariants[i].StorageKey != "" {
-			d.variantKeyIndex[artefact.ActualVariants[i].StorageKey] = artefact.ID
-		}
-		for j := range artefact.ActualVariants[i].Chunks {
-			if artefact.ActualVariants[i].Chunks[j].StorageKey != "" {
-				d.variantKeyIndex[artefact.ActualVariants[i].Chunks[j].StorageKey] = artefact.ID
-			}
-		}
+	for key := range storageKeys(artefact) {
+		d.indexVariant(key, artefact.ID)
 	}
+	d.addTags(artefact)
+}
 
+func (d *DAL) addTags(artefact *registry_dto.ArtefactMeta) {
 	for i := range artefact.DesiredProfiles {
 		for tagKey, tagValue := range artefact.DesiredProfiles[i].Profile.ResultingTags.All() {
 			indexKey := tagKey + tagKeySeparator + tagValue
@@ -1123,15 +715,8 @@ func (d *DAL) addArtefactIndexesLocked(artefact *registry_dto.ArtefactMeta) {
 // Takes artefact (*registry_dto.ArtefactMeta) which is the artefact whose indexes should
 // be removed.
 func (d *DAL) removeArtefactIndexesLocked(artefact *registry_dto.ArtefactMeta) {
-	for i := range artefact.ActualVariants {
-		if artefact.ActualVariants[i].StorageKey != "" {
-			delete(d.variantKeyIndex, artefact.ActualVariants[i].StorageKey)
-		}
-		for j := range artefact.ActualVariants[i].Chunks {
-			if artefact.ActualVariants[i].Chunks[j].StorageKey != "" {
-				delete(d.variantKeyIndex, artefact.ActualVariants[i].Chunks[j].StorageKey)
-			}
-		}
+	for key := range storageKeys(artefact) {
+		d.removeVariant(key, artefact.ID)
 	}
 
 	for i := range artefact.DesiredProfiles {
@@ -1149,59 +734,120 @@ func (d *DAL) removeArtefactIndexesLocked(artefact *registry_dto.ArtefactMeta) {
 	}
 }
 
-// WithCache injects an externally configured cache instance.
-//
-// This enables WAL persistence when the cache is created with PersistenceConfig. When
-// provided, the DAL will not close the cache on shutdown. The caller is responsible for
-// cache lifecycle management.
-//
-// Takes cache (cache_domain.ProviderPort) which is the cache to use.
-//
-// Returns Option which configures the DAL to use the provided cache.
-func WithCache(cache cache_domain.ProviderPort[string, *registry_dto.ArtefactMeta]) Option {
-	return func(d *DAL) {
-		d.artefacts = cache
-		d.ownsCache = false
+func variantSize(ctx context.Context, artefact *registry_dto.ArtefactMeta) (int64, error) {
+	var total int64
+	for index := range artefact.ActualVariants {
+		if err := context.Cause(ctx); err != nil {
+			return 0, err
+		}
+		size := artefact.ActualVariants[index].SizeBytes
+		if size < 0 || size > math.MaxInt64-total {
+			return 0, fmt.Errorf("%w: invalid variant sizes for %q", errInvalidRecovery, artefact.ID)
+		}
+		total += size
+	}
+	return total, nil
+}
+
+func hintPage(queue []registry_dto.GCHint, limit int) []registry_dto.GCHint {
+	count := min(limitutil.PositiveOr(limit, registry_dto.DefaultGCBatchSize), registry_dto.MaxGCHintPageSize, len(queue))
+	return slices.Clone(queue[:count])
+}
+
+func discardHints(queue []registry_dto.GCHint, count int) []registry_dto.GCHint {
+	clear(queue[:count])
+	if len(queue) == count {
+		return nil
+	}
+	return queue[count:]
+}
+
+// storageKeys visits each reference, including repeated chunks. Variants
+// awaiting materialisation can have no backing file yet.
+func storageKeys(artefact *registry_dto.ArtefactMeta) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		for index := range artefact.ActualVariants {
+			variant := &artefact.ActualVariants[index]
+			if variant.StorageKey != "" && !yield(variant.StorageKey) {
+				return
+			}
+			for chunk := range variant.Chunks {
+				if key := variant.Chunks[chunk].StorageKey; key != "" && !yield(key) {
+					return
+				}
+			}
+		}
 	}
 }
 
-// NewOtterDAL creates a new in-memory registry DAL using otter cache.
-//
-// Takes config (Config) which specifies cache settings.
-// Takes opts (...Option) which configures optional features like cache injection.
-//
-// Returns registry_dal.RegistryDALWithTx which is the configured DAL.
-// Returns error when the cache cannot be created.
-func NewOtterDAL(config Config, opts ...Option) (registry_dal.RegistryDALWithTx, error) {
-	dal := &DAL{
+// NewOtterDAL creates an empty registry and owns its cache.
+func NewOtterDAL(config Config) (registry_dal.RegistryDALWithTx, error) {
+	capacity := config.Capacity
+	if capacity <= 0 {
+		capacity = defaultCacheCapacity
+	}
+	if capacity > math.MaxInt {
+		return nil, fmt.Errorf("registry capacity %d does not fit an entry count", capacity)
+	}
+	options := cache_dto.Options[string, *registry_dto.ArtefactMeta]{}
+	options.MaximumEntries = int(capacity)
+	cache, err := provider_otter.OtterProviderFactory(options)
+	if err != nil {
+		return nil, fmt.Errorf("creating otter cache: %w", err)
+	}
+	dal := newDAL(cache, config.MaxPendingHints)
+	dal.ownsCache = true
+	return dal, nil
+}
+
+// Restore derives the indexes from a recovered cache before making the
+// registry available. The caller retains ownership of the cache.
+func Restore(ctx context.Context, cache cache_domain.ProviderPort[string, *registry_dto.ArtefactMeta], maxPendingHints int) (*DAL, error) {
+	if cache == nil {
+		return nil, fmt.Errorf("%w: missing cache", errInvalidRecovery)
+	}
+	if err := context.Cause(ctx); err != nil {
+		return nil, err
+	}
+
+	dal := newDAL(cache, maxPendingHints)
+	for id, artefact := range cache.All() {
+		if err := context.Cause(ctx); err != nil {
+			return nil, err
+		}
+		if artefact == nil || id == "" || id != artefact.ID {
+			return nil, fmt.Errorf("%w: inconsistent artefact identity for %q", errInvalidRecovery, id)
+		}
+		// A replacement releases its previous layer after registering the
+		// next one. Count all references, even identical chunks and layers.
+		for key := range storageKeys(artefact) {
+			if err := context.Cause(ctx); err != nil {
+				return nil, err
+			}
+			dal.indexVariant(key, id)
+			dal.incrementBlobRef(key)
+		}
+		dal.addTags(artefact)
+	}
+	if err := context.Cause(ctx); err != nil {
+		return nil, err
+	}
+	_, l := logger_domain.From(ctx, log)
+	l.Internal(ctx, "Registry indexes restored from cache",
+		logger_domain.Int("artefact_count", cache.EstimatedSize()))
+	return dal, nil
+}
+
+func newDAL(cache cache_domain.ProviderPort[string, *registry_dto.ArtefactMeta], maxPendingHints int) *DAL {
+	return &DAL{
+		artefacts:       cache,
 		tagIndex:        provider_otter.NewTagIndex[string](),
 		variantKeyIndex: make(map[string]string),
-		blobRefs:        make(map[string]*blobRef),
-		gcHints:         make([]registry_dto.GCHint, 0),
-		ownsCache:       true,
+		sharedVariants:  make(map[string]map[string]struct{}),
+		maxPendingHints: limitutil.PositiveOr(maxPendingHints, defaultPendingHints),
+		blobRefs:        make(map[string]int),
+		gcHints:         nil,
+		ownsCache:       false,
 		mu:              sync.RWMutex{},
-		artefacts:       nil,
 	}
-
-	for _, opt := range opts {
-		opt(dal)
-	}
-
-	if dal.artefacts == nil {
-		capacity := config.Capacity
-		if capacity <= 0 {
-			capacity = defaultCacheCapacity
-		}
-
-		cacheOpts := cache_dto.Options[string, *registry_dto.ArtefactMeta]{}
-		cacheOpts.MaximumEntries = int(capacity)
-
-		cache, err := provider_otter.OtterProviderFactory(cacheOpts)
-		if err != nil {
-			return nil, fmt.Errorf("creating otter cache: %w", err)
-		}
-		dal.artefacts = cache
-	}
-
-	return dal, nil
 }

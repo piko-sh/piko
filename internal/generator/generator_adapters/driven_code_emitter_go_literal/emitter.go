@@ -368,6 +368,9 @@ func (em *emitter) buildFileAST(
 		fileAST.Decls = append(fileAST.Decls, customTagsDecl)
 	}
 	em.ctx.customTagsVarName = customTagsVarName
+	if deferredDecl := buildDeferredComponentsStaticVar(result.AnnotatedAST); deferredDecl != nil {
+		fileAST.Decls = append(fileAST.Decls, deferredDecl)
+	}
 
 	buildASTDiags := em.generateBuildASTFunction(ctx, request, result, fileAST)
 	allDiags = append(allDiags, buildASTDiags...)

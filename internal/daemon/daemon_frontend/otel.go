@@ -19,18 +19,29 @@
 package daemon_frontend
 
 import (
+	"sync"
+
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
 	"piko.sh/piko/internal/logger/logger_domain"
 )
 
 var (
-	// log is the package-level logger for the daemon frontend package.
-	log = logger_domain.GetLogger("piko/internal/daemon/daemon_frontend")
+	// loggerOnce guards creating packageLogger.
+	loggerOnce sync.Once
 
-	// meter is the OpenTelemetry meter for daemon frontend metrics.
-	meter = otel.Meter("piko/internal/daemon/daemon_frontend")
+	// packageLogger is the package-level logger; read it through logger.
+	packageLogger *logger_domain.Logger
 
+	// metricsOnce guards building frontendMetrics.
+	metricsOnce sync.Once
+
+	// frontendMetricsValue holds the package's instruments once metrics has built them.
+	frontendMetricsValue frontendMetrics
+)
+
+// frontendMetrics holds the daemon frontend's OpenTelemetry instruments.
+type frontendMetrics struct {
 	// assetCacheInitCount tracks how many times the asset cache has been set up.
 	assetCacheInitCount metric.Int64Counter
 
@@ -48,56 +59,57 @@ var (
 
 	// assetCacheMissCount tracks cache misses when an asset is not found.
 	assetCacheMissCount metric.Int64Counter
-)
+}
 
-func init() {
-	var err error
+// logger returns the package-level logger, created on first use so that package
+// initialisation allocates nothing: every piko binary links this package.
+//
+// Returns logger_domain.Logger which is the package's logger.
+func logger() *logger_domain.Logger {
+	loggerOnce.Do(func() { packageLogger = logger_domain.GetLogger("piko/internal/daemon/daemon_frontend") })
+	return packageLogger
+}
 
-	assetCacheInitCount, err = meter.Int64Counter(
-		"daemon.frontend.asset_cache_init_count",
-		metric.WithDescription("Number of times the asset cache is initialised"),
-	)
+// metrics returns the package's instruments, building them on first use rather than at
+// package initialisation: every piko binary links this package, and the instruments are
+// first needed when the asset store is set up. The global meter delegates to whatever
+// provider is installed later, so building them late changes nothing they record.
+//
+// Returns *frontendMetrics which holds the instruments.
+func metrics() *frontendMetrics {
+	metricsOnce.Do(buildMetrics)
+	return &frontendMetricsValue
+}
+
+// buildMetrics creates the package's instruments on the global meter.
+func buildMetrics() {
+	meter := otel.Meter("piko/internal/daemon/daemon_frontend")
+	instruments := &frontendMetricsValue
+	instruments.assetCacheInitCount = int64Counter(meter, "daemon.frontend.asset_cache_init_count",
+		"Number of times the asset cache is initialised")
+	instruments.assetCacheInitErrorCount = int64Counter(meter, "daemon.frontend.asset_cache_init_error_count",
+		"Number of errors during asset cache initialisation")
+	instruments.assetCacheSize = int64Counter(meter, "daemon.frontend.asset_cache_size",
+		"Size of the asset cache (number of assets)")
+	instruments.assetCacheReadCount = int64Counter(meter, "daemon.frontend.asset_cache_read_count",
+		"Number of asset reads")
+	instruments.assetCacheReadErrorCount = int64Counter(meter, "daemon.frontend.asset_cache_read_error_count",
+		"Number of asset read errors")
+	instruments.assetCacheMissCount = int64Counter(meter, "daemon.frontend.asset_cache_miss_count",
+		"Number of asset cache misses")
+}
+
+// int64Counter creates one counter, handing a creation error to OpenTelemetry.
+//
+// Takes meter (metric.Meter) which creates the counter.
+// Takes name (string) which is the instrument name.
+// Takes description (string) which describes it.
+//
+// Returns metric.Int64Counter which is the counter; a no-op one when creation failed.
+func int64Counter(meter metric.Meter, name, description string) metric.Int64Counter {
+	counter, err := meter.Int64Counter(name, metric.WithDescription(description))
 	if err != nil {
 		otel.Handle(err)
 	}
-
-	assetCacheInitErrorCount, err = meter.Int64Counter(
-		"daemon.frontend.asset_cache_init_error_count",
-		metric.WithDescription("Number of errors during asset cache initialisation"),
-	)
-	if err != nil {
-		otel.Handle(err)
-	}
-
-	assetCacheSize, err = meter.Int64Counter(
-		"daemon.frontend.asset_cache_size",
-		metric.WithDescription("Size of the asset cache (number of assets)"),
-	)
-	if err != nil {
-		otel.Handle(err)
-	}
-
-	assetCacheReadCount, err = meter.Int64Counter(
-		"daemon.frontend.asset_cache_read_count",
-		metric.WithDescription("Number of asset reads"),
-	)
-	if err != nil {
-		otel.Handle(err)
-	}
-
-	assetCacheReadErrorCount, err = meter.Int64Counter(
-		"daemon.frontend.asset_cache_read_error_count",
-		metric.WithDescription("Number of asset read errors"),
-	)
-	if err != nil {
-		otel.Handle(err)
-	}
-
-	assetCacheMissCount, err = meter.Int64Counter(
-		"daemon.frontend.asset_cache_miss_count",
-		metric.WithDescription("Number of asset cache misses"),
-	)
-	if err != nil {
-		otel.Handle(err)
-	}
+	return counter
 }

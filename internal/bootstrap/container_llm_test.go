@@ -21,6 +21,7 @@ package bootstrap
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -30,6 +31,15 @@ import (
 	"piko.sh/piko/internal/llm/llm_domain"
 	"piko.sh/piko/internal/llm/llm_dto"
 )
+
+type embeddingCapableLLMProvider struct {
+	llm_domain.MockEmbeddingProvider
+	llm_domain.MockLLMProvider
+}
+
+func (p *embeddingCapableLLMProvider) Close(ctx context.Context) error {
+	return p.MockLLMProvider.Close(ctx)
+}
 
 func newLLMTestService(t *testing.T) llm_domain.Service {
 	t.Helper()
@@ -166,6 +176,48 @@ func TestContainer_ConfigureLLMCache(t *testing.T) {
 	}
 }
 
+func TestGetLLMService_CreatesServiceWithProviders(t *testing.T) {
+	c := newShutdownScopedContainer(t)
+	c.llmProviders = map[string]llm_domain.LLMProviderPort{
+		"main":   &embeddingCapableLLMProvider{},
+		"backup": &llm_domain.MockLLMProvider{},
+	}
+	c.llmDefaultProvider = "main"
+	c.AddEmbeddingProvider("vectors", &llm_domain.MockEmbeddingProvider{})
+
+	service, err := c.GetLLMService()
+
+	require.NoError(t, err)
+	require.NotNil(t, service)
+	assert.Equal(t, "main", service.GetDefaultProvider())
+	second, err := c.GetLLMService()
+	require.NoError(t, err)
+	assert.Same(t, service, second)
+}
+
+func TestGetLLMService_ToleratesMissingCache(t *testing.T) {
+	testCases := []struct {
+		cacheErr error
+		name     string
+	}{
+		{name: "cache service fails", cacheErr: errors.New("cache unavailable")},
+		{name: "cache service is absent"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newShutdownScopedContainer(t)
+			c.cacheOnce.Do(func() {})
+			c.cacheErr = tc.cacheErr
+
+			service, err := c.GetLLMService()
+
+			require.NoError(t, err)
+			assert.NotNil(t, service)
+		})
+	}
+}
+
 func TestContainer_GetLLMService_WithSharedCacheProvider(t *testing.T) {
 	container := NewContainer()
 	container.AddCacheProvider(sharedCacheProviderName, cache_provider_mock.NewMockProvider())
@@ -197,4 +249,94 @@ func TestContainer_LLMSetters(t *testing.T) {
 	service, err := container.GetLLMService()
 	require.NoError(t, err)
 	assert.Same(t, override, service, "the override replaces the default service")
+}
+
+func TestSetLLMService_TakesPrecedence(t *testing.T) {
+	c := newShutdownScopedContainer(t)
+	provided := newLLMTestService(t)
+
+	c.SetLLMService(provided)
+	service, err := c.GetLLMService()
+
+	require.NoError(t, err)
+	assert.Same(t, provided, service)
+}
+
+// embeddingDefaultRecorder records each default embedding provider the container sets,
+// then passes the call on to the wrapped service.
+type embeddingDefaultRecorder struct {
+	llm_domain.Service
+	names []string
+}
+
+func (r *embeddingDefaultRecorder) SetDefaultEmbeddingProvider(name string) error {
+	r.names = append(r.names, name)
+	return r.Service.SetDefaultEmbeddingProvider(name)
+}
+
+func TestConfigureDefaultEmbeddingProvider_FollowsDefaultLLMProvider(t *testing.T) {
+	testCases := []struct {
+		providers                map[string]llm_domain.LLMProviderPort
+		name                     string
+		defaultProvider          string
+		defaultEmbeddingProvider string
+		registeredEmbedding      string
+		wantNames                []string
+		wantWarning              bool
+	}{
+		{name: "no default provider"},
+		{name: "default provider is not registered", defaultProvider: "missing"},
+		{
+			name:            "default provider cannot embed",
+			providers:       map[string]llm_domain.LLMProviderPort{"main": &llm_domain.MockLLMProvider{}},
+			defaultProvider: "main",
+		},
+		{
+			name:                "default provider can embed and is registered for embedding",
+			providers:           map[string]llm_domain.LLMProviderPort{"main": &embeddingCapableLLMProvider{}},
+			defaultProvider:     "main",
+			registeredEmbedding: "main",
+			wantNames:           []string{"main"},
+		},
+		{
+			name:            "default provider can embed but was not registered for embedding",
+			providers:       map[string]llm_domain.LLMProviderPort{"main": &embeddingCapableLLMProvider{}},
+			defaultProvider: "main",
+			wantNames:       []string{"main"},
+			wantWarning:     true,
+		},
+		{
+			name:                     "explicit embedding provider wins",
+			providers:                map[string]llm_domain.LLMProviderPort{"main": &embeddingCapableLLMProvider{}},
+			defaultProvider:          "main",
+			defaultEmbeddingProvider: "vectors",
+			registeredEmbedding:      "vectors",
+			wantNames:                []string{"vectors"},
+		},
+		{
+			name:                     "explicit embedding provider that is not registered",
+			defaultEmbeddingProvider: "vectors",
+			wantNames:                []string{"vectors"},
+			wantWarning:              true,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, recorder := newRecordingContext(t)
+			c := NewContainer()
+			c.llmProviders = tc.providers
+			c.llmDefaultProvider = tc.defaultProvider
+			c.llmDefaultEmbeddingProvider = tc.defaultEmbeddingProvider
+			service := &embeddingDefaultRecorder{Service: newLLMTestService(t)}
+			if tc.registeredEmbedding != "" {
+				require.NoError(t, service.RegisterEmbeddingProvider(ctx, tc.registeredEmbedding, &llm_domain.MockEmbeddingProvider{}))
+			}
+
+			c.configureDefaultEmbeddingProvider(ctx, service)
+
+			assert.Equal(t, tc.wantNames, service.names)
+			assert.Equal(t, tc.wantWarning, recorder.logged(slog.LevelWarn, "Failed to set default embedding provider"))
+		})
+	}
 }

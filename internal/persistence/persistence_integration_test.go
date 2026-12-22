@@ -156,6 +156,10 @@ func TestIntegration_PersistenceRecovery(t *testing.T) {
 			"artefact ActualVariants length mismatch: got %d, want %d",
 			len(recovered.ActualVariants), len(testArtefact.ActualVariants))
 
+		count, err := dal.GetBlobRefCount(ctx, "storage/variant-1.webp")
+		require.NoError(t, err)
+		require.Equal(t, 1, count)
+
 		foundByKey, err := dal.FindArtefactByVariantStorageKey(ctx, "storage/variant-1.webp")
 		require.NoError(t, err, "FindArtefactByVariantStorageKey failed")
 		assert.Equal(t, testArtefact.ID, foundByKey.ID,

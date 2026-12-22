@@ -69,7 +69,7 @@ air
 go run ./cmd/main/main.go
 ```
 
-This program initialises the Piko server, loads the compiled assets from `dist/`, and starts listening for HTTP requests on port 8080 (or the next available port).
+This program initialises the Piko server, loads the compiled assets from `dist/`, and starts listening for HTTP requests on port 8080 (in `dev`/`dev-i`, the next free port if 8080 is taken). Set `PIKO_PORT` to choose the port: `main` applies it, and the e2e harness (`piko.sh/piko/wdk/browser`) uses it to find the server. In `prod` next-port selection is off, so a taken port is an error. `dev` and `dev-i` always allow moving to the next free port, so in those modes a taken `PIKO_PORT` is replaced; the server logs the port it moved to, and the e2e harness follows it.
 
 ### Key configuration
 

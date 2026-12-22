@@ -132,6 +132,9 @@ type BrowserOptions struct {
 // chromedp.DefaultExecAllocatorOptions. Only flags NOT already covered by the chromedp
 // defaults are listed here.
 //
+// The back/forward cache is turned off because chromedp cannot query the DOM of a page
+// restored from it, so element actions after GoBack or GoForward would hang.
+//
 // Returns []ChromeFlag which contains the default set of extra Chrome flags.
 func DefaultChromeFlags() []ChromeFlag {
 	return []ChromeFlag{
@@ -141,6 +144,7 @@ func DefaultChromeFlags() []ChromeFlag {
 		{Name: "disable-component-update", Value: true},
 		{Name: "disable-domain-reliability", Value: true},
 		{Name: "autoplay-policy", Value: "no-user-gesture-required"},
+		{Name: "disable-back-forward-cache", Value: true},
 	}
 }
 

@@ -118,10 +118,6 @@ const (
 	// reflow.
 	unwrapSettleDelay = 200 * time.Millisecond
 
-	// downloadStartDelay is the pause before polling for a downloaded file, giving the
-	// browser time to begin writing it.
-	downloadStartDelay = 500 * time.Millisecond
-
 	// pageCreationBackoffStep is the delay added per attempt when retrying page creation.
 	pageCreationBackoffStep = 100 * time.Millisecond
 
@@ -154,6 +150,9 @@ const (
 
 	// tmplKeyDetailJSON is the script template key for an event detail as JSON.
 	tmplKeyDetailJSON = "DetailJSON"
+
+	// tmplKeyPartialName is the script template key for a Piko partial's name.
+	tmplKeyPartialName = "PartialName"
 
 	// tmplKeyHost is the script template key for a shadow host selector.
 	tmplKeyHost = "Host"

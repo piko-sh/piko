@@ -274,9 +274,7 @@ func ForceLoadAllImages(ctx context.Context, timeout time.Duration) error {
 		"Timeout": timeout.Milliseconds(),
 	})
 
-	var result bool
-	err := chromedp.Run(ctx, chromedp.Evaluate(js, &result, chromedp.EvalAsValue))
-	if err != nil {
+	if err := evaluatePromiseWithin(ctx, js, timeout, "ForceLoadAllImages"); err != nil {
 		return fmt.Errorf("forcing image load: %w", err)
 	}
 	return nil
@@ -633,8 +631,7 @@ func waitNetworkIdle(ctx context.Context, idleDuration, timeout time.Duration) {
 		return
 	}
 
-	var result bool
-	_ = chromedp.Run(ctx, chromedp.Evaluate(js, &result, chromedp.EvalAsValue))
+	_ = evaluatePromiseWithin(ctx, js, timeout, "waitNetworkIdle")
 }
 
 // waitForVisibleImages waits for images currently in or near the viewport to finish
@@ -649,8 +646,27 @@ func waitForVisibleImages(ctx context.Context, timeout time.Duration) {
 		return
 	}
 
+	_ = evaluatePromiseWithin(ctx, js, timeout, "waitForVisibleImages")
+}
+
+// evaluatePromiseWithin runs a script that returns a promise and waits for it to
+// settle. The script's own timer may never fire when the page's main thread is busy, so
+// the wait is also bounded on the Go side, by the script's timeout plus
+// DefaultActionTimeout.
+//
+// Takes js (string) which is the script to run.
+// Takes timeout (time.Duration) which is the timeout the script applies itself.
+// Takes actionName (string) which names the caller in the timeout cause.
+//
+// Returns error when the evaluation fails or the wait runs out.
+func evaluatePromiseWithin(ctx context.Context, js string, timeout time.Duration, actionName string) error {
+	budget := timeout + DefaultActionTimeout
+	timedCtx, cancel := context.WithTimeoutCause(ctx, budget,
+		fmt.Errorf("browser %s exceeded %s timeout", actionName, budget))
+	defer cancel()
+
 	var result bool
-	_ = chromedp.Run(ctx, chromedp.Evaluate(js, &result, chromedp.EvalAsValue))
+	return chromedp.Run(timedCtx, chromedp.Evaluate(js, &result, chromedp.EvalAsValue, AwaitPromise))
 }
 
 // captureChunk captures a single screenshot chunk at the given Y offset.

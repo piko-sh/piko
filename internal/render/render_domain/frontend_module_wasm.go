@@ -32,41 +32,43 @@ import (
 // builds.
 //
 // Returns string which is always empty.
-func getModulePreloadHTML() string { return "" }
+func getModulePreloadHTML(*daemon_frontend.FrameworkAssets) string { return "" }
 
 // getModuleConfigHTML returns empty HTML since the config script is not needed in WASM
 // builds.
 //
 // Returns string which is always empty.
-func getModuleConfigHTML() string { return "" }
+func getModuleConfigHTML(*daemon_frontend.FrameworkAssets) string { return "" }
 
 // getModuleScriptHTML returns empty HTML since the module script is not needed in WASM
 // builds.
 //
 // Returns string which is always empty.
-func getModuleScriptHTML() string { return "" }
+func getModuleScriptHTML(*daemon_frontend.FrameworkAssets) string { return "" }
 
 // getDevWidgetHTML returns empty HTML since the dev widget is not needed in WASM builds.
 //
 // Returns string which is always empty.
-func getDevWidgetHTML() string { return "" }
+func getDevWidgetHTML(*daemon_frontend.FrameworkAssets) string { return "" }
 
 // getCoreJSSRIHash returns empty since SRI is not needed in WASM builds.
 //
 // Takes build (daemon_frontend.CoreRuntimeBuild) which is not used.
 //
 // Returns string which is always empty.
-func getCoreJSSRIHash(daemon_frontend.CoreRuntimeBuild) string { return "" }
+func getCoreJSSRIHash(*daemon_frontend.FrameworkAssets, daemon_frontend.CoreRuntimeBuild) string {
+	return ""
+}
 
 // getActionsJSSRIHash returns empty since SRI is not needed in WASM builds.
 //
 // Returns string which is always empty.
-func getActionsJSSRIHash() string { return "" }
+func getActionsJSSRIHash(*daemon_frontend.FrameworkAssets) string { return "" }
 
 // getThemeCSSSRIHash returns empty since SRI is not needed in WASM builds.
 //
 // Returns string which is always empty.
-func getThemeCSSSRIHash() string { return "" }
+func getThemeCSSSRIHash(*daemon_frontend.FrameworkAssets) string { return "" }
 
 // getCoreJSURL returns the URL generated modules import the core framework JS module
 // from. The playground maps that URL to its in-browser copy of the runtime, so the page
@@ -76,7 +78,7 @@ func getThemeCSSSRIHash() string { return "" }
 // loads the URL that generated modules import.
 //
 // Returns string which holds the URL the page loads the runtime from.
-func getCoreJSURL(daemon_frontend.CoreRuntimeBuild) string {
+func getCoreJSURL(*daemon_frontend.FrameworkAssets, daemon_frontend.CoreRuntimeBuild) string {
 	return daemon_frontend.CoreModuleImportURL()
 }
 
@@ -87,7 +89,7 @@ func getCoreJSURL(daemon_frontend.CoreRuntimeBuild) string {
 // loads the URL that compiled components import.
 //
 // Returns string which holds the unversioned URL of the module.
-func getComponentsJSURL(daemon_frontend.CoreRuntimeBuild) string {
+func getComponentsJSURL(*daemon_frontend.FrameworkAssets, daemon_frontend.CoreRuntimeBuild) string {
 	return daemon_frontend.ComponentsModuleImportURL()
 }
 
@@ -101,4 +103,9 @@ func getRuntimeRecoveryURL() string { return "" }
 // are constant.
 //
 // Returns uint64 which is always zero.
-func getFrontendAssetsGeneration() uint64 { return 0 }
+func getFrontendAssetsGeneration(*daemon_frontend.FrameworkAssets) uint64 { return 0 }
+
+// getImportMap returns empty, since the playground maps the runtime URLs itself.
+//
+// Returns string which is always empty.
+func getImportMap(*daemon_frontend.FrameworkAssets) string { return "" }

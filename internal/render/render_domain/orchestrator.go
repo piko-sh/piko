@@ -318,7 +318,7 @@ type renderContext struct {
 	carrier *requestRenderCarrier
 
 	// componentMetadata stores bulk-fetched component metadata from the preload phase so
-	// buildPreloadLogic can reuse it without a second fetch.
+	// buildPageAssets can reuse it without a second fetch.
 	componentMetadata map[string]*render_dto.ComponentMetadata
 
 	// defaultLocale is the site's default locale; empty means no default is set.
@@ -364,6 +364,7 @@ type renderContext struct {
 // RenderOrchestrator renders template trees to HTML and resolves their components and
 // assets.
 type RenderOrchestrator struct {
+	frameworkAssets *daemon_frontend.FrameworkAssets
 	// pmlEngine transforms PML templates into HTML for email output.
 	pmlEngine pml_domain.Transformer
 
@@ -465,6 +466,7 @@ func NewRenderOrchestrator(
 		viewTransitionsOff: false,
 		emailTheme:         nil,
 		emailBreakpoint:    "",
+		frameworkAssets:    daemon_frontend.Default(),
 	}
 	for _, opt := range opts {
 		opt(ro)
@@ -515,21 +517,18 @@ func (ro *RenderOrchestrator) RenderAST(
 	if renderCtx.componentMetadata == nil {
 		ro.ensureComponentMetadata(ctx, customTags, renderCtx)
 	}
-	preloadHTML, scriptHTML := ro.buildPreloadLogic(
-		customTags, false, renderCtx)
-	shellAssets := pageShellAssets{
-		prebake:     prebake,
-		preloadHTML: preloadHTML,
-		scriptHTML:  scriptHTML,
-	}
-
-	var renderErr error
-	if opts.Body != nil {
-		renderErr = ro.renderAndDeliverThreeSegmentPage(ctx, w, response, carrier, opts, shellAssets)
+	pageTags, pageDeferred := ro.expandNestedComponents(ctx, customTags, deferredTags(opts.Metadata, opts.Template), renderCtx)
+	shellAssets, renderErr := ro.buildPageAssets(pageTags, pageDeferred, opts.IsFragment, renderCtx)
+	if renderErr != nil {
+		releaseRenderInputs(opts)
 	} else {
-		renderErr = ro.renderAndDeliverTreePage(ctx, w, response, carrier, opts, shellAssets)
+		shellAssets.prebake = prebake
+		if opts.Body != nil {
+			renderErr = ro.renderAndDeliverThreeSegmentPage(ctx, w, response, carrier, opts, shellAssets)
+		} else {
+			renderErr = ro.renderAndDeliverTreePage(ctx, w, response, carrier, opts, shellAssets)
+		}
 	}
-
 	if renderErr != nil {
 		carrier.release()
 		recordRenderASTDuration(ctx, metricsEnabled, startTime)
@@ -638,11 +637,11 @@ func (ro *RenderOrchestrator) renderAndDeliverThreeSegmentPage(
 	shell := carrier.ensureShellBuffer()[:0]
 	var headLen int
 	if options.IsFragment {
-		shell = ro.appendFragmentHeader(ctx, shell, renderCtx, options)
+		shell = ro.appendFragmentHeader(ctx, shell, renderCtx, options, assets.deferredHTML)
 		headLen = len(shell)
 		shell = ro.appendFragmentFooter(ctx, shell, renderCtx, options, assets.scriptHTML, cspAttr)
 	} else {
-		shell = ro.appendFullPageHeader(ctx, shell, renderCtx, options, assets.prebake, assets.preloadHTML, cspAttr)
+		shell = ro.appendFullPageHeader(ctx, shell, renderCtx, options, assets, cspAttr)
 		headLen = len(shell)
 		shell = ro.appendFullPageFooter(ctx, shell, renderCtx, options, assets.prebake, assets.scriptHTML, cspAttr)
 	}
@@ -684,9 +683,9 @@ func (ro *RenderOrchestrator) renderAndDeliverTreePage(
 
 	page := carrier.ensureBodyBuffer()[:0]
 	if options.IsFragment {
-		page = ro.appendFragmentHeader(ctx, page, renderCtx, options)
+		page = ro.appendFragmentHeader(ctx, page, renderCtx, options, assets.deferredHTML)
 	} else {
-		page = ro.appendFullPageHeader(ctx, page, renderCtx, options, assets.prebake, assets.preloadHTML, cspAttr)
+		page = ro.appendFullPageHeader(ctx, page, renderCtx, options, assets, cspAttr)
 	}
 	carrier.bodyBuffer = page
 	carrier.sliceWriter.buffer = &carrier.bodyBuffer

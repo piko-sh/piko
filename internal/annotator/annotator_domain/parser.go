@@ -33,6 +33,7 @@ import (
 	"piko.sh/json"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/clientscript"
 	"piko.sh/piko/internal/goimportname"
 	"piko.sh/piko/internal/i18n/i18n_domain"
 	"piko.sh/piko/internal/sfcparser"
@@ -139,6 +140,16 @@ func ParsePK(ctx context.Context, data []byte, sourcePath string) (*annotator_dt
 	}
 
 	component := buildParsedComponent(parsedTemplate, parsedScript, localTranslations, sourcePath, sfcResult, pikoImports)
+
+	for _, diagnostic := range lowerForeignClientScript(ctx, component, sfcResult, data, sourcePath) {
+		if diagnostic.Severity != ast_domain.Error {
+			if component.Template != nil {
+				component.Template.Diagnostics = append(component.Template.Diagnostics, diagnostic)
+			}
+			continue
+		}
+		templateErr = attachComponentDiagnostic(component, templateErr, diagnostic, srcs.TemplateSource)
+	}
 
 	for _, diagnostic := range newStructuralDiagnostics(sfcResult, sourcePath) {
 		templateErr = attachComponentDiagnostic(component, templateErr, diagnostic, srcs.TemplateSource)
@@ -270,15 +281,15 @@ func validateScriptBlocks(sfcResult *sfcparser.ParseResult, sourcePath string) [
 		var message string
 		if lang, ok := script.Attributes["lang"]; ok && lang != "" {
 			message = fmt.Sprintf("Unrecognised script block attribute lang=%q. Valid options are: "+
-				"lang=\"go\", lang=\"ts\", lang=\"js\", type=\"application/x-go\", type=\"application/javascript\", "+
+				"lang=\"go\", lang=\"ts\", lang=\"js\", lang=\"gs\", type=\"application/x-go\", type=\"application/javascript\", "+
 				"type=\"application/typescript\", type=\"module\"", lang)
 		} else if scriptType, ok := script.Attributes["type"]; ok && scriptType != "" {
 			message = fmt.Sprintf("Unrecognised script block attribute type=%q. Valid options are: "+
-				"lang=\"go\", lang=\"ts\", lang=\"js\", type=\"application/x-go\", type=\"application/javascript\", "+
+				"lang=\"go\", lang=\"ts\", lang=\"js\", lang=\"gs\", type=\"application/x-go\", type=\"application/javascript\", "+
 				"type=\"application/typescript\", type=\"module\"", scriptType)
 		} else {
 			message = "Script block is missing a lang or type attribute. " +
-				"Add lang=\"go\" for Go, lang=\"ts\" for TypeScript, or lang=\"js\" for JavaScript."
+				"Add lang=\"go\" for Go, lang=\"ts\" for TypeScript, lang=\"js\" for JavaScript, or lang=\"gs\" for GoScript."
 		}
 
 		diagnostic := ast_domain.NewDiagnosticWithCode(
@@ -292,6 +303,63 @@ func validateScriptBlocks(sfcResult *sfcparser.ParseResult, sourcePath string) [
 		diagnostics = append(diagnostics, diagnostic)
 	}
 
+	return diagnostics
+}
+
+// lowerForeignClientScript compiles a page's client script written in a language other
+// than TypeScript or JavaScript (lang="gs") through the client-script registry, and puts
+// the TypeScript it lowers to in the component's ClientScript, so the rest of the page
+// pipeline is unchanged. The compiler's diagnostics are positioned in the page file.
+//
+// Takes component (*annotator_dto.ParsedComponent) which receives the lowered script.
+// Takes sfcResult (*sfcparser.ParseResult) which holds the script block.
+// Takes data ([]byte) which is the whole page file.
+// Takes sourcePath (string) which identifies the page.
+//
+// Returns []*ast_domain.Diagnostic which lists the compiler's diagnostics.
+func lowerForeignClientScript(
+	ctx context.Context,
+	component *annotator_dto.ParsedComponent,
+	sfcResult *sfcparser.ParseResult,
+	data []byte,
+	sourcePath string,
+) []*ast_domain.Diagnostic {
+	script, ok := sfcResult.ClientScript()
+	if !ok {
+		return nil
+	}
+	lang := script.ClientLang()
+	if lang == sfcparser.LangTS || lang == sfcparser.LangJS {
+		return nil
+	}
+	component.ClientScript = ""
+	result, err := clientscript.Default().Compile(ctx, &clientscript.Request{
+		Attributes: script.Attributes, SourcePath: sourcePath, HostText: string(data), Content: script.Content,
+		ContentLocation: script.ContentLocation, Kind: clientscript.KindPage,
+	})
+	location := ast_domain.Location{
+		Line:   safeconv.IntToInt32(script.ContentLocation.Line),
+		Column: safeconv.IntToInt32(script.ContentLocation.Column),
+	}
+	if err != nil {
+		return []*ast_domain.Diagnostic{ast_domain.NewDiagnosticWithCode(ast_domain.Error,
+			fmt.Sprintf("compiling the lang=%q script: %v", lang, err), "<script>", "clientscript.failed", location, sourcePath)}
+	}
+	diagnostics := make([]*ast_domain.Diagnostic, 0, len(result.Diagnostics))
+	for _, item := range result.Diagnostics {
+		severity := ast_domain.Error
+		if item.Severity == clientscript.SeverityWarning {
+			severity = ast_domain.Warning
+		}
+		at := location
+		if item.Line > 0 {
+			at = ast_domain.Location{Line: safeconv.IntToInt32(item.Line), Column: safeconv.IntToInt32(item.Column)}
+		}
+		diagnostics = append(diagnostics, ast_domain.NewDiagnosticWithCode(severity, item.Message, "<script lang=\""+lang+"\">", item.Code, at, sourcePath))
+	}
+	if !result.HasErrors() {
+		component.ClientScript = result.Script
+	}
 	return diagnostics
 }
 

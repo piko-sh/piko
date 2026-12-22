@@ -68,3 +68,11 @@ func TestInitialiseForTesting_WithoutAnEmailProviderStillInstallsTheTemplateServ
 	assert.Empty(t, container.emailProviders)
 	assert.NotNil(t, container.GetEmailTemplateService())
 }
+
+func TestMockEmailTemplateService_RendersFixedContent(t *testing.T) {
+	content, err := (&mockEmailTemplateService{}).Render(t.Context(), nil, "emails/welcome.pk", nil, nil, false)
+
+	require.NoError(t, err)
+	assert.Equal(t, "Mock Email", content.PlainText)
+	assert.Contains(t, content.HTML, "Mock Email")
+}

@@ -16,9 +16,10 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
-package config_domain
+package website
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"strings"
@@ -49,13 +50,13 @@ func TestResolveWebsiteConfig(t *testing.T) {
 		{
 			name:         "programmatic configuration wins over config.json",
 			programmatic: &programmatic,
-			files:        map[string]string{WebsiteConfigFileName: fileConfig},
+			files:        map[string]string{FileName: fileConfig},
 			want:         programmatic,
 			wantRead:     false,
 		},
 		{
 			name:     "config.json supplies the configuration when none is programmatic",
-			files:    map[string]string{WebsiteConfigFileName: fileConfig},
+			files:    map[string]string{FileName: fileConfig},
 			want:     config.WebsiteConfig{Name: "File Site", I18n: config.I18nConfig{DefaultLocale: "en", Strategy: "prefix", Locales: []string{"en", "fr"}}},
 			wantRead: true,
 		},
@@ -67,19 +68,19 @@ func TestResolveWebsiteConfig(t *testing.T) {
 		},
 		{
 			name:     "malformed config.json fails",
-			files:    map[string]string{WebsiteConfigFileName: `{"i18n":`},
+			files:    map[string]string{FileName: `{"i18n":`},
 			wantErr:  "parsing config.json",
 			wantRead: true,
 		},
 		{
 			name:     "config.json with an unknown strategy fails",
-			files:    map[string]string{WebsiteConfigFileName: `{"i18n":{"strategy":"sideways"}}`},
+			files:    map[string]string{FileName: `{"i18n":{"strategy":"sideways"}}`},
 			wantErr:  "invalid website configuration",
 			wantRead: true,
 		},
 		{
 			name:     "config.json with an unsafe locale fails",
-			files:    map[string]string{WebsiteConfigFileName: `{"i18n":{"locales":["en/../x"]}}`},
+			files:    map[string]string{FileName: `{"i18n":{"locales":["en/../x"]}}`},
 			wantErr:  "invalid website configuration",
 			wantRead: true,
 		},
@@ -101,13 +102,13 @@ func TestResolveWebsiteConfig(t *testing.T) {
 			t.Parallel()
 
 			sandbox := safedisk.NewMockSandbox("/project", safedisk.ModeReadOnly)
-			t.Cleanup(func() { _ = sandbox.Close() })
+			t.Cleanup(func() { require.NoError(t, sandbox.Close()) })
 			for name, content := range tc.files {
 				sandbox.AddFile(name, []byte(content))
 			}
 			sandbox.ReadFileLimitErr = tc.readErr
 
-			got, err := ResolveWebsiteConfig(t.Context(), tc.programmatic, sandbox)
+			got, err := Resolve(t.Context(), tc.programmatic, sandbox)
 
 			assert.Equal(t, tc.wantRead, sandbox.CallCounts["ReadFileLimit"] > 0)
 			if tc.wantErr != "" {
@@ -124,47 +125,47 @@ func TestResolveWebsiteConfig_BoundsTheRead(t *testing.T) {
 	t.Parallel()
 
 	sandbox := safedisk.NewMockSandbox("/project", safedisk.ModeReadOnly)
-	t.Cleanup(func() { _ = sandbox.Close() })
-	sandbox.AddFile(WebsiteConfigFileName, []byte(`{"name":"`+strings.Repeat("x", 64)+`"}`))
+	t.Cleanup(func() { require.NoError(t, sandbox.Close()) })
+	sandbox.AddFile(FileName, []byte(`{"name":"`+strings.Repeat("x", 64)+`"}`))
 
-	_, err := ResolveWebsiteConfig(t.Context(), nil, sandbox, WithWebsiteConfigMaxBytes(32))
-	require.ErrorIs(t, err, ErrWebsiteConfigTooLarge)
+	_, err := Resolve(t.Context(), nil, sandbox, WithMaxBytes(32))
+	require.ErrorIs(t, err, ErrTooLarge)
 
-	got, err := ResolveWebsiteConfig(t.Context(), nil, sandbox, WithWebsiteConfigMaxBytes(128))
+	got, err := Resolve(t.Context(), nil, sandbox, WithMaxBytes(128))
 	require.NoError(t, err)
 	assert.Len(t, got.Name, 64)
 
-	_, err = ResolveWebsiteConfig(t.Context(), nil, sandbox, WithWebsiteConfigMaxBytes(0))
-	require.ErrorIs(t, err, errInvalidWebsiteConfigLimit)
+	_, err = Resolve(t.Context(), nil, sandbox, WithMaxBytes(0))
+	require.ErrorIs(t, err, errInvalidLimit)
 }
 
 func TestValidateWebsiteConfig(t *testing.T) {
 	t.Parallel()
 
-	require.NoError(t, ValidateWebsiteConfig(config.WebsiteConfig{}))
-	require.NoError(t, ValidateWebsiteConfig(config.WebsiteConfig{I18n: config.I18nConfig{Strategy: "prefix", Locales: []string{"en", "fr-CA"}}}))
-	require.ErrorIs(t, ValidateWebsiteConfig(config.WebsiteConfig{I18n: config.I18nConfig{Strategy: "sideways"}}), ErrInvalidWebsiteConfig)
-	require.ErrorIs(t, ValidateWebsiteConfig(config.WebsiteConfig{I18n: config.I18nConfig{Locales: []string{"../x"}}}), ErrInvalidWebsiteConfig)
+	require.NoError(t, Validate(config.WebsiteConfig{}))
+	require.NoError(t, Validate(config.WebsiteConfig{I18n: config.I18nConfig{Strategy: "prefix", Locales: []string{"en", "fr-CA"}}}))
+	require.ErrorIs(t, Validate(config.WebsiteConfig{I18n: config.I18nConfig{Strategy: "sideways"}}), ErrInvalid)
+	require.ErrorIs(t, Validate(config.WebsiteConfig{I18n: config.I18nConfig{Locales: []string{"../x"}}}), ErrInvalid)
 }
 
 func TestWebsiteConfigFingerprint(t *testing.T) {
 	t.Parallel()
 
-	empty, err := WebsiteConfigFingerprint(config.WebsiteConfig{})
+	empty, err := Fingerprint(config.WebsiteConfig{})
 	require.NoError(t, err)
 	assert.Empty(t, empty, "the empty configuration has no fingerprint")
 
 	themed := config.WebsiteConfig{Name: "Site", Theme: map[string]string{"b": "2", "a": "1", "c": "3", "d": "4"}}
-	first, err := WebsiteConfigFingerprint(themed)
+	first, err := Fingerprint(themed)
 	require.NoError(t, err)
 	for range 20 {
-		again, againErr := WebsiteConfigFingerprint(config.WebsiteConfig{Name: "Site", Theme: map[string]string{"d": "4", "c": "3", "b": "2", "a": "1"}})
+		again, againErr := Fingerprint(config.WebsiteConfig{Name: "Site", Theme: map[string]string{"d": "4", "c": "3", "b": "2", "a": "1"}})
 		require.NoError(t, againErr)
 		assert.Equal(t, first, again, "map order does not change the fingerprint")
 	}
 	assert.Len(t, first, 64)
 
-	renamed, err := WebsiteConfigFingerprint(config.WebsiteConfig{Name: "Other", Theme: themed.Theme})
+	renamed, err := Fingerprint(config.WebsiteConfig{Name: "Other", Theme: themed.Theme})
 	require.NoError(t, err)
 	assert.NotEqual(t, first, renamed)
 }
@@ -186,4 +187,45 @@ func TestCollectUnknownKeys(t *testing.T) {
 	collectUnknownKeys(document, reflect.TypeFor[config.WebsiteConfig](), "", &unknown)
 
 	assert.ElementsMatch(t, []string{"nmae", "i18n.strategi", "fonts[0].weight"}, unknown)
+}
+
+func TestResolveInputs(t *testing.T) {
+	t.Parallel()
+	t.Run("cancelled", func(t *testing.T) {
+		t.Parallel()
+		sandbox := safedisk.NewMockSandbox("/project", safedisk.ModeReadOnly)
+		t.Cleanup(func() { require.NoError(t, sandbox.Close()) })
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		_, err := Resolve(ctx, nil, sandbox)
+		require.ErrorIs(t, err, context.Canceled)
+		require.Zero(t, sandbox.CallCounts["ReadFileLimit"])
+	})
+	t.Run("missing source", func(t *testing.T) {
+		t.Parallel()
+		_, err := Resolve(t.Context(), nil, nil)
+		require.ErrorIs(t, err, ErrInvalid)
+	})
+	t.Run("nil option", func(t *testing.T) {
+		t.Parallel()
+		sandbox := safedisk.NewMockSandbox("/project", safedisk.ModeReadOnly)
+		t.Cleanup(func() { require.NoError(t, sandbox.Close()) })
+		_, err := Resolve(t.Context(), nil, sandbox, nil)
+		require.ErrorIs(t, err, ErrInvalid)
+	})
+}
+
+func TestUnknownKeysLimit(t *testing.T) {
+	t.Parallel()
+	website := reflect.TypeFor[config.WebsiteConfig]()
+	keys := make(map[string]any, maxReportedKeys+4)
+	for index := range maxReportedKeys + 4 {
+		keys[strings.Repeat("x", index)] = true
+	}
+	var unknown []string
+	collectUnknownKeys(keys, website, "", &unknown)
+	require.Len(t, unknown, maxReportedKeys+1)
+	unknown = nil
+	collectUnknownKeys(map[string]any{strings.Repeat("é", maxKeyBytes): true}, website, "", &unknown)
+	require.Equal(t, []string{"<key longer than 512 bytes>"}, unknown)
 }

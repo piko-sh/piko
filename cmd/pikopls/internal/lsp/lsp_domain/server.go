@@ -84,6 +84,9 @@ type Server struct {
 	// formatter provides document formatting using the FormatterService interface.
 	formatter formatter_domain.FormatterService
 
+	// goScript answers queries in lang="gs" client scripts; nil leaves them unanswered.
+	goScript GoScriptLanguagePort
+
 	// conn is the JSON-RPC connection used to send messages to the client.
 	conn jsonrpc2.Conn
 
@@ -241,6 +244,7 @@ func NewServer(dependencies ServerDependencies) *Server {
 	}
 	return &Server{
 		coordinator:              trackAnalysisActivity(dependencies.Coordinator, dependencies.Memory.Activity),
+		goScript:                 dependencies.GoScript,
 		resolver:                 dependencies.Resolver,
 		typeFacts:                dependencies.TypeFacts,
 		componentFacts:           dependencies.ComponentFacts,
@@ -285,6 +289,9 @@ func NewServer(dependencies ServerDependencies) *Server {
 type ServerDependencies struct {
 	// Coordinator runs and controls server tasks.
 	Coordinator ProjectBuilder
+
+	// GoScript answers queries in lang="gs" client scripts. Nil leaves them unanswered.
+	GoScript GoScriptLanguagePort
 
 	// Resolver provides symbol lookup for the server.
 	Resolver resolver_domain.ResolverPort
@@ -435,6 +442,7 @@ func (s *Server) Initialize(ctx context.Context, params *protocol.InitializePara
 		MemoryBudget:   s.memoryBudget,
 		ComponentFacts: s.componentFacts,
 		ConnectionID:   s.connectionID,
+		GoScript:       s.goScript,
 	}, rootURI)
 	l.Debug(ctx, "Workspace created")
 

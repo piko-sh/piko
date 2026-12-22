@@ -257,7 +257,7 @@ func (op *routerOperation) createCacheMiddleware(ctx context.Context) *daemon_ad
 
 	cacheMiddleware := daemon_adapters.NewCacheMiddleware(
 		buildCacheMiddlewareConfig(op.cspConfig, op.container.registryBlobsReadOnly(), op.container.coreRuntimeBuild,
-			deref(op.container.serverConfig.Network.MaxCacheablePageBytes, 0)),
+			deref(op.container.serverConfig.Network.MaxCacheablePageBytes, 0), op.container.FrameworkAssets().PageCacheKey()),
 		op.store,
 		op.services.registry,
 		op.services.capability,
@@ -360,6 +360,7 @@ func buildRouter(
 	disableHTTPCache bool,
 	devHandlers *devRouterHandlers,
 ) (http.Handler, error) {
+
 	cspConfig := buildCSPRuntimeConfig(c)
 
 	operation := &routerOperation{
@@ -395,6 +396,8 @@ func buildRouter(
 // build the server sends, whose SRI hash cached pages carry.
 // Takes maxCacheablePageBytes (int64) which bounds the raw page bytes the cache buffers;
 // zero or less keeps the middleware default.
+// Takes frameworkCacheKey (string) which identifies the framework asset selection, so a
+// cached page is never served with framework URLs or integrity from another selection.
 //
 // Returns daemon_adapters.CacheMiddlewareConfig which holds the settings.
 func buildCacheMiddlewareConfig(
@@ -402,8 +405,10 @@ func buildCacheMiddlewareConfig(
 	persistenceDisabled bool,
 	coreRuntimeBuild daemon_frontend.CoreRuntimeBuild,
 	maxCacheablePageBytes int64,
+	frameworkCacheKey string,
 ) daemon_adapters.CacheMiddlewareConfig {
 	return daemon_adapters.CacheMiddlewareConfig{
+		FrameworkCacheKey:           frameworkCacheKey,
 		CacheWriteConcurrency:       defaultCacheWriteConcurrency,
 		MaxCacheablePageBytes:       maxCacheablePageBytes,
 		MaxRememberedOversizedPages: 0,
@@ -449,7 +454,7 @@ func buildCSPRuntimeConfig(c *Container) security_dto.CSPRuntimeConfig {
 		l.Internal(ctx, "Building CSP runtime config from builder",
 			logger_domain.Bool("report_only", builder.IsReportOnly()),
 			logger_domain.Bool("uses_request_tokens", builder.UsesRequestTokens()))
-		return builder.RuntimeConfig()
+		return security_domain.RuntimeConfigForFramework(builder, c.FrameworkAssets().ImportMap())
 	}
 
 	if policy, wasSet := c.GetCSPPolicyString(); wasSet {
@@ -472,8 +477,35 @@ func buildCSPRuntimeConfig(c *Container) security_dto.CSPRuntimeConfig {
 
 	builder := security_domain.NewCSPBuilder().WithPikoDefaults()
 	mergeCaptchaCSPDomains(ctx, c, builder)
+	mergeGoScriptCSP(ctx, c, builder)
 	l.Internal(ctx, "Using Piko default CSP policy")
-	return builder.RuntimeConfig()
+	return security_domain.RuntimeConfigForFramework(builder, c.FrameworkAssets().ImportMap())
+}
+
+// mergeGoScriptCSP allows WebAssembly in script-src ('wasm-unsafe-eval') when a
+// published lang="gs" component loads a wasm-browser product, and only then, so a site
+// without WebAssembly keeps the stricter policy.
+//
+// Takes c (*Container) which provides the GoScript product store.
+// Takes builder (*security_domain.CSPBuilder) which receives the source.
+func mergeGoScriptCSP(ctx context.Context, c *Container, builder *security_domain.CSPBuilder) {
+	store := c.GoScriptStore(ctx)
+	if store == nil || !store.UsesWasm() {
+		return
+	}
+	_, l := logger_domain.From(ctx, log)
+	l.Internal(ctx, "Allowing WebAssembly in the CSP for lang=\"gs\" components built to wasm-browser")
+	allowGoScriptWasm(builder)
+}
+
+// allowGoScriptWasm adds 'wasm-unsafe-eval' to script-src while keeping every script the
+// policy allowed: under Piko's defaults script-src starts from default-src ('self'), so the
+// page's own scripts still load and RuntimeConfigForFramework still authorises the import
+// map in script-src-elem.
+//
+// Takes builder (*security_domain.CSPBuilder) which receives the source.
+func allowGoScriptWasm(builder *security_domain.CSPBuilder) {
+	builder.ExtendScriptSrc(security_domain.WasmUnsafeEval)
 }
 
 // mergeCaptchaCSPDomains adds CSP domains from all registered captcha providers to the
@@ -566,7 +598,7 @@ func createManifestProvider(ctx context.Context, c *Container) (pagecontract_dom
 	manifestPath := filepath.Join(distDir, manifestFilenameBinary)
 	l.Internal(ctx, "Loading component manifest", logger_domain.String("path", manifestPath))
 
-	sandbox, err := c.createSandbox("manifest-read", distDir, safedisk.ModeReadOnly)
+	sandbox, err := c.createServiceSandbox("manifest-read", distDir, safedisk.ModeReadOnly)
 	if err != nil {
 		return nil, fmt.Errorf("opening manifest directory %q: %w", distDir, err)
 	}

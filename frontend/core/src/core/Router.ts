@@ -16,6 +16,7 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
+import {debugSpan, debugContext, debugRun, debugTracer} from '../../../shared/utils/debugTrace';
 import type {FetchClient} from '@/core/FetchClient';
 import type {LoaderUI} from '@/services/LoaderUI';
 import type {ErrorDisplay} from '@/services/ErrorDisplay';
@@ -558,6 +559,8 @@ async function performNavigation(
     const localAfterNavigate = options.afterNavigate ?? state.globalConfig.afterNavigate;
 
     emitNavigationStart(deps, ctx, localBeforeNavigate);
+    const context = debugContext();
+    const navigationSpan = debugTracer() ? debugSpan('route.navigation', navigationPath(targetUrl, ctx.previousUrl)) : undefined;
 
     try {
         if (!isPopNavigation) {
@@ -577,12 +580,47 @@ async function performNavigation(
     } catch (error) {
         handleNavigationError(deps, targetUrl, error);
     } finally {
+        navigationSpan?.();
         if (navigationId === state.navigationId) {
             state.navigating = false;
             loader.hide();
         }
-        safeInvokeCallback(localAfterNavigate, targetUrl);
+        debugRun(context, () => safeInvokeCallback(localAfterNavigate, targetUrl));
     }
+}
+
+/**
+ * Returns the path of a navigation target, without its query string or
+ * fragment, so tokens in the URL never reach the trace buffer.
+ *
+ * @param targetUrl - The navigation target.
+ * @param baseUrl - The URL that relative targets resolve against.
+ * @returns The path, or an empty string when the URL cannot be parsed.
+ */
+function navigationPath(targetUrl: string, baseUrl: string): string {
+    try {
+        return new URL(targetUrl, baseUrl).pathname;
+    } catch {
+        return '';
+    }
+}
+
+/**
+ * Watches for focus changes while a page loads.
+ *
+ * @param windowOps - Window operations implementation.
+ * @returns Functions that report whether focus moved and stop watching.
+ */
+function watchFocusChanges(windowOps: WindowOperations): {moved: () => boolean; stop: () => void} {
+    let moved = false;
+    const listener = (): void => {
+        moved = true;
+    };
+    windowOps.addEventListener('focusin', listener);
+    return {
+        moved: () => moved,
+        stop: () => windowOps.removeEventListener('focusin', listener)
+    };
 }
 
 /**
@@ -626,20 +664,35 @@ async function showFetchedPage(
 
     const scrollOptions = buildScrollOptions(ctx, options, windowOps);
 
-    await onPageLoad(parsedDocument, pageUrl, scrollOptions);
-    focusMainContent(domOps);
+    const focusWatch = watchFocusChanges(windowOps);
+    try {
+        await debugRun(debugContext(), () => onPageLoad(parsedDocument, pageUrl, scrollOptions));
+    } finally {
+        focusWatch.stop();
+    }
+    focusMainContent(domOps, focusWatch.moved());
     emitNavigationSuccess(deps, ctx, parsedDocument.title || document.title);
 }
 
 /**
  * Focuses the main content area for accessibility after SPA navigation.
  *
+ * Focus is left alone when page code, such as a partial's connected callback, moved it
+ * to an element inside the new main content during the load, even when that element
+ * already had focus before.
+ *
  * @param domOps - DOM operations implementation.
+ * @param focusMovedDuringLoad - Whether a focus change happened while the page loaded.
  */
-function focusMainContent(domOps: DOMOperations): void {
+function focusMainContent(domOps: DOMOperations, focusMovedDuringLoad: boolean): void {
     const mainContent = domOps.querySelector<HTMLElement>('[role="main"], main, #app');
 
     if (mainContent) {
+        const focused = domOps.getActiveElement();
+        if (focusMovedDuringLoad && focused && focused !== mainContent && mainContent.contains(focused)) {
+            return;
+        }
+
         const hadTabIndex = mainContent.hasAttribute('tabindex');
         const originalTabIndex = mainContent.getAttribute('tabindex');
 

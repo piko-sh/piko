@@ -25,25 +25,24 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestInitialiseHeadless_ReturnsAConfiguredContainer(t *testing.T) {
-	installGlobalContainer(t, nil)
-	runGlobalShutdownOnCleanup(t)
+func TestInitialiseHeadless_ReturnsContainerForValidConfiguration(t *testing.T) {
+	useGlobalContainer(t, nil)
 
-	container, err := InitialiseHeadless(WithModuleName("example.com/headless"))
+	c, err := InitialiseHeadless(WithReleaseID("headless"))
 
 	require.NoError(t, err)
-	require.NotNil(t, container)
-	assert.Equal(t, "example.com/headless", container.moduleNameOverride)
+	require.NotNil(t, c)
+	assert.Equal(t, "headless", c.releaseIDOverride)
 }
 
-func TestInitialiseHeadless_RejectsInvalidProviderConfiguration(t *testing.T) {
-	t.Parallel()
+func TestInitialiseHeadless_RejectsUnknownDefaultProvider(t *testing.T) {
+	useGlobalContainer(t, nil)
 
-	invalid := func(c *Container) { c.SetEmailDefaultProvider("missing") }
-
-	container, err := InitialiseHeadless(invalid)
+	c, err := InitialiseHeadless(func(c *Container) {
+		c.emailDefaultProvider = "missing"
+	})
 
 	require.Error(t, err)
-	assert.Nil(t, container)
+	assert.Nil(t, c)
 	assert.Contains(t, err.Error(), "validating provider configuration")
 }

@@ -143,22 +143,6 @@ func (build CoreRuntimeBuild) CoreFileName() string {
 	return build.ServedFileName(coreModuleFile)
 }
 
-// CoreModuleSRIHash returns the SRI hash of the core runtime bytes this build sends.
-//
-// Returns string which is the integrity hash, or empty when SRI is disabled.
-func (build CoreRuntimeBuild) CoreModuleSRIHash() string {
-	return build.ModuleSRIHash(coreModuleFile)
-}
-
-// ModuleSRIHash returns the SRI hash of the bytes this build sends at a bundle URL.
-//
-// Takes fileName (string) which is the bundle file name in the URL.
-//
-// Returns string which is the integrity hash, or empty when SRI is disabled.
-func (build CoreRuntimeBuild) ModuleSRIHash(fileName string) string {
-	return GetSRIHash(builtAssetPrefix + build.ServedFileName(fileName))
-}
-
 // RuntimeVersion returns the runtime version a server sending this build names.
 //
 // It is the version in the URL of every module that has build variants, and in

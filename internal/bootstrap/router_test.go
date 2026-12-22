@@ -22,19 +22,25 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 	"testing/fstest"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"piko.sh/piko/internal/captcha/captcha_domain"
+	"piko.sh/piko/internal/captcha/captcha_dto"
 	"piko.sh/piko/internal/collection/collection_domain"
 	"piko.sh/piko/internal/daemon/daemon_frontend"
 	"piko.sh/piko/internal/inspector/inspector_adapters"
 	"piko.sh/piko/internal/pagecontract/pagecontract_adapters"
+	"piko.sh/piko/internal/provider/provider_domain"
 	"piko.sh/piko/internal/security/security_domain"
 	"piko.sh/piko/internal/security/security_dto"
 	"piko.sh/piko/internal/storage/storage_domain"
@@ -338,7 +344,7 @@ func TestBuildCacheMiddlewareConfig(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			config := buildCacheMiddlewareConfig(testCase.cspConfig, testCase.persistenceDisabled, testCase.coreRuntimeBuild, 0)
+			config := buildCacheMiddlewareConfig(testCase.cspConfig, testCase.persistenceDisabled, testCase.coreRuntimeBuild, 0, "")
 
 			assert.Equal(t, testCase.wantCSPUsesRequestTokens, config.CSPUsesRequestTokens)
 			assert.Equal(t, testCase.coreRuntimeBuild, config.CoreRuntimeBuild)
@@ -413,4 +419,153 @@ func TestBuildRouterConfig_SendsTheCoreRuntimeBuildOfTheContainer(t *testing.T) 
 			assert.Equal(t, build, operation.buildRouterConfig(t.Context()).CoreRuntimeBuild)
 		})
 	}
+}
+
+type renderRequirementsCaptchaProvider struct {
+	captcha_domain.CaptchaProvider
+	requirements *captcha_dto.RenderRequirements
+}
+
+func (p *renderRequirementsCaptchaProvider) RenderRequirements() *captcha_dto.RenderRequirements {
+	return p.requirements
+}
+
+type stubRouterCaptchaService struct {
+	captcha_domain.CaptchaServicePort
+	providers map[string]captcha_domain.CaptchaProvider
+	names     []string
+	enabled   bool
+}
+
+func (s *stubRouterCaptchaService) IsEnabled() bool { return s.enabled }
+
+func (s *stubRouterCaptchaService) ListProviders(context.Context) []provider_domain.ProviderInfo {
+	infos := make([]provider_domain.ProviderInfo, 0, len(s.names))
+	for _, name := range s.names {
+		infos = append(infos, provider_domain.ProviderInfo{Name: name})
+	}
+	return infos
+}
+
+func (s *stubRouterCaptchaService) GetProviderByName(_ context.Context, name string) (captcha_domain.CaptchaProvider, error) {
+	provider, ok := s.providers[name]
+	if !ok {
+		return nil, errors.New("unknown provider")
+	}
+	return provider, nil
+}
+
+func useCaptchaService(c *Container, service captcha_domain.CaptchaServicePort) {
+	c.captchaOnce.Do(func() {})
+	c.captchaService = service
+}
+
+func TestBuildCSPRuntimeConfig_SelectsPolicySource(t *testing.T) {
+	t.Run("builder wins", func(t *testing.T) {
+		c := NewContainer()
+		c.SetCSPConfig(security_domain.NewCSPBuilder().DefaultSrc(security_domain.Self))
+
+		runtimeConfig := buildCSPRuntimeConfig(c)
+
+		assert.Contains(t, runtimeConfig.Policy, "default-src 'self'")
+	})
+
+	t.Run("raw policy string", func(t *testing.T) {
+		c := NewContainer()
+		c.SetCSPPolicyString("default-src 'none'")
+
+		runtimeConfig := buildCSPRuntimeConfig(c)
+
+		assert.Equal(t, "default-src 'none'", runtimeConfig.Policy)
+		assert.False(t, runtimeConfig.ReportOnly)
+	})
+
+	t.Run("server config policy", func(t *testing.T) {
+		c := NewContainer()
+		c.serverConfig.Security.Headers.ContentSecurityPolicy = new("img-src 'self'")
+
+		runtimeConfig := buildCSPRuntimeConfig(c)
+
+		assert.Equal(t, "img-src 'self'", runtimeConfig.Policy)
+	})
+
+	t.Run("piko defaults merge captcha domains", func(t *testing.T) {
+		c := NewContainer()
+		useCaptchaService(c, &stubRouterCaptchaService{
+			enabled: true,
+			names:   []string{"missing", "server-side", "widget"},
+			providers: map[string]captcha_domain.CaptchaProvider{
+				"server-side": &renderRequirementsCaptchaProvider{requirements: &captcha_dto.RenderRequirements{
+					ServerSideToken:  true,
+					CSPScriptDomains: []string{"https://ignored.example"},
+				}},
+				"widget": &renderRequirementsCaptchaProvider{requirements: &captcha_dto.RenderRequirements{
+					CSPScriptDomains:  []string{"https://script.example"},
+					CSPFrameDomains:   []string{"https://frame.example"},
+					CSPConnectDomains: []string{"https://connect.example"},
+				}},
+			},
+		})
+
+		policy := buildCSPRuntimeConfig(c).Policy
+
+		assert.Contains(t, policy, "https://script.example")
+		assert.Contains(t, policy, "https://frame.example")
+		assert.Contains(t, policy, "https://connect.example")
+		assert.NotContains(t, policy, "https://ignored.example")
+	})
+
+	t.Run("disabled captcha adds nothing", func(t *testing.T) {
+		c := NewContainer()
+		useCaptchaService(c, &stubRouterCaptchaService{
+			names: []string{"widget"},
+			providers: map[string]captcha_domain.CaptchaProvider{
+				"widget": &renderRequirementsCaptchaProvider{requirements: &captcha_dto.RenderRequirements{
+					CSPScriptDomains: []string{"https://script.example"},
+				}},
+			},
+		})
+
+		assert.NotContains(t, buildCSPRuntimeConfig(c).Policy, "https://script.example")
+	})
+}
+
+func TestAllowGoScriptWasm_KeepsThePagesScriptsAndTheImportMap(t *testing.T) {
+	builder := security_domain.NewCSPBuilder().WithPikoDefaults()
+
+	allowGoScriptWasm(builder)
+	allowGoScriptWasm(builder)
+	policy := security_domain.RuntimeConfigForFramework(builder, `{"imports":{}}`).Policy
+
+	assert.Contains(t, policy, "script-src 'self' 'wasm-unsafe-eval';",
+		"script-src starts from default-src, so the page's own scripts still load, and the source is added once")
+	assert.Regexp(t, `script-src-elem 'self' 'wasm-unsafe-eval' 'sha256-[A-Za-z0-9+/=]+'`, policy,
+		"the framework's import map is authorised in script-src-elem")
+}
+
+func TestBuildRouter_ServesThroughTheAssembledRouter(t *testing.T) {
+	c := newConfiguredTestContainer(t)
+	c.SetCrossOriginResourcePolicy("cross-origin")
+	deps := &Dependencies{AppRouter: chi.NewRouter()}
+	devHandlers := &devRouterHandlers{eventsBroadcaster: http.NotFoundHandler()}
+
+	handler, err := buildRouter(t.Context(), deps, c, &templater_domain.MockManifestStoreView{}, nil, true, devHandlers)
+
+	require.NoError(t, err)
+	require.NotNil(t, handler)
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/missing-page", nil))
+	assert.Equal(t, http.StatusNotFound, recorder.Code)
+	assert.Equal(t, "cross-origin", recorder.Header().Get("Cross-Origin-Resource-Policy"))
+}
+
+func TestBuildRouter_FailsWhenRateLimitServiceIsUnavailable(t *testing.T) {
+	c := newConfiguredTestContainer(t)
+	c.rateLimitServiceOnce.Do(func() {})
+	c.rateLimitServiceErr = errors.New("rate limiter offline")
+
+	_, err := buildRouter(t.Context(), &Dependencies{AppRouter: chi.NewRouter()}, c, &templater_domain.MockManifestStoreView{}, nil, false, nil)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "rate limiter offline")
 }

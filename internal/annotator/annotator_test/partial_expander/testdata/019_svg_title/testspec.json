@@ -1,0 +1,20 @@
+{
+  "specs": [
+    {
+      "description": "The template's script follows an inline svg whose <title> holds an apostrophe; its partial import must still resolve",
+      "select": "main div.card",
+      "assert": {
+        "originalPackageAlias": "partials/card.pk",
+        "childCount": 1
+      }
+    },
+    {
+      "description": "The svg stays a child of <main>, ahead of the expanded partial",
+      "select": "main",
+      "assert": {
+        "originalPackageAlias": "main.pk",
+        "childCount": 2
+      }
+    }
+  ]
+}

@@ -78,6 +78,17 @@ func (StringKeyCodec) EncodeKey(key string) ([]byte, error) {
 	return []byte(key), nil
 }
 
+// AppendKey appends a string key's bytes to a buffer.
+//
+// Takes buffer ([]byte) which is the encoding so far.
+// Takes key (string) which is the key to encode.
+//
+// Returns []byte which is the extended encoding.
+// Returns error which is always nil.
+func (StringKeyCodec) AppendKey(buffer []byte, key string) ([]byte, error) {
+	return append(buffer, key...), nil
+}
+
 // DecodeKey converts bytes back to a string key.
 //
 // Takes data ([]byte) which is the encoded key.
@@ -179,6 +190,9 @@ func (c TaskCodec) DecodeValue(data []byte) (*orchestrator_domain.Task, error) {
 	taskRecordDefault.Ensure()
 	view, err := wal_records_pwk.OpenTaskRecordLatest(data, nil)
 	if err != nil {
+		if isLegacyTaskRecord(data) {
+			return p15TaskCodec{}.DecodeValue(data)
+		}
 		return nil, fmt.Errorf("%w: task: %w", errInvalidRecord, err)
 	}
 	task := &orchestrator_domain.Task{
@@ -319,4 +333,15 @@ func optionalTime(nanoseconds int64, present bool) time.Time {
 		return time.Time{}
 	}
 	return time.Unix(0, nanoseconds).UTC()
+}
+
+// isLegacyTaskRecord reports whether data is a binary task record of the codec the p15
+// "v" release wrote (version 2 or 3), from before the move to Periwinkle frames. JSON
+// records from earlier releases are still rejected.
+//
+// Takes data ([]byte) which is the stored record.
+//
+// Returns bool which is true when the legacy codec should decode the record.
+func isLegacyTaskRecord(data []byte) bool {
+	return len(data) > 0 && (data[0] == taskCodecVersion2 || data[0] == taskCodecVersion3)
 }

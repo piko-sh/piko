@@ -21,6 +21,7 @@ package browser
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -30,6 +31,9 @@ import (
 // simpleRunner implements InteractiveRunner using basic ANSI terminal output. It provides
 // a fallback mode for terminals that do not support the full TUI.
 type simpleRunner struct {
+	// output receives the rendered progress; standard output by default.
+	output io.Writer
+
 	// reader reads user input from standard input.
 	reader *bufio.Reader
 
@@ -122,7 +126,7 @@ func (r *simpleRunner) WaitForContinue() {
 		input = strings.TrimSpace(input)
 
 		if input == "q" || input == "Q" {
-			fmt.Println("\n[e2e] Test aborted by user")
+			_, _ = fmt.Fprintln(r.output, "\n[e2e] Test aborted by user")
 			os.Exit(1)
 		}
 
@@ -141,7 +145,7 @@ func (r *simpleRunner) WaitForContinue() {
 // Close releases resources and prints a completion message.
 func (r *simpleRunner) Close() {
 	r.render("", "")
-	fmt.Println("\nTest completed.")
+	_, _ = fmt.Fprintln(r.output, "\nTest completed.")
 }
 
 // render displays the current state of the interactive test runner.
@@ -150,33 +154,33 @@ func (r *simpleRunner) Close() {
 // no step is active.
 // Takes currentDetail (string) which gives extra context for the current action.
 func (r *simpleRunner) render(currentAction, currentDetail string) {
-	_, _ = fmt.Print("\033[2J\033[H")
+	_, _ = fmt.Fprint(r.output, "\033[2J\033[H")
 
-	fmt.Printf("E2E: %s (interactive - simple mode)\n", r.testName)
-	fmt.Println(strings.Repeat("-", displaySeparatorWidth))
-	fmt.Println()
+	_, _ = fmt.Fprintf(r.output, "E2E: %s (interactive - simple mode)\n", r.testName)
+	_, _ = fmt.Fprintln(r.output, strings.Repeat("-", displaySeparatorWidth))
+	_, _ = fmt.Fprintln(r.output)
 
 	for _, step := range r.steps {
 		icon := "\u2713"
 		if step.State == StepFailed {
 			icon = "\u2717"
 		}
-		fmt.Printf("  %s %-14s %s\n", icon, step.Action, step.Detail)
+		_, _ = fmt.Fprintf(r.output, "  %s %-14s %s\n", icon, step.Action, step.Detail)
 	}
 
 	if currentAction != "" {
-		fmt.Printf("  \u25b6 %-14s %s\n", currentAction, currentDetail)
+		_, _ = fmt.Fprintf(r.output, "  \u25b6 %-14s %s\n", currentAction, currentDetail)
 	}
 
-	fmt.Println()
-	fmt.Println(strings.Repeat("-", displaySeparatorWidth))
+	_, _ = fmt.Fprintln(r.output)
+	_, _ = fmt.Fprintln(r.output, strings.Repeat("-", displaySeparatorWidth))
 
 	if r.mode == simpleModePaused {
-		fmt.Println("Mode: PAUSED")
-		fmt.Println("[Enter] Continue  [1-9] Autoplay  [q] Quit")
+		_, _ = fmt.Fprintln(r.output, "Mode: PAUSED")
+		_, _ = fmt.Fprintln(r.output, "[Enter] Continue  [1-9] Autoplay  [q] Quit")
 	} else {
-		fmt.Printf("Mode: AUTOPLAY (%v delay)\n", r.autoplayGap)
-		fmt.Println("[Enter] Pause  [q] Quit")
+		_, _ = fmt.Fprintf(r.output, "Mode: AUTOPLAY (%v delay)\n", r.autoplayGap)
+		_, _ = fmt.Fprintln(r.output, "[Enter] Pause  [q] Quit")
 	}
 }
 
@@ -185,6 +189,7 @@ func (r *simpleRunner) render(currentAction, currentDetail string) {
 // Returns *simpleRunner which is ready to use in paused mode with stdin input.
 func newSimpleRunner() *simpleRunner {
 	return &simpleRunner{
+		output:      os.Stdout,
 		reader:      bufio.NewReader(os.Stdin),
 		testName:    "",
 		steps:       make([]Step, 0),

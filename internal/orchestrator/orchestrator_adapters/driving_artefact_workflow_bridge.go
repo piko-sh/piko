@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"golang.org/x/sync/singleflight"
+	"piko.sh/piko/internal/capabilities/capabilities_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/orchestrator/orchestrator_domain"
 	"piko.sh/piko/internal/registry/registry_domain"
@@ -84,12 +85,20 @@ type ArtefactWorkflowBridge struct {
 	// eventBus sends events to handlers that have registered to receive them.
 	eventBus orchestrator_domain.EventBus
 
+	// eventGroup prevents duplicate processing of events for the same artefact.
+	eventGroup singleflight.Group
+
 	// emptyOutputs records profiles successfully built without variants; nil disables this
 	// tracking.
 	emptyOutputs *EmptyOutputs
 
-	// eventGroup prevents duplicate processing of events for the same artefact.
-	eventGroup singleflight.Group
+	// refreshReadyVariant optionally reports whether a READY variant should be rebuilt
+	// because generation metadata for it is missing; nil never rebuilds.
+	refreshReadyVariant func(*registry_dto.ArtefactMeta, string) bool
+
+	// refreshed records the variants already rebuilt at the request of
+	// refreshReadyVariant.
+	refreshed refreshedVariants
 
 	// artefactEventsProcessed counts the number of artefact events fully handled. The daemon
 	// uses this for flush detection: it waits until this count matches the registry's
@@ -121,6 +130,8 @@ func NewArtefactWorkflowBridge(
 		taskDispatcher:          taskDispatcher,
 		eventBus:                eventBus,
 		emptyOutputs:            nil,
+		refreshReadyVariant:     nil,
+		refreshed:               refreshedVariants{},
 		eventGroup:              singleflight.Group{},
 		artefactEventsProcessed: atomic.Int64{},
 	}
@@ -249,7 +260,7 @@ func (b *ArtefactWorkflowBridge) UnbuiltProfiles(ctx context.Context, artefactID
 		variantStatus := buildVariantStatusMap(artefact.ActualVariants)
 		for i := range artefact.DesiredProfiles {
 			profile := &artefact.DesiredProfiles[i]
-			if isProfileAlreadyReady(variantStatus, profile.Name) ||
+			if b.profileAlreadyReady(artefact, variantStatus, profile.Name) ||
 				b.emptyOutputs.BuiltEmpty(artefact, profile.Name, profile.Profile.DependsOn.First()) {
 				continue
 			}
@@ -620,7 +631,7 @@ func (b *ArtefactWorkflowBridge) evaluateAndDispatchProfile(
 
 	dedupKey := artefact.ID + ":" + profileName
 
-	if isProfileAlreadyReady(variantStatus, profileName) ||
+	if b.profileAlreadyReady(artefact, variantStatus, profileName) ||
 		b.emptyOutputs.BuiltEmpty(artefact, profileName, profile.DependsOn.First()) {
 		profileLogger.Trace(profileCtx, "Profile already built, skipping",
 			logger_domain.String("payloadKeyDeduplicationKey", dedupKey))
@@ -725,7 +736,7 @@ func (b *ArtefactWorkflowBridge) profileDispatchRequirement(artefactID, profileN
 		if err != nil {
 			return false, fmt.Errorf("re-reading artefact %q before dispatch: %w", artefactID, err)
 		}
-		return profileNeedsBuild(current, profileName) && !b.profileBuiltEmpty(current, profileName), nil
+		return b.shouldBuildProfile(current, profileName) && !b.profileBuiltEmpty(current, profileName), nil
 	}
 }
 
@@ -880,11 +891,19 @@ func effectiveVariantStatus(
 // active variant.
 // Takes variant (*registry_dto.Variant) which supplies the recorded parent ID and hash.
 //
-// Returns bool which is true when a derived variant names a missing parent or a parent
-// whose content hash has changed.
+// Returns bool which is true when a derived variant was built by an older version of its
+// producing capability, names a missing parent, or names a parent whose content hash has
+// changed.
 func builtFromOutdatedParent(active map[string]*registry_dto.Variant, variant *registry_dto.Variant) bool {
-	parentID := variant.Transform.ParentVariantID
-	if variant.Kind != registry_dto.KindDerived || parentID == "" {
+	if variant.Kind != registry_dto.KindDerived {
+		return false
+	}
+	transform := &variant.Transform
+	if transform.CapabilityVersion != capabilities_dto.Version(capabilities_dto.Capability(transform.CapabilityName)) {
+		return true
+	}
+	parentID := transform.ParentVariantID
+	if parentID == "" {
 		return false
 	}
 	parent := active[parentID]
@@ -915,10 +934,24 @@ func isProfileAlreadyReady(variantStatus map[string]registry_dto.VariantStatus, 
 // Returns bool which is true when the profile should be built now.
 func profileNeedsBuild(artefact *registry_dto.ArtefactMeta, profileName string) bool {
 	variantStatus := buildVariantStatusMap(artefact.ActualVariants)
-	if isProfileAlreadyReady(variantStatus, profileName) {
-		return false
-	}
+	return !isProfileAlreadyReady(variantStatus, profileName) &&
+		desiredProfileBuildable(artefact, variantStatus, profileName)
+}
 
+// desiredProfileBuildable reports whether a profile is still desired and every one of its
+// dependencies is READY.
+//
+// Takes artefact (*registry_dto.ArtefactMeta) which is the current artefact state.
+// Takes variantStatus (map[string]registry_dto.VariantStatus) which maps variant IDs to
+// their status.
+// Takes profileName (string) which names the profile to check.
+//
+// Returns bool which is true when the profile could be built now.
+func desiredProfileBuildable(
+	artefact *registry_dto.ArtefactMeta,
+	variantStatus map[string]registry_dto.VariantStatus,
+	profileName string,
+) bool {
 	for i := range artefact.DesiredProfiles {
 		desired := &artefact.DesiredProfiles[i]
 		if desired.Name == profileName {

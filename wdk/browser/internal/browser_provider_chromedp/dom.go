@@ -52,6 +52,9 @@ var (
 	// uuidPattern matches UUID v4 format: xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx.
 	uuidPattern = regexp.MustCompile(`[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`)
 
+	// frameworkDigestPattern matches the byte-dependent suffix of a built-in ES module.
+	frameworkDigestPattern = regexp.MustCompile(`(/ppframework\.[A-Za-z0-9_.-]+)\.[a-f0-9]{16}(\.es\.js)`)
+
 	// integrityPattern matches SRI hashes in integrity="sha384-..." attributes.
 	integrityPattern = regexp.MustCompile(`(integrity=")sha384-[A-Za-z0-9+/=]+(")`)
 
@@ -108,7 +111,7 @@ func DefaultNormaliseOptions() NormaliseOptions {
 //
 // Returns string which is the cleaned and optionally formatted HTML.
 func NormaliseDOM(html string, opts NormaliseOptions) string {
-	normalised := daemon_frontend.StripRuntimeVersion(html)
+	normalised := frameworkDigestPattern.ReplaceAllString(daemon_frontend.StripRuntimeVersion(html), "${1}.HASH${2}")
 
 	normalised = integrityPattern.ReplaceAllString(normalised, "${1}sha384-NORMALISED${2}")
 	normalised = generatedAssetHashPattern.ReplaceAllString(normalised, "${1}HASH${2}")

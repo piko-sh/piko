@@ -123,7 +123,7 @@ import { helper } from "/_piko/assets/mod/lib/helper.js";`
 		},
 	}
 
-	results := buildComponentResults(artefacts, map[string]struct{}{"widget-a": {}}, "/_piko/assets")
+	results := buildComponentResults(artefacts, map[string]struct{}{"widget-a": {}}, "/_piko/assets", nil)
 	require.Contains(t, results, "widget-a")
 	require.Nil(t, results["widget-a"].RequiredModules)
 
@@ -133,7 +133,7 @@ import { helper } from "/_piko/assets/mod/lib/helper.js";`
 		},
 	}
 
-	attachRequiredModules(t.Context(), registry, artefacts, results)
+	attachRequiredModules(t.Context(), registry, artefacts, results, nil)
 
 	assert.Equal(t, []string{"/_piko/assets/mod/lib/helper.js"}, results["widget-a"].RequiredModules)
 }
@@ -157,7 +157,7 @@ func TestAttachRequiredModules_SurvivesAnUnreadableBlob(t *testing.T) {
 		},
 	}
 
-	results := buildComponentResults(artefacts, map[string]struct{}{"widget-a": {}}, "/_piko/assets")
+	results := buildComponentResults(artefacts, map[string]struct{}{"widget-a": {}}, "/_piko/assets", nil)
 
 	registry := &registry_domain.MockRegistryService{
 		GetVariantDataFunc: func(_ context.Context, _ *registry_dto.Variant) (io.ReadCloser, error) {
@@ -165,7 +165,7 @@ func TestAttachRequiredModules_SurvivesAnUnreadableBlob(t *testing.T) {
 		},
 	}
 
-	attachRequiredModules(t.Context(), registry, artefacts, results)
+	attachRequiredModules(t.Context(), registry, artefacts, results, nil)
 
 	assert.Nil(t, results["widget-a"].RequiredModules,
 		"a cold-start blob miss must cost a preload, never the page")
@@ -257,11 +257,11 @@ func componentArtefactWithVariants(tagName string, withMinified bool) *registry_
 }
 
 func TestAttachRequiredModules_ReadsTheVariantTheBrowserWillReceive(t *testing.T) {
-	daemon_frontend.SetSRIEnabled(true)
-	t.Cleanup(func() { daemon_frontend.SetSRIEnabled(false) })
+	assets := &daemon_frontend.FrameworkAssets{}
+	assets.SetSRIEnabled(true)
 
 	artefacts := []*registry_dto.ArtefactMeta{componentArtefactWithVariants("widget-a", true)}
-	results := buildComponentResults(artefacts, map[string]struct{}{"widget-a": {}}, "/_piko/assets")
+	results := buildComponentResults(artefacts, map[string]struct{}{"widget-a": {}}, "/_piko/assets", assets)
 
 	var readKeys []string
 	registry := &registry_domain.MockRegistryService{
@@ -273,7 +273,7 @@ func TestAttachRequiredModules_ReadsTheVariantTheBrowserWillReceive(t *testing.T
 		},
 	}
 
-	attachRequiredModules(t.Context(), registry, artefacts, results)
+	attachRequiredModules(t.Context(), registry, artefacts, results, assets)
 
 	require.Len(t, readKeys, 1)
 	assert.Equal(t, "generated/widget-a_fedcba9876543210.min.js", readKeys[0],
@@ -284,7 +284,7 @@ func TestAttachRequiredModules_ReadsTheVariantTheBrowserWillReceive(t *testing.T
 
 func TestAttachRequiredModules_ReadsTheEntrypointWhenIntegrityIsOff(t *testing.T) {
 	artefacts := []*registry_dto.ArtefactMeta{componentArtefactWithVariants("widget-a", true)}
-	results := buildComponentResults(artefacts, map[string]struct{}{"widget-a": {}}, "/_piko/assets")
+	results := buildComponentResults(artefacts, map[string]struct{}{"widget-a": {}}, "/_piko/assets", nil)
 
 	var readKeys []string
 	registry := &registry_domain.MockRegistryService{
@@ -295,7 +295,7 @@ func TestAttachRequiredModules_ReadsTheEntrypointWhenIntegrityIsOff(t *testing.T
 		},
 	}
 
-	attachRequiredModules(t.Context(), registry, artefacts, results)
+	attachRequiredModules(t.Context(), registry, artefacts, results, nil)
 
 	require.Len(t, readKeys, 1)
 	assert.Equal(t, "generated/widget-a_abcdef0123456789.js", readKeys[0])
@@ -314,7 +314,7 @@ func TestAttachRequiredModules_ScansManyComponentsConcurrently(t *testing.T) {
 		requested[tagName] = struct{}{}
 	}
 
-	results := buildComponentResults(artefacts, requested, "/_piko/assets")
+	results := buildComponentResults(artefacts, requested, "/_piko/assets", nil)
 	require.Len(t, results, componentCount)
 
 	var reads atomic.Int64
@@ -328,7 +328,7 @@ func TestAttachRequiredModules_ScansManyComponentsConcurrently(t *testing.T) {
 		},
 	}
 
-	attachRequiredModules(t.Context(), registry, artefacts, results)
+	attachRequiredModules(t.Context(), registry, artefacts, results, nil)
 
 	assert.Equal(t, int64(componentCount), reads.Load(), "every requested component must be scanned")
 	for tagName, meta := range results {
@@ -349,7 +349,7 @@ func TestAttachRequiredModules_StopsWhenTheRenderIsAbandoned(t *testing.T) {
 		requested[tagName] = struct{}{}
 	}
 
-	results := buildComponentResults(artefacts, requested, "/_piko/assets")
+	results := buildComponentResults(artefacts, requested, "/_piko/assets", nil)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -363,7 +363,17 @@ func TestAttachRequiredModules_StopsWhenTheRenderIsAbandoned(t *testing.T) {
 		},
 	}
 
-	attachRequiredModules(ctx, registry, artefacts, results)
+	attachRequiredModules(ctx, registry, artefacts, results, nil)
 
 	assert.Zero(t, reads.Load(), "an abandoned render must not keep reading blobs")
+}
+
+func TestExtractChildTags_ListsTheCustomElementsATemplateCreates(t *testing.T) {
+	js := `import{dom}from"/_piko/dist/ppframework.components.es.js";` +
+		`function r(){return[dom.el("div","r.0",{},null),dom.el("pk-code","r.0:2",{_ref:"code"},null),` +
+		`dom.el("pk-editor","r.1",{},null),dom.el("pk-code","r.2",{},null),dom.txt("x-not-an-element"),dom.el("my.widget-x","r.3",{},null)]}`
+
+	assert.Equal(t, []string{"my.widget-x", "pk-code"}, extractChildTags(js, "pk-editor"),
+		"its own tag, plain elements and text are not children")
+	assert.Nil(t, extractChildTags(`dom.el("div","r",{},null)`, "pk-x"))
 }

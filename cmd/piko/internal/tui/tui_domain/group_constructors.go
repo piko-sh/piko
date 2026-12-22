@@ -73,6 +73,7 @@ var (
 		{ID: "registry", Label: "Registry", Hotkey: "2"},
 		{ID: "storage", Label: "Storage", Hotkey: "3"},
 		{ID: "orchestrator", Label: "Orchestrator", Hotkey: "4"},
+		{ID: "goscript", Label: "GoScript", Hotkey: "5"},
 	}
 
 	// telemetryMenuTemplates holds the static Telemetry-tab menu metadata.
@@ -127,6 +128,10 @@ type ContentPanels struct {
 
 	// Orchestrator surfaces tasks and workflows.
 	Orchestrator Panel
+
+	// GoScript lists the lang="gs" scripts: generation, target, diagnostics and explain
+	// remarks.
+	GoScript Panel
 }
 
 // NewContentGroup constructs the Content tab from panels.
@@ -140,6 +145,7 @@ func NewContentGroup(panels ContentPanels) PanelGroup {
 		"registry":         panels.Registry,
 		"storage":          panels.Storage,
 		"orchestrator":     panels.Orchestrator,
+		"goscript":         panels.GoScript,
 	})
 	return buildGroup(GroupContent, "Content", '1', specs)
 }

@@ -19,6 +19,7 @@
 package render_domain
 
 import (
+	"context"
 	"fmt"
 	"math/rand/v2"
 	"sort"
@@ -298,21 +299,29 @@ func TestDetermineFontAssetType_ReturnsCorrectTypes(t *testing.T) {
 	}
 }
 
-func TestBuildPreloadLogic_WithNoPreloadsGlobally(t *testing.T) {
+func TestBuildPageAssets_FragmentSkipsOnlyPreloads(t *testing.T) {
+	t.Parallel()
+
 	ro := NewTestOrchestratorBuilder().Build()
 	rctx := NewTestRenderContextBuilder().Build()
-
-	preload, script := ro.buildPreloadLogic(
-		[]string{"comp-a", "comp-b"},
-		true,
-		rctx,
-	)
-
-	assert.Empty(t, preload)
-	assert.Empty(t, script)
+	rctx.componentMetadata = map[string]*render_dto.ComponentMetadata{
+		"app":    {BaseJSPath: "/app.js", RequiredModules: []string{"/common.js"}},
+		"editor": {BaseJSPath: "/editor.js"},
+	}
+	tags := []string{"app", "editor"}
+	policies := map[string]string{"editor": "manual"}
+	page, err := ro.buildPageAssets(tags, policies, false, rctx)
+	require.NoError(t, err)
+	fragment, err := ro.buildPageAssets(tags, policies, true, rctx)
+	require.NoError(t, err)
+	assert.Contains(t, page.preloadHTML, "/common.js")
+	assert.NotContains(t, page.preloadHTML, "/editor.js")
+	assert.Empty(t, fragment.preloadHTML)
+	assert.Equal(t, page.scriptHTML, fragment.scriptHTML)
+	assert.Equal(t, page.deferredHTML, fragment.deferredHTML)
 }
 
-func TestBuildPreloadLogic_PreloadsAllComponents(t *testing.T) {
+func TestBuildPageAssets_PreloadsAllComponents(t *testing.T) {
 	ro := NewTestOrchestratorBuilder().Build()
 	rctx := NewTestRenderContextBuilder().Build()
 	rctx.componentMetadata = map[string]*render_dto.ComponentMetadata{
@@ -320,11 +329,9 @@ func TestBuildPreloadLogic_PreloadsAllComponents(t *testing.T) {
 		"comp-b": {BaseJSPath: "/js/comp-b.js"},
 	}
 
-	preload, script := ro.buildPreloadLogic(
-		[]string{"comp-a", "comp-b"},
-		false,
-		rctx,
-	)
+	assets, err := ro.buildPageAssets([]string{"comp-a", "comp-b"}, nil, false, rctx)
+	require.NoError(t, err)
+	preload, script := assets.preloadHTML, assets.scriptHTML
 
 	assert.Contains(t, preload, `<link rel="modulepreload" href="/js/comp-a.js">`)
 	assert.Contains(t, preload, `<link rel="modulepreload" href="/js/comp-b.js">`)
@@ -332,7 +339,7 @@ func TestBuildPreloadLogic_PreloadsAllComponents(t *testing.T) {
 	assert.Contains(t, script, `<script type="module" src="/js/comp-b.js"></script>`)
 }
 
-func TestBuildPreloadLogic_PreloadsAllComponentsWithJS(t *testing.T) {
+func TestBuildPageAssets_PreloadsAllComponentsWithJS(t *testing.T) {
 	ro := NewTestOrchestratorBuilder().Build()
 	rctx := NewTestRenderContextBuilder().Build()
 	rctx.componentMetadata = map[string]*render_dto.ComponentMetadata{
@@ -340,11 +347,9 @@ func TestBuildPreloadLogic_PreloadsAllComponentsWithJS(t *testing.T) {
 		"comp-b": {BaseJSPath: "/js/b.js"},
 	}
 
-	preload, script := ro.buildPreloadLogic(
-		[]string{"comp-a", "comp-b"},
-		false,
-		rctx,
-	)
+	assets, err := ro.buildPageAssets([]string{"comp-a", "comp-b"}, nil, false, rctx)
+	require.NoError(t, err)
+	preload, script := assets.preloadHTML, assets.scriptHTML
 
 	assert.Contains(t, preload, `<link rel="modulepreload" href="/js/a.js">`)
 	assert.Contains(t, preload, `<link rel="modulepreload" href="/js/b.js">`)
@@ -352,7 +357,7 @@ func TestBuildPreloadLogic_PreloadsAllComponentsWithJS(t *testing.T) {
 	assert.Contains(t, script, `<script type="module" src="/js/b.js"></script>`)
 }
 
-func TestBuildPreloadLogic_SkipsComponentsWithoutJS(t *testing.T) {
+func TestBuildPageAssets_SkipsComponentsWithoutJS(t *testing.T) {
 	ro := NewTestOrchestratorBuilder().Build()
 	rctx := NewTestRenderContextBuilder().Build()
 	rctx.componentMetadata = map[string]*render_dto.ComponentMetadata{
@@ -360,18 +365,16 @@ func TestBuildPreloadLogic_SkipsComponentsWithoutJS(t *testing.T) {
 		"no-js":  {BaseJSPath: ""},
 	}
 
-	preload, script := ro.buildPreloadLogic(
-		[]string{"has-js", "no-js"},
-		false,
-		rctx,
-	)
+	assets, err := ro.buildPageAssets([]string{"has-js", "no-js"}, nil, false, rctx)
+	require.NoError(t, err)
+	preload, script := assets.preloadHTML, assets.scriptHTML
 
 	assert.Contains(t, preload, "has-js.js")
 	assert.NotContains(t, preload, "no-js")
 	assert.NotContains(t, script, "no-js")
 }
 
-func TestBuildPreloadLogic_SortsComponentsDeterministically(t *testing.T) {
+func TestBuildPageAssets_SortsComponentsDeterministically(t *testing.T) {
 	ro := NewTestOrchestratorBuilder().Build()
 	rctx := NewTestRenderContextBuilder().Build()
 	rctx.componentMetadata = map[string]*render_dto.ComponentMetadata{
@@ -380,11 +383,9 @@ func TestBuildPreloadLogic_SortsComponentsDeterministically(t *testing.T) {
 		"middle": {BaseJSPath: "/js/middle.js"},
 	}
 
-	preload, _ := ro.buildPreloadLogic(
-		[]string{"zebra", "alpha", "middle"},
-		false,
-		rctx,
-	)
+	assets, err := ro.buildPageAssets([]string{"zebra", "alpha", "middle"}, nil, false, rctx)
+	require.NoError(t, err)
+	preload := assets.preloadHTML
 
 	alphaPos := strings.Index(preload, "alpha.js")
 	middlePos := strings.Index(preload, "middle.js")
@@ -398,7 +399,8 @@ func TestAppendPreloadTags_FormatsCorrectly(t *testing.T) {
 	preload := make([]byte, 0, 256)
 	script := make([]byte, 0, 256)
 
-	appendPreloadTags(&preload, &script, "/js/component.js", "")
+	appendModulePreloadTag(&preload, "/js/component.js", "")
+	appendModuleScriptTag(&script, "/js/component.js", "")
 
 	assert.Equal(t, `<link rel="modulepreload" href="/js/component.js">`, string(preload))
 	assert.Equal(t, `<script type="module" src="/js/component.js"></script>`, string(script))
@@ -408,7 +410,8 @@ func TestAppendPreloadTags_WithSRIHash(t *testing.T) {
 	preload := make([]byte, 0, 256)
 	script := make([]byte, 0, 256)
 
-	appendPreloadTags(&preload, &script, "/js/component.js", "sha384-abc123")
+	appendModulePreloadTag(&preload, "/js/component.js", "sha384-abc123")
+	appendModuleScriptTag(&script, "/js/component.js", "sha384-abc123")
 
 	assert.Equal(t, `<link rel="modulepreload" href="/js/component.js" integrity="sha384-abc123" crossorigin="anonymous">`, string(preload))
 	assert.Equal(t, `<script type="module" src="/js/component.js" integrity="sha384-abc123" crossorigin="anonymous"></script>`, string(script))
@@ -418,7 +421,8 @@ func TestAppendPreloadTags_EscapesSpecialCharacters(t *testing.T) {
 	preload := make([]byte, 0, 256)
 	script := make([]byte, 0, 256)
 
-	appendPreloadTags(&preload, &script, `/js/comp<script>.js`, "")
+	appendModulePreloadTag(&preload, `/js/comp<script>.js`, "")
+	appendModuleScriptTag(&script, `/js/comp<script>.js`, "")
 
 	assert.Contains(t, string(preload), "&lt;script&gt;")
 	assert.Contains(t, string(script), "&lt;script&gt;")
@@ -438,7 +442,7 @@ func TestFormatComponentNotFoundError_ContainsHelpfulInfo(t *testing.T) {
 func TestAddStandardLinkHeaders_AddsFrameworkAndTheme(t *testing.T) {
 	rctx := NewTestRenderContextBuilder().Build()
 
-	addStandardLinkHeaders(rctx, daemon_frontend.CoreRuntimeBuildDevelopment)
+	addStandardLinkHeaders(rctx, nil, daemon_frontend.CoreRuntimeBuildDevelopment)
 
 	require.Len(t, rctx.collectedLinkHeaders, 2)
 
@@ -463,9 +467,9 @@ func TestAddStandardLinkHeaders_AddsFrameworkAndTheme(t *testing.T) {
 func TestAddStandardLinkHeaders_DeduplicatesOnMultipleCalls(t *testing.T) {
 	rctx := NewTestRenderContextBuilder().Build()
 
-	addStandardLinkHeaders(rctx, daemon_frontend.CoreRuntimeBuildDevelopment)
-	addStandardLinkHeaders(rctx, daemon_frontend.CoreRuntimeBuildDevelopment)
-	addStandardLinkHeaders(rctx, daemon_frontend.CoreRuntimeBuildDevelopment)
+	addStandardLinkHeaders(rctx, nil, daemon_frontend.CoreRuntimeBuildDevelopment)
+	addStandardLinkHeaders(rctx, nil, daemon_frontend.CoreRuntimeBuildDevelopment)
+	addStandardLinkHeaders(rctx, nil, daemon_frontend.CoreRuntimeBuildDevelopment)
 
 	assert.Len(t, rctx.collectedLinkHeaders, 2)
 }
@@ -585,44 +589,38 @@ func TestBuildSvgSpriteSheet_UsesPreFetchedData(t *testing.T) {
 	assert.Empty(t, rctx.diagnostics.Warnings)
 }
 
-func TestBuildPreloadLogic_NilMetadataReturnsEmpty(t *testing.T) {
+func TestBuildPageAssets_NilMetadataReturnsEmpty(t *testing.T) {
 	ro := NewTestOrchestratorBuilder().Build()
 	rctx := NewTestRenderContextBuilder().Build()
 
-	preload, script := ro.buildPreloadLogic(
-		[]string{"comp-a"},
-		false,
-		rctx,
-	)
+	assets, err := ro.buildPageAssets([]string{"comp-a"}, nil, false, rctx)
+	require.NoError(t, err)
+	preload, script := assets.preloadHTML, assets.scriptHTML
 
 	assert.Empty(t, preload)
 	assert.Empty(t, script)
 }
 
-func TestBuildPreloadLogic_EmptyComponentsReturnsEmpty(t *testing.T) {
+func TestBuildPageAssets_EmptyComponentsReturnsEmpty(t *testing.T) {
 	ro := NewTestOrchestratorBuilder().Build()
 	rctx := NewTestRenderContextBuilder().Build()
 	rctx.componentMetadata = map[string]*render_dto.ComponentMetadata{}
 
-	preload, script := ro.buildPreloadLogic(
-		[]string{},
-		false,
-		rctx,
-	)
+	assets, err := ro.buildPageAssets([]string{}, nil, false, rctx)
+	require.NoError(t, err)
+	preload, script := assets.preloadHTML, assets.scriptHTML
 
 	assert.Empty(t, preload)
 	assert.Empty(t, script)
 }
 
-func TestBuildPreloadLogic_NilMetadataFromErrorReturnsEmpty(t *testing.T) {
+func TestBuildPageAssets_NilMetadataFromErrorReturnsEmpty(t *testing.T) {
 	ro := NewTestOrchestratorBuilder().Build()
 	rctx := NewTestRenderContextBuilder().Build()
 
-	preload, script := ro.buildPreloadLogic(
-		[]string{"comp-a"},
-		false,
-		rctx,
-	)
+	assets, err := ro.buildPageAssets([]string{"comp-a"}, nil, false, rctx)
+	require.NoError(t, err)
+	preload, script := assets.preloadHTML, assets.scriptHTML
 
 	assert.Empty(t, preload)
 	assert.Empty(t, script)
@@ -681,7 +679,7 @@ func TestBuildSvgSpriteSheet_HandlesMixedNilData(t *testing.T) {
 	assert.NotContains(t, spriteSheet, `icon-missing`)
 }
 
-func TestBuildPreloadLogic_PreloadsRequiredModules(t *testing.T) {
+func TestBuildPageAssets_PreloadsRequiredModules(t *testing.T) {
 	ro := NewTestOrchestratorBuilder().Build()
 	rctx := NewTestRenderContextBuilder().Build()
 	rctx.componentMetadata = map[string]*render_dto.ComponentMetadata{
@@ -695,7 +693,9 @@ func TestBuildPreloadLogic_PreloadsRequiredModules(t *testing.T) {
 		},
 	}
 
-	preload, script := ro.buildPreloadLogic([]string{"comp-a", "comp-b"}, false, rctx)
+	assets, err := ro.buildPageAssets([]string{"comp-a", "comp-b"}, nil, false, rctx)
+	require.NoError(t, err)
+	preload, script := assets.preloadHTML, assets.scriptHTML
 
 	assert.Equal(t, 1, strings.Count(preload, `href="/_piko/assets/mod/lib/shared.js"`),
 		"a module two components share must be preloaded once")
@@ -710,7 +710,7 @@ func TestBuildPreloadLogic_PreloadsRequiredModules(t *testing.T) {
 		"component entry points must precede library modules in the preload scanner's path")
 }
 
-func TestBuildPreloadLogic_SortsRequiredModulesDeterministically(t *testing.T) {
+func TestBuildPageAssets_SortsRequiredModulesDeterministically(t *testing.T) {
 	ro := NewTestOrchestratorBuilder().Build()
 
 	renderOnce := func(componentTypes []string) string {
@@ -719,7 +719,9 @@ func TestBuildPreloadLogic_SortsRequiredModulesDeterministically(t *testing.T) {
 			"comp-a": {BaseJSPath: "/js/comp-a.js", RequiredModules: []string{"/lib/z.js", "/lib/m.js"}},
 			"comp-b": {BaseJSPath: "/js/comp-b.js", RequiredModules: []string{"/lib/a.js"}},
 		}
-		preload, _ := ro.buildPreloadLogic(componentTypes, false, rctx)
+		assets, err := ro.buildPageAssets(componentTypes, nil, false, rctx)
+		require.NoError(t, err)
+		preload := assets.preloadHTML
 		return preload
 	}
 
@@ -731,7 +733,7 @@ func TestBuildPreloadLogic_SortsRequiredModulesDeterministically(t *testing.T) {
 	assert.Less(t, strings.Index(forward, "/lib/m.js"), strings.Index(forward, "/lib/z.js"))
 }
 
-func TestBuildPreloadLogic_DoesNotPreloadAComponentTwiceAsAModule(t *testing.T) {
+func TestBuildPageAssets_DoesNotPreloadAComponentTwiceAsAModule(t *testing.T) {
 	ro := NewTestOrchestratorBuilder().Build()
 	rctx := NewTestRenderContextBuilder().Build()
 	rctx.componentMetadata = map[string]*render_dto.ComponentMetadata{
@@ -739,13 +741,15 @@ func TestBuildPreloadLogic_DoesNotPreloadAComponentTwiceAsAModule(t *testing.T) 
 		"comp-b": {BaseJSPath: "/js/comp-b.js"},
 	}
 
-	preload, _ := ro.buildPreloadLogic([]string{"comp-a", "comp-b"}, false, rctx)
+	assets, err := ro.buildPageAssets([]string{"comp-a", "comp-b"}, nil, false, rctx)
+	require.NoError(t, err)
+	preload := assets.preloadHTML
 
 	assert.Equal(t, 2, strings.Count(preload, `href="/js/comp-b.js"`),
 		"the two entry points still preload, but the module must not add a third")
 }
 
-func TestBuildPreloadLogic_LeavesTheCachedModuleListAlone(t *testing.T) {
+func TestBuildPageAssets_LeavesTheCachedModuleListAlone(t *testing.T) {
 	ro := NewTestOrchestratorBuilder().Build()
 	rctx := NewTestRenderContextBuilder().Build()
 
@@ -754,7 +758,8 @@ func TestBuildPreloadLogic_LeavesTheCachedModuleListAlone(t *testing.T) {
 		"comp-a": {BaseJSPath: "/js/comp-a.js", RequiredModules: cached},
 	}
 
-	_, _ = ro.buildPreloadLogic([]string{"comp-a"}, false, rctx)
+	_, err := ro.buildPageAssets([]string{"comp-a"}, nil, false, rctx)
+	require.NoError(t, err)
 
 	assert.Equal(t, []string{"/lib/z.js", "/lib/a.js"}, cached,
 		"the module list belongs to a shared cache entry and must not be sorted in place")
@@ -872,4 +877,83 @@ func FuzzBuildSvgSpriteSheet_IsDeterministicForEveryRegistrationOrder(f *testing
 		}
 		assertSpriteSheetIsDeterministic(t, "sprite-fuzz", order, seed)
 	})
+}
+
+func TestExpandNestedComponents_LoadsComponentsUsedOnlyInsideOthers(t *testing.T) {
+	registry := &MockRegistryPort{
+		BulkGetComponentMetadataFunc: func(_ context.Context, types []string) (map[string]*render_dto.ComponentMetadata, error) {
+			all := map[string]*render_dto.ComponentMetadata{
+				"x-code":   {TagName: "x-code", BaseJSPath: "/js/x-code.js"},
+				"x-gutter": {TagName: "x-gutter", BaseJSPath: "/js/x-gutter.js"},
+				"x-icon":   {TagName: "x-icon", BaseJSPath: "/js/x-icon.js"},
+			}
+			out := map[string]*render_dto.ComponentMetadata{}
+			for _, tag := range types {
+				if m, ok := all[tag]; ok {
+					out[tag] = m
+				}
+			}
+			return out, nil
+		},
+	}
+	ro := NewTestOrchestratorBuilder().WithRegistry(registry).Build()
+	rctx := NewTestRenderContextBuilder().Build()
+	rctx.componentMetadata = map[string]*render_dto.ComponentMetadata{
+		"x-editor": {TagName: "x-editor", BaseJSPath: "/js/x-editor.js", ChildTags: []string{"x-code", "not-a-component"}},
+		"x-panel":  {TagName: "x-panel", BaseJSPath: "/js/x-panel.js", ChildTags: []string{"x-icon"}},
+	}
+	pageDeferred := map[string]string{"x-editor": "manual"}
+
+	tags, deferred := ro.expandNestedComponents(context.Background(), []string{"x-editor", "x-panel"}, pageDeferred, rctx)
+	// x-code's own template uses x-gutter, two levels below the page.
+	rctx.componentMetadata["x-code"].ChildTags = []string{"x-gutter"}
+	tags, deferred = ro.expandNestedComponents(context.Background(), tags, deferred, rctx)
+	assets, err := ro.buildPageAssets(tags, deferred, false, rctx)
+	require.NoError(t, err)
+
+	assert.ElementsMatch(t, []string{"x-editor", "x-panel", "x-code", "x-icon", "x-gutter"}, tags,
+		"a tag no component has is not added")
+	assert.Equal(t, map[string]string{"x-editor": "manual", "x-code": "manual", "x-gutter": "manual"}, deferred,
+		"a child of a deferred component is deferred the same way")
+	assert.Equal(t, map[string]string{"x-editor": "manual"}, pageDeferred, "the page's policies are not changed")
+	assert.Contains(t, assets.scriptHTML, `<script type="module" src="/js/x-icon.js"></script>`,
+		"a child of an eager component loads with the page")
+	assert.Contains(t, assets.deferredHTML, `"x-code":{"js":"/js/x-code.js","load":"manual"}`,
+		"a deferred child is in the deferred manifest")
+	assert.NotContains(t, assets.scriptHTML, "x-code.js")
+}
+
+func TestExpandNestedComponents_AnEagerParentMakesAChildEager(t *testing.T) {
+	registry := &MockRegistryPort{
+		BulkGetComponentMetadataFunc: func(_ context.Context, types []string) (map[string]*render_dto.ComponentMetadata, error) {
+			return map[string]*render_dto.ComponentMetadata{"x-code": {TagName: "x-code", BaseJSPath: "/js/x-code.js"}}, nil
+		},
+	}
+	ro := NewTestOrchestratorBuilder().WithRegistry(registry).Build()
+	rctx := NewTestRenderContextBuilder().Build()
+	rctx.componentMetadata = map[string]*render_dto.ComponentMetadata{
+		"x-editor": {TagName: "x-editor", BaseJSPath: "/js/x-editor.js", ChildTags: []string{"x-code"}},
+		"x-merge":  {TagName: "x-merge", BaseJSPath: "/js/x-merge.js", ChildTags: []string{"x-code"}},
+	}
+
+	tags, deferred := ro.expandNestedComponents(context.Background(), []string{"x-editor", "x-merge"},
+		map[string]string{"x-editor": "manual"}, rctx)
+
+	assert.ElementsMatch(t, []string{"x-editor", "x-merge", "x-code"}, tags)
+	assert.Equal(t, map[string]string{"x-editor": "manual"}, deferred)
+}
+
+func TestExpandNestedComponents_ThePagesOwnPolicyWins(t *testing.T) {
+	ro := NewTestOrchestratorBuilder().WithRegistry(&MockRegistryPort{}).Build()
+	rctx := NewTestRenderContextBuilder().Build()
+	rctx.componentMetadata = map[string]*render_dto.ComponentMetadata{
+		"x-merge": {TagName: "x-merge", BaseJSPath: "/js/x-merge.js", ChildTags: []string{"x-code"}},
+		"x-code":  {TagName: "x-code", BaseJSPath: "/js/x-code.js"},
+	}
+	page := map[string]string{"x-code": "manual"}
+
+	tags, deferred := ro.expandNestedComponents(context.Background(), []string{"x-merge", "x-code"}, page, rctx)
+
+	assert.Equal(t, []string{"x-merge", "x-code"}, tags)
+	assert.Equal(t, page, deferred, "a component the page lists keeps the page's policy")
 }

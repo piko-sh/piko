@@ -1,5 +1,7 @@
 (async () => {
-    const { partial } = await import('/_piko/dist/ppframework.core.es.js');
+    const { piko } = await import('/_piko/dist/ppframework.core.es.js');
+    const handle = piko.partial({{jsStr .PartialName}});
+    if (!handle || !handle.element) throw new Error('partial not found: ' + {{jsStr .PartialName}});
     const opts = {
         data: {{jsRaw .DataJSON}}
     };
@@ -15,5 +17,5 @@
     if (preserveAttrs && preserveAttrs.length > 0) {
         opts.preserveAttrs = preserveAttrs;
     }
-    await partial({{jsStr .PartialName}}).reloadWithOptions(opts);
+    await handle.reloadWithOptions(opts);
 })()

@@ -28,6 +28,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"piko.sh/piko/internal/registry/registry_domain"
 	"piko.sh/piko/internal/registry/registry_dto"
 )
 
@@ -430,4 +431,93 @@ func TestCompilerPayload_Fields(t *testing.T) {
 	assert.Equal(t, "resize", p.CapabilityToRun)
 	assert.Equal(t, "task-1", p.TaskID)
 	assert.Equal(t, "100", p.CapabilityParams["width"])
+}
+
+func TestRemoveTempBlob(t *testing.T) {
+	t.Parallel()
+
+	t.Run("deletes with a live context after the task context ended", func(t *testing.T) {
+		t.Parallel()
+
+		taskCtx, cancel := context.WithCancelCause(t.Context())
+		cancel(errors.New("task cancelled"))
+
+		var deletedKey string
+		var deleteErr error
+		store := &registry_domain.MockBlobStore{
+			DeleteFunc: func(ctx context.Context, key string) error {
+				deletedKey = key
+				deleteErr = ctx.Err()
+				return nil
+			},
+		}
+
+		removeTempBlob(taskCtx, store, "tmp/task-1")
+
+		assert.Equal(t, "tmp/task-1", deletedKey)
+		assert.NoError(t, deleteErr, "the removal must not inherit the task's cancellation")
+	})
+
+	t.Run("a failed removal does not panic", func(t *testing.T) {
+		t.Parallel()
+
+		calls := 0
+		store := &registry_domain.MockBlobStore{
+			DeleteFunc: func(context.Context, string) error {
+				calls++
+				return errors.New("disk unavailable")
+			},
+		}
+
+		removeTempBlob(t.Context(), store, "tmp/task-2")
+
+		assert.Equal(t, 1, calls)
+	})
+}
+
+func TestCompilerExecutor_ExecutionContext(t *testing.T) {
+	t.Parallel()
+
+	type contextKey struct{}
+
+	t.Run("a nil result keeps the worker context", func(t *testing.T) {
+		t.Parallel()
+
+		calls := 0
+		executor := NewCompilerExecutor(nil, nil, WithCompilerExecutionContext(func(context.Context) context.Context {
+			calls++
+			return nil
+		}))
+
+		require.NotPanics(t, func() {
+			_, err := executor.Execute(t.Context(), map[string]any{})
+			require.Error(t, err, "an empty payload is rejected")
+		})
+		assert.Equal(t, 1, calls)
+	})
+
+	t.Run("an enriched context is used for the task", func(t *testing.T) {
+		t.Parallel()
+
+		var seen any
+		registry := &registry_domain.MockRegistryService{
+			GetArtefactFunc: func(ctx context.Context, _ string) (*registry_dto.ArtefactMeta, error) {
+				seen = ctx.Value(contextKey{})
+				return nil, errors.New("artefact unavailable")
+			},
+		}
+		executor := NewCompilerExecutor(registry, nil, WithCompilerExecutionContext(func(ctx context.Context) context.Context {
+			return context.WithValue(ctx, contextKey{}, "enriched")
+		}))
+
+		_, err := executor.Execute(t.Context(), map[string]any{
+			"artefactID":         "artefact",
+			"sourceVariantID":    "source",
+			"desiredProfileName": "minified",
+			"capabilityToRun":    "minify-js",
+			"taskID":             "task",
+		})
+		require.Error(t, err)
+		assert.Equal(t, "enriched", seen)
+	})
 }

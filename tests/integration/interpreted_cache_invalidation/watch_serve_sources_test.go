@@ -77,7 +77,7 @@ func resultHasSource(result *annotator_dto.ProjectAnnotationResult, suffix, mark
 
 func lastBuildSourceContaining(t *testing.T, server *piko.SSRServer, suffix, marker string) bool {
 	t.Helper()
-	coordinatorService, err := server.Container.GetCoordinatorService()
+	coordinatorService, err := containerOf(server).GetCoordinatorService()
 	require.NoError(t, err)
 	result, ok := coordinatorService.GetLastSuccessfulBuild()
 	return ok && resultHasSource(result, suffix, marker)
@@ -133,7 +133,7 @@ func TestWatchServe_EmailEditTriggersRebuild(t *testing.T) {
 	require.True(t, lastBuildSourceContaining(t, watch.server, welcomeEmailRelPath, welcomeEmailMarkerA),
 		"baseline: the initial build must include %s", welcomeEmailRelPath)
 
-	coordinatorService, err := watch.server.Container.GetCoordinatorService()
+	coordinatorService, err := containerOf(watch.server).GetCoordinatorService()
 	require.NoError(t, err)
 	notifications, unsubscribe := coordinatorService.Subscribe("email-edit-test")
 	defer unsubscribe()

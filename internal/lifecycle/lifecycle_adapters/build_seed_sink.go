@@ -166,7 +166,7 @@ func (s *buildSeedSink) upsert(ctx context.Context, file lifecycle_domain.SeedFi
 	}
 	s.bs.upserted.record(artefactID)
 	if file.Origin == lifecycle_domain.SeedOriginSource {
-		publishSRIHash(artefactID, meta)
+		publishSRIHash(s.bs.frameworkAssets, artefactID, meta)
 	}
 	return nil
 }
@@ -178,15 +178,18 @@ func (s *buildSeedSink) upsert(ctx context.Context, file lifecycle_domain.SeedFi
 // .ServableVariantByID), so the published hash always matches the bytes a browser
 // receives for the artefact.
 //
+// Takes assets (*daemon_frontend.FrameworkAssets) which receives the hash; nil uses the
+// process-default store.
 // Takes artefactID (string) which identifies the artefact.
 // Takes meta (*registry_dto.ArtefactMeta) which holds the stored artefact metadata, or is
 // nil to skip publication.
-func publishSRIHash(artefactID string, meta *registry_dto.ArtefactMeta) {
+func publishSRIHash(assets *daemon_frontend.FrameworkAssets, artefactID string, meta *registry_dto.ArtefactMeta) {
 	if meta == nil {
 		return
 	}
+	assets = daemon_frontend.OrDefault(assets)
 	if source := meta.ServableVariantByID("source", ""); source != nil && source.SRIHash != "" {
-		daemon_frontend.SetSRIHash(artefactID, source.SRIHash)
+		assets.SetSRIHash(artefactID, source.SRIHash)
 	}
 }
 

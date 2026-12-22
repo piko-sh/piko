@@ -19,9 +19,11 @@
 package bootstrap
 
 import (
+	"context"
 	"fmt"
 	"os"
 
+	"piko.sh/piko/internal/shutdown"
 	"piko.sh/safedisk"
 )
 
@@ -45,4 +47,15 @@ func createSystemTempSandbox(name string) (safedisk.Sandbox, error) {
 	}
 
 	return factory.Create(name, tempDir, safedisk.ModeReadWrite)
+}
+
+// createServiceSandbox opens a directory for a service that borrows its sandbox.
+// Register it before constructing the service so the service stops first on shutdown.
+func (c *Container) createServiceSandbox(name, baseDir string, mode safedisk.Mode) (safedisk.Sandbox, error) {
+	sandbox, err := c.createSandbox(name, baseDir, mode)
+	if err != nil {
+		return nil, err
+	}
+	shutdown.Register(c.GetAppContext(), name, func(context.Context) error { return sandbox.Close() })
+	return sandbox, nil
 }

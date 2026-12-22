@@ -232,7 +232,7 @@ func (b *prodDaemonBuilder) buildFinalDaemon(ctx context.Context) (daemon_domain
 		return nil, fmt.Errorf("failed to start lifecycle service: %w", err)
 	}
 
-	b.c.initialTasksDone = runInitialTasksInBackground(appCtx, lifecycleService)
+	runInitialTasksInBackground(appCtx, b.c, lifecycleService)
 
 	return daemon_domain.NewService(&daemon_domain.DaemonServiceDependencies{
 		DaemonConfig:        daemonConfig,

@@ -24,6 +24,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"piko.sh/piko/internal/htmllexer"
 	"piko.sh/piko/internal/sfcparser"
 )
 
@@ -1432,4 +1433,67 @@ func TestParseSFC_MatchesBlockTagsIgnoringASCIICaseOnly(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, result.Scripts, 1)
 	assert.Equal(t, "first", result.Scripts[0].Content)
+}
+
+func TestParseSFC_ForeignContentInTemplate(t *testing.T) {
+	const script = `<script type="application/x-go">
+package main
+
+import layout "my-site/partials/layout.pk"
+</script>
+`
+	const style = "<style>.x { color: red; }</style>\n"
+
+	testCases := []struct {
+		name    string
+		foreign string
+	}{
+		{name: "svg title with an apostrophe", foreign: `<svg role="img"><title>An svg's title</title><circle r="7"></circle></svg>`},
+		{name: "svg desc with an apostrophe", foreign: `<svg><desc>it's a circle</desc><circle r="7"/></svg>`},
+		{name: "svg text with a double quote", foreign: `<svg><text>say "hi</text></svg>`},
+		{name: "svg text with a less-than sign and an apostrophe", foreign: `<svg><text>1 < 2 isn't</text></svg>`},
+		{name: "svg comment with an apostrophe", foreign: `<svg><!-- don't --><rect/></svg>`},
+		{name: "self-closing svg", foreign: `<svg/>`},
+		{name: "math text with an apostrophe", foreign: `<math><mtext>it's</mtext></math>`},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			template := `<template>
+  <piko:partial is="layout"><p>` + tc.foreign + `</p><p>after</p></piko:partial>
+</template>
+`
+			result, err := sfcparser.Parse([]byte(template + "\n" + script + "\n" + style))
+			require.NoError(t, err)
+
+			assert.Contains(t, result.Template, tc.foreign+"</p><p>after</p>")
+			assert.NotContains(t, result.Template, "<script", "the template must stop at its closing tag")
+
+			require.Len(t, result.Scripts, 1, "the script after the template must be found")
+			assert.Contains(t, result.Scripts[0].Content, `import layout "my-site/partials/layout.pk"`)
+
+			require.Len(t, result.Styles, 1, "the style after the script must be found")
+			assert.Equal(t, ".x { color: red; }", strings.TrimSpace(result.Styles[0].Content))
+		})
+	}
+}
+
+func TestParseSFC_UnterminatedForeignContent(t *testing.T) {
+	testCases := []struct {
+		name  string
+		input string
+	}{
+		{name: "svg without a closing tag", input: "<template>\n  <svg><rect/>\n</template>\n<script>package main</script>\n"},
+		{name: "math without a closing tag", input: "<template><math><mi>x</mi></template>"},
+		{name: "svg with an unterminated comment", input: "<template><svg><!-- x</svg></template>"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := sfcparser.Parse([]byte(tc.input))
+
+			require.ErrorIs(t, err, htmllexer.ErrUnterminatedForeignContent)
+			assert.Nil(t, result)
+		})
+	}
 }

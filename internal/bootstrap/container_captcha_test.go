@@ -20,13 +20,20 @@ package bootstrap
 
 import (
 	"context"
+	"errors"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"piko.sh/piko/internal/captcha/captcha_adapters/hmac_challenge"
 	"piko.sh/piko/internal/captcha/captcha_domain"
+	"piko.sh/piko/internal/ratelimiter/ratelimiter_dto"
+	"piko.sh/piko/internal/security/security_domain"
 )
 
 type stubCaptchaProvider struct {
@@ -115,7 +122,7 @@ func TestGetCaptchaService_DisabledWhenNoProviders(t *testing.T) {
 	assert.IsType(t, &captcha_domain.DisabledCaptchaService{}, service)
 }
 
-func TestSetCaptchaService_ConsumesSyncOnce(t *testing.T) {
+func TestSetCaptchaService_IsReturnedByTheGetter(t *testing.T) {
 	t.Parallel()
 
 	c := NewContainer()
@@ -142,30 +149,120 @@ func TestCreateCaptchaProviderFromConfig_HMACChallenge(t *testing.T) {
 	assert.NotNil(t, gotProvider)
 }
 
-func TestGetCaptchaService_BuildsTheConfiguredHMACChallengeService(t *testing.T) {
-	runGlobalShutdownOnCleanup(t)
+// newHMACCaptchaProvider builds a real HMAC challenge provider for registration tests.
+//
+// Returns captcha_domain.CaptchaProvider which is ready to register.
+func newHMACCaptchaProvider(t *testing.T) captcha_domain.CaptchaProvider {
+	t.Helper()
 
-	c := newResolvedContainer(t, t.TempDir(), WithCaptcha(CaptchaOptions{SecretKey: "0123456789abcdef0123456789abcdef", ScoreThreshold: 0.6}))
-	c.serverConfig.Security.CaptchaProvider = new("hmac_challenge")
+	provider, err := hmac_challenge.NewProvider(hmac_challenge.Config{Secret: []byte("0123456789abcdef0123456789abcdef")})
+	require.NoError(t, err)
+	return provider
+}
+
+func TestGetCaptchaService_RegisteredProviders(t *testing.T) {
+	c := newShutdownScopedContainer(t)
+	primary := newHMACCaptchaProvider(t)
+	secondary := newHMACCaptchaProvider(t)
+	c.AddCaptchaProvider("primary", primary)
+	c.AddCaptchaProvider("secondary", secondary)
+	c.SetCaptchaDefaultProvider("secondary")
 
 	service, err := c.GetCaptchaService()
 
 	require.NoError(t, err)
 	require.NotNil(t, service)
-	_, disabled := service.(*captcha_domain.DisabledCaptchaService)
-	assert.False(t, disabled)
+	assert.True(t, service.IsEnabled())
+	defaultProvider, err := service.GetDefaultProvider(t.Context())
+	require.NoError(t, err)
+	assert.Same(t, secondary, defaultProvider)
 }
 
-func TestGetCaptchaService_ReportsUnsupportedConfigProviders(t *testing.T) {
+func TestGetCaptchaService_FromConfig(t *testing.T) {
 	t.Parallel()
 
-	for _, provider := range []string{"turnstile", "unknown"} {
-		c := NewContainer()
-		c.serverConfig.Security.CaptchaProvider = new(provider)
-
-		service, err := c.GetCaptchaService()
-
-		require.Error(t, err, provider)
-		assert.Nil(t, service, provider)
+	testCases := []struct {
+		rateLimitErr     error
+		name             string
+		providerType     string
+		wantErrSubstring string
+		threshold        float64
+	}{
+		{name: "hmac challenge with rate limiting", providerType: "hmac_challenge", threshold: 0.7},
+		{name: "hmac challenge without rate limiting", providerType: "hmac_challenge", rateLimitErr: errors.New("no limiter")},
+		{name: "cloud provider needs options", providerType: "turnstile", wantErrSubstring: "captcha_provider_turnstile"},
+		{name: "unknown provider", providerType: "mystery", wantErrSubstring: "unknown captcha provider 'mystery'"},
 	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := NewContainer()
+			c.serverConfig.Security.CaptchaProvider = new(testCase.providerType)
+			if testCase.threshold > 0 {
+				c.serverConfig.Security.CaptchaScoreThreshold = new(testCase.threshold)
+			}
+			c.rateLimitServiceOnce.Do(func() {})
+			c.rateLimitService = &security_domain.MockRateLimitService{}
+			c.rateLimitServiceErr = testCase.rateLimitErr
+
+			service, err := c.GetCaptchaService()
+
+			if testCase.wantErrSubstring != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), testCase.wantErrSubstring)
+				assert.Nil(t, service)
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, service)
+			assert.True(t, service.IsEnabled())
+		})
+	}
+}
+
+func TestRateLimitServiceAdapter_IsAllowed(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		checkErr    error
+		name        string
+		allowed     bool
+		wantAllowed bool
+	}{
+		{name: "allowed", allowed: true, wantAllowed: true},
+		{name: "denied", allowed: false, wantAllowed: false},
+		{name: "limiter failure", checkErr: errors.New("store down")},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			limiter := &security_domain.MockRateLimitService{
+				CheckLimitFunc: func(_ context.Context, key string, limit int, window time.Duration) (ratelimiter_dto.Result, error) {
+					assert.Equal(t, "captcha:client", key)
+					assert.Equal(t, 5, limit)
+					assert.Equal(t, time.Minute, window)
+					return ratelimiter_dto.Result{Allowed: testCase.allowed}, testCase.checkErr
+				},
+			}
+
+			allowed, err := rateLimitServiceAdapter{service: limiter}.IsAllowed(t.Context(), "captcha:client", 5, time.Minute)
+
+			require.ErrorIs(t, err, testCase.checkErr)
+			assert.Equal(t, testCase.wantAllowed, allowed)
+		})
+	}
+}
+
+func TestClientIPExtractorFunc_ExtractClientIP(t *testing.T) {
+	t.Parallel()
+
+	extractor := clientIPExtractorFunc(func(request *http.Request) string { return request.Header.Get("X-Test-IP") })
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request.Header.Set("X-Test-IP", "203.0.113.7")
+
+	assert.Equal(t, "203.0.113.7", extractor.ExtractClientIP(request))
 }

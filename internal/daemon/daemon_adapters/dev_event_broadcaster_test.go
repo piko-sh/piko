@@ -654,3 +654,41 @@ func (w *capturingNonFlushWriter) Write(p []byte) (int, error) {
 	w.body = append(w.body, p...)
 	return len(p), nil
 }
+
+func TestDevEventBroadcaster_BroadcastFullState_SkipsBuildUpdateWhenTheTaskSummaryFails(t *testing.T) {
+	t.Parallel()
+
+	broadcaster := NewDevEventBroadcaster()
+	defer func() { _ = broadcaster.Close() }()
+	broadcaster.SetOrchestratorInspector(&mockOrchestratorInspector{taskSummaryErr: errors.New("unavailable")})
+
+	channel := make(chan []byte, devSSEClientBuffer)
+	broadcaster.addClient(channel)
+	defer broadcaster.removeClient(channel)
+
+	broadcaster.broadcastFullState(t.Context(), nil)
+
+	assert.Empty(t, drainEvents(t, channel))
+}
+
+func TestDevEventBroadcaster_WriteInitialState_OmitsRecentTasksWhenTheyCannotBeListed(t *testing.T) {
+	t.Parallel()
+
+	broadcaster := NewDevEventBroadcaster()
+	defer func() { _ = broadcaster.Close() }()
+	broadcaster.SetSystemStatsProvider(stubSystemStatsProvider{})
+	broadcaster.SetHealthProbeService(broadcasterHealthProbe{})
+	broadcaster.SetResourceProvider(broadcasterResourceProvider{})
+	broadcaster.SetProviderInfoInspector(broadcasterProviderInspector{})
+	broadcaster.SetOrchestratorInspector(&mockOrchestratorInspector{recentTasksErr: errors.New("no tasks")})
+	recorder := httptest.NewRecorder()
+
+	broadcaster.writeInitialState(recorder, recorder)
+
+	body := recorder.Body.String()
+	for _, name := range []string{"system-stats", "memory-detail", "build-update", "health-update", "resources-update", "providers-update"} {
+		assert.Contains(t, body, "event: "+name+"\n")
+	}
+	assert.NotContains(t, body, "recentTasks")
+	assert.True(t, recorder.Flushed)
+}

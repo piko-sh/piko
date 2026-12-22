@@ -78,7 +78,7 @@ func buildPropsAST(
 	userClicked := collectEventHandlers(ctx, n, events, loopVars, multiValueProps)
 
 	if isLink {
-		handleLinkProps(ctx, properties, multiValueProps, js_ast.Expr{}, linkHrefExpr, userClicked, events)
+		handleLinkProps(ctx, properties, multiValueProps, properties[propHref], linkHrefExpr, userClicked, events)
 	}
 
 	mergeMultiValueProps(properties, multiValueProps)
@@ -521,19 +521,16 @@ func handleLinkProps(
 		return
 	}
 
-	var navigationArg js_ast.Expr
-	if linkHrefLit.Data != nil {
-		navigationArg = linkHrefLit
-		properties[propHref] = linkHrefLit
-	} else if linkHrefExpr.Data != nil {
+	navigationArg := linkHrefLit
+	if linkHrefExpr.Data != nil {
 		navigationArg = js_ast.Expr{Data: &js_ast.ECall{
 			Target: newIdentifier(jsString),
 			Args:   []js_ast.Expr{linkHrefExpr},
 		}}
-		properties[propHref] = navigationArg
 	}
+	properties[propHref] = navigationArg
 
-	if navigationArg.Data != nil && !userClicked {
+	if !userClicked {
 		addNavigateClickHandler(ctx, multiValueProps, navigationArg, events)
 	}
 }

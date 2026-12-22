@@ -46,10 +46,7 @@ func TestPikoBusEmit(t *testing.T) {
 
 			time.Sleep(100 * time.Millisecond)
 
-			text, err := GetElementText(page.Ctx(), "#custom-result")
-			if err != nil {
-				t.Fatalf("GetElementText() error = %v", err)
-			}
+			text := eventuallyElementText(t, page, "#custom-result")
 			if text == "" {
 				t.Error("expected custom-result to have content after event")
 			}
@@ -347,10 +344,7 @@ func TestTriggerBusEvent(t *testing.T) {
 
 			time.Sleep(100 * time.Millisecond)
 
-			text, err := GetElementText(page.Ctx(), "#result")
-			if err != nil {
-				t.Fatalf("GetElementText() error = %v", err)
-			}
+			text := eventuallyElementText(t, page, "#result")
 			if text == "" {
 				t.Error("expected result to have content after event")
 			}

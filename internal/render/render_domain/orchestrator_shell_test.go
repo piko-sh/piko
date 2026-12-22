@@ -269,7 +269,7 @@ func TestShellPrebake_FullPageMatchesGolden(t *testing.T) {
 			var cspAttrStack [cspTokenAttrStackSize]byte
 			cspAttr := appendCSPTokenAttribute(cspAttrStack[:0], prebakeRenderCtx.cspToken())
 			var got []byte
-			got = ro.appendFullPageHeader(t.Context(), got, prebakeRenderCtx, options, prebake, testCase.preloadHTML, cspAttr)
+			got = ro.appendFullPageHeader(t.Context(), got, prebakeRenderCtx, options, pageShellAssets{prebake: prebake, preloadHTML: testCase.preloadHTML}, cspAttr)
 			got = append(got, "<main>ok</main>"...)
 			got = ro.appendFullPageFooter(t.Context(), got, prebakeRenderCtx, options, prebake, testCase.scriptHTML, cspAttr)
 
@@ -316,7 +316,7 @@ func TestShellPrebake_FragmentMatchesGolden(t *testing.T) {
 	var cspAttrStack [cspTokenAttrStackSize]byte
 	cspAttr := appendCSPTokenAttribute(cspAttrStack[:0], prebakeRenderCtx.cspToken())
 	var got []byte
-	got = ro.appendFragmentHeader(t.Context(), got, prebakeRenderCtx, options)
+	got = ro.appendFragmentHeader(t.Context(), got, prebakeRenderCtx, options, "")
 	got = append(got, "<section>hi</section>"...)
 	got = ro.appendFragmentFooter(t.Context(), got, prebakeRenderCtx, options, scriptHTML, cspAttr)
 
@@ -545,7 +545,7 @@ func TestShellHeadMetadataAndJSONLD_HTMLEscapingXSS(t *testing.T) {
 		defer ro.putRenderContext(prebakeRenderCtx)
 		prebake := ro.getShellPrebake()
 		var got []byte
-		got = ro.appendFullPageHeader(t.Context(), got, prebakeRenderCtx, options, prebake, "", nil)
+		got = ro.appendFullPageHeader(t.Context(), got, prebakeRenderCtx, options, pageShellAssets{prebake: prebake}, nil)
 		got = append(got, "<main>safe</main>"...)
 		got = ro.appendFullPageFooter(t.Context(), got, prebakeRenderCtx, options, prebake, "", nil)
 
@@ -566,7 +566,7 @@ func TestShellHeadMetadataAndJSONLD_HTMLEscapingXSS(t *testing.T) {
 		prebakeRenderCtx := ro.getRenderContext(t.Context(), fragmentOptions.PageID, httptest.NewRecorder(), request, nil)
 		defer ro.putRenderContext(prebakeRenderCtx)
 		var got []byte
-		got = ro.appendFragmentHeader(t.Context(), got, prebakeRenderCtx, fragmentOptions)
+		got = ro.appendFragmentHeader(t.Context(), got, prebakeRenderCtx, fragmentOptions, "")
 		got = append(got, "<main>safe</main>"...)
 		got = ro.appendFragmentFooter(t.Context(), got, prebakeRenderCtx, fragmentOptions, "", nil)
 
@@ -630,7 +630,7 @@ func TestGetShellPrebake_GenerationNeverRegressesUnderConcurrency(t *testing.T) 
 	}
 	waitGroup.Wait()
 
-	finalGen := getFrontendAssetsGeneration()
+	finalGen := getFrontendAssetsGeneration(daemon_frontend.Default())
 	finalPrebake := ro.getShellPrebake()
 	assert.Equal(t, finalGen, finalPrebake.generation)
 }

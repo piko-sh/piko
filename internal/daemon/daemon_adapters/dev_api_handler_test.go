@@ -400,9 +400,13 @@ func TestDevAPIHandler_Health_WithProbeService(t *testing.T) {
 
 	body := serveDevAPI(t, handler, "/_piko/dev/api/health")
 
-	assert.Contains(t, body, "liveness")
-	assert.Contains(t, body, "readiness")
 	assert.NotContains(t, body, "available")
+	liveness, ok := body["liveness"].(map[string]any)
+	require.True(t, ok, "liveness must be a JSON object")
+	assert.Equal(t, "HEALTHY", liveness["State"])
+	readiness, ok := body["readiness"].(map[string]any)
+	require.True(t, ok, "readiness must be a JSON object")
+	assert.Equal(t, "DEGRADED", readiness["State"])
 }
 
 func TestDevAPIHandler_Resources_WithProvider(t *testing.T) {
@@ -419,6 +423,7 @@ func TestDevAPIHandler_Resources_WithProvider(t *testing.T) {
 
 	assert.NotContains(t, body, "available")
 	assert.Len(t, body, 3)
+	assert.InDelta(t, 7, body["Total"], 0)
 }
 
 func TestDevAPIHandler_Providers_WithInspector(t *testing.T) {
@@ -464,7 +469,9 @@ func TestDevAPIHandler_Providers_WithInspector(t *testing.T) {
 func TestDevAPIHandler_Memory_WithProvider(t *testing.T) {
 	t.Parallel()
 
-	handler := NewDevAPIHandler(&mockSystemStatsProvider{}, nil)
+	handler := NewDevAPIHandler(&mockSystemStatsProvider{stats: monitoring_domain.SystemStats{
+		Memory: monitoring_domain.MemoryInfo{HeapAlloc: 4096},
+	}}, nil)
 
 	body := serveDevAPI(t, handler, "/_piko/dev/api/memory")
 

@@ -65,10 +65,6 @@ const (
 	// next GC run is scheduled.
 	gcPayloadKeyRescheduleSeconds = "reschedule_seconds"
 
-	// gcDefaultBatchSize is the default maximum number of items to process per GC run when
-	// no batch size is specified in the payload.
-	gcDefaultBatchSize = 100
-
 	// gcDefaultRescheduleSeconds is the default delay in seconds before the next GC run when
 	// no reschedule interval is specified in the payload.
 	gcDefaultRescheduleSeconds = 30
@@ -76,14 +72,6 @@ const (
 	// gcMinRescheduleSeconds is the smallest reschedule delay honoured, so a payload with a
 	// zero or negative reschedule_seconds cannot make the executor busy-reschedule itself.
 	gcMinRescheduleSeconds = 1
-
-	// gcMaxBatchSize caps the batch size a payload may request, so a large or malformed
-	// value cannot make one GC run unbounded.
-	gcMaxBatchSize = 10_000
-
-	// gcMaxHintsPerRun mirrors the DAL's PopGCHints page cap: a single hint pop returns at
-	// most this many hints regardless of the requested batch size.
-	gcMaxHintsPerRun = 999
 
 	// orphanMinimumAge is how old an orphan candidate must be before the repair sweep may
 	// delete it, sparing blobs whose bytes landed before their metadata commit (a concurrent
@@ -118,17 +106,6 @@ type gcExecutor struct {
 
 	// orphanFirstSeenMu guards orphanFirstSeen.
 	orphanFirstSeenMu sync.Mutex
-}
-
-// blobGCHoldChecker is an optional RegistryService capability that reports whether blob
-// garbage collection must pause, for example while releases republish after a destructive
-// migration.
-type blobGCHoldChecker interface {
-	// BlobGCHeld reports whether garbage collection must pause.
-	//
-	// Returns bool which is true while no blob may be deleted.
-	// Returns error when the hold cannot be read.
-	BlobGCHeld(ctx context.Context) (bool, error)
 }
 
 // GCExecutorOption configures a garbage collection executor.
@@ -189,7 +166,7 @@ func (e *gcExecutor) Execute(ctx context.Context, payload map[string]any) (map[s
 	ctx, l := logger_domain.From(ctx, log)
 
 	mode := gcPayloadString(payload, gcPayloadKeyMode, gcModeHints)
-	batchSize := min(max(gcPayloadInt(payload, gcPayloadKeyBatchSize, gcDefaultBatchSize), 1), gcMaxBatchSize)
+	batchSize := min(max(gcPayloadInt(payload, gcPayloadKeyBatchSize, registry_dto.DefaultGCBatchSize), 1), registry_dto.MaxGCItems)
 	rescheduleSeconds := max(gcPayloadInt(payload, gcPayloadKeyRescheduleSeconds, gcDefaultRescheduleSeconds), gcMinRescheduleSeconds)
 
 	l.Trace(ctx, "Starting GC task",
@@ -197,7 +174,7 @@ func (e *gcExecutor) Execute(ctx context.Context, payload map[string]any) (map[s
 		logger_domain.Int("batch_size", batchSize),
 		logger_domain.Int("reschedule_seconds", rescheduleSeconds))
 
-	if e.collectionHeld(ctx) {
+	if mode != gcModeHints && registry_domain.BlobCollectionHeld(ctx, e.registryService) {
 		e.reschedule(ctx, payload, time.Duration(rescheduleSeconds)*time.Second)
 		return map[string]any{
 			"mode":          mode,
@@ -253,96 +230,19 @@ func (e *gcExecutor) processHints(
 	rescheduleSeconds int,
 	payload map[string]any,
 ) (int, error) {
-	ctx, l := logger_domain.From(ctx, log)
-
-	hints, err := e.registryService.PopGCHints(ctx, batchSize)
+	popped, deletedCount, err := registry_domain.CollectBlobHints(ctx, e.registryService, batchSize)
 	if err != nil {
-		return 0, fmt.Errorf("popping GC hints: %w", err)
-	}
-
-	deletedCount := 0
-	for _, hint := range hints {
-		store, storeErr := e.registryService.GetBlobStore(hint.BackendID)
-		if storeErr != nil {
-			l.Warn(ctx, "Blob store not found for GC hint, skipping",
-				logger_domain.String(logKeyBackendID, hint.BackendID),
-				logger_domain.String(logKeyStorageKey, hint.StorageKey),
-				logger_domain.Error(storeErr))
-			continue
-		}
-
-		if e.blobStillReferenced(ctx, hint.StorageKey) {
-			continue
-		}
-
-		if deleteErr := store.Delete(ctx, hint.StorageKey); deleteErr != nil {
-			l.Warn(ctx, "Failed to delete blob for GC hint, skipping",
-				logger_domain.String(logKeyBackendID, hint.BackendID),
-				logger_domain.String(logKeyStorageKey, hint.StorageKey),
-				logger_domain.Error(deleteErr))
-			continue
-		}
-
-		deletedCount++
-		l.Trace(ctx, "Deleted blob via GC hint",
-			logger_domain.String(logKeyBackendID, hint.BackendID),
-			logger_domain.String(logKeyStorageKey, hint.StorageKey))
+		return 0, fmt.Errorf("collecting obsolete blobs: %w", err)
 	}
 
 	delay := time.Duration(rescheduleSeconds) * time.Second
-	if len(hints) >= min(batchSize, gcMaxHintsPerRun) {
+	if popped >= min(batchSize, registry_dto.MaxGCHintPageSize) {
 		delay = 0
 	}
 
 	e.reschedule(ctx, payload, delay)
 
 	return deletedCount, nil
-}
-
-// collectionHeld reports whether a blob GC hold pauses this run.
-//
-// A hold that cannot be read pauses the run, since deleting a live blob cannot be undone.
-//
-// Returns bool which is true when the run must not delete any blob.
-func (e *gcExecutor) collectionHeld(ctx context.Context) bool {
-	checker, ok := e.registryService.(blobGCHoldChecker)
-	if !ok {
-		return false
-	}
-	held, err := checker.BlobGCHeld(ctx)
-	if err != nil {
-		_, l := logger_domain.From(ctx, log)
-		l.Warn(ctx, "Could not read the blob GC hold, skipping this run", logger_domain.Error(err))
-		return true
-	}
-	if held {
-		_, l := logger_domain.From(ctx, log)
-		l.Internal(ctx, "Blob GC is on hold while releases republish, skipping this run")
-	}
-	return held
-}
-
-// blobStillReferenced re-checks a hinted blob's reference count just before deletion.
-//
-// Takes storageKey (string) which identifies the blob about to be deleted.
-//
-// Returns bool reporting whether the blob is still referenced and must not be deleted.
-func (e *gcExecutor) blobStillReferenced(ctx context.Context, storageKey string) bool {
-	ctx, l := logger_domain.From(ctx, log)
-	refCount, err := e.registryService.GetBlobRefCount(ctx, storageKey)
-	if err != nil {
-		l.Warn(ctx, "Could not confirm blob reference count before GC delete, keeping the blob",
-			logger_domain.String(logKeyStorageKey, storageKey),
-			logger_domain.Error(err))
-		return true
-	}
-	if refCount > 0 {
-		l.Trace(ctx, "Blob referenced again since its GC hint, skipping delete",
-			logger_domain.String(logKeyStorageKey, storageKey),
-			logger_domain.Int("ref_count", refCount))
-		return true
-	}
-	return false
 }
 
 // processOrphans scans all blob stores for keys not referenced by any artefact and

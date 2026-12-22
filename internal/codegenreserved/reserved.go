@@ -51,6 +51,7 @@ var (
 		annotator_dto.CodegenBuildASTDeclName,
 		annotator_dto.CodegenRenderDirectDeclName,
 		annotator_dto.CodegenCustomTagsDeclName,
+		annotator_dto.CodegenDeferredComponentsDeclName,
 		annotator_dto.CodegenDirectBodyDeclName,
 		annotator_dto.CodegenBodyStateDeclName,
 		annotator_dto.CodegenBodyStatePoolDeclName,

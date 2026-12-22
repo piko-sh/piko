@@ -1311,3 +1311,136 @@ func FuzzMatchedRoutePattern_MatchesChi(f *testing.F) {
 		assert.Equal(t, routeCtx.RoutePattern(), matchedRoutePattern(routeCtx), "patterns %q", patterns)
 	})
 }
+
+func newCachingRouter(
+	t *testing.T,
+	policy templater_dto.CachePolicy,
+	registry registry_domain.RegistryService,
+	upstream http.HandlerFunc,
+) *chi.Mux {
+	t.Helper()
+	manifest := &templater_domain.MockManifestStoreView{
+		GetKeysFunc: func() []string { return []string{"pages/blog.pk", "partials/missing.pk"} },
+		GetPageEntryFunc: func(path string) (templater_domain.PageEntryView, bool) {
+			if path != "pages/blog.pk" {
+				return nil, false
+			}
+			return &templater_domain.MockPageEntryView{
+				GetRoutePatternFunc: func() string { return "/blog/{slug}" },
+				GetIsPageFunc:       func() bool { return true },
+				GetCachePolicyFunc:  func(*templater_dto.RequestData) templater_dto.CachePolicy { return policy },
+			}, true
+		},
+	}
+	middleware := NewCacheMiddleware(CacheMiddlewareConfig{PersistenceDisabled: true}, manifest, registry, nil, "/_piko/partials")
+	router := chi.NewRouter()
+	router.With(middleware.Handle).Get("/blog/{slug}", upstream)
+	router.With(middleware.Handle).Get("/about", upstream)
+	return router
+}
+
+func serveCached(t *testing.T, router http.Handler, path string) *httptest.ResponseRecorder {
+	t.Helper()
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
+	return recorder
+}
+
+func TestCacheMiddleware_HandlePassesThroughUncachedRoutes(t *testing.T) {
+	t.Parallel()
+
+	staticPolicy := templater_dto.CachePolicy{Enabled: true, Static: true, MaxAgeSeconds: 60}
+	upstream := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("rendered"))
+	})
+
+	testCases := []struct {
+		name   string
+		path   string
+		policy templater_dto.CachePolicy
+	}{
+		{name: "route without manifest mapping", policy: staticPolicy, path: "/about"},
+		{name: "policy disabled", policy: templater_dto.CachePolicy{}, path: "/blog/hello"},
+		{name: "policy forbids storing", policy: templater_dto.CachePolicy{Enabled: true, Static: true, NoStore: true}, path: "/blog/hello"},
+		{name: "policy not static", policy: templater_dto.CachePolicy{Enabled: true}, path: "/blog/hello"},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			registry := &registry_domain.MockRegistryService{
+				GetArtefactFunc: func(context.Context, string) (*registry_dto.ArtefactMeta, error) {
+					return nil, errors.New("registry must not be consulted")
+				},
+			}
+			router := newCachingRouter(t, testCase.policy, registry, upstream)
+
+			recorder := serveCached(t, router, testCase.path)
+
+			assert.Equal(t, http.StatusOK, recorder.Code)
+			assert.Equal(t, "rendered", recorder.Body.String())
+			assert.Empty(t, recorder.Header().Get(headerXCacheStatus))
+		})
+	}
+}
+
+func TestCacheMiddleware_HandleGeneratesOnCacheMiss(t *testing.T) {
+	t.Parallel()
+
+	var requestedArtefact string
+	registry := &registry_domain.MockRegistryService{
+		GetArtefactFunc: func(_ context.Context, artefactID string) (*registry_dto.ArtefactMeta, error) {
+			requestedArtefact = artefactID
+			return nil, errors.New("not found")
+		},
+	}
+	router := newCachingRouter(t, templater_dto.CachePolicy{Enabled: true, Static: true, MaxAgeSeconds: 60}, registry,
+		func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte("<p>fresh</p>"))
+		})
+
+	recorder := serveCached(t, router, "/blog/hello")
+
+	assert.Equal(t, http.StatusOK, recorder.Code)
+	assert.Equal(t, "MISS", recorder.Header().Get(headerXCacheStatus))
+	assert.Equal(t, "<p>fresh</p>", recorder.Body.String())
+	assert.NotEmpty(t, requestedArtefact)
+}
+
+func TestCacheMiddleware_HandleRegeneratesStaleEntries(t *testing.T) {
+	t.Parallel()
+
+	registry := &registry_domain.MockRegistryService{
+		GetArtefactFunc: func(context.Context, string) (*registry_dto.ArtefactMeta, error) {
+			return &registry_dto.ArtefactMeta{UpdatedAt: time.Now().Add(-time.Hour)}, nil
+		},
+	}
+	router := newCachingRouter(t, templater_dto.CachePolicy{Enabled: true, Static: true, MaxAgeSeconds: 60}, registry,
+		func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte("<p>regenerated</p>"))
+		})
+
+	recorder := serveCached(t, router, "/blog/hello")
+
+	assert.Equal(t, "STALE", recorder.Header().Get(headerXCacheStatus))
+	assert.Equal(t, "<p>regenerated</p>", recorder.Body.String())
+}
+
+func TestCacheMiddleware_HandleServesFreshEntryFromCache(t *testing.T) {
+	t.Parallel()
+
+	registry := &registry_domain.MockRegistryService{
+		GetArtefactFunc: func(context.Context, string) (*registry_dto.ArtefactMeta, error) {
+			return &registry_dto.ArtefactMeta{UpdatedAt: time.Now()}, nil
+		},
+	}
+	upstreamCalled := false
+	router := newCachingRouter(t, templater_dto.CachePolicy{Enabled: true, Static: true, MaxAgeSeconds: 3600}, registry,
+		func(http.ResponseWriter, *http.Request) { upstreamCalled = true })
+
+	recorder := serveCached(t, router, "/blog/hello")
+
+	assert.Equal(t, "HIT", recorder.Header().Get(headerXCacheStatus))
+	assert.Equal(t, http.StatusInternalServerError, recorder.Code)
+	assert.Contains(t, recorder.Body.String(), "no suitable variant found")
+	assert.False(t, upstreamCalled)
+}

@@ -19,7 +19,7 @@
 package driven_disk
 
 import (
-	"bytes"
+	"bufio"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -59,6 +59,24 @@ const (
 
 	// headerOffsetDataCRC is the byte offset for the data CRC field in the header.
 	headerOffsetDataCRC = 24
+
+	// snapshotIOBufferSize is the buffer size for streaming snapshot data to and from disk.
+	snapshotIOBufferSize = 256 * 1024
+
+	// snapshotEntryHeadroom is the free buffer space below which saving flushes before
+	// encoding the next entry, so most entries encode straight into the write buffer.
+	snapshotEntryHeadroom = 16 * 1024
+
+	// errFormatWritingData wraps a failure to write snapshot data.
+	errFormatWritingData = "writing snapshot data: %w"
+
+	// snapshotCancelCheckInterval is how many entries saving encodes between checks of
+	// its context.
+	snapshotCancelCheckInterval = 1024
+
+	// defaultMaxSnapshotDataSize is the default limit on the compressed data of a
+	// snapshot, and on the data it decompresses to (8 GiB).
+	defaultMaxSnapshotDataSize int64 = 8 << 30
 )
 
 // DiskSnapshot implements the SnapshotStore interface using disk-based storage. It also
@@ -87,6 +105,10 @@ type DiskSnapshot[K comparable, V any] struct {
 	// config holds the WAL domain configuration settings.
 	config wal_domain.Config
 
+	// maxDataSize is the largest compressed data a snapshot may hold, and the most data
+	// it may decompress to.
+	maxDataSize int64
+
 	// mu guards concurrent access to the snapshot fields.
 	mu sync.Mutex
 }
@@ -98,6 +120,80 @@ var (
 // SnapshotOption configures a DiskSnapshot instance.
 type SnapshotOption[K comparable, V any] func(*DiskSnapshot[K, V])
 
+// crcWriter writes through to a file, keeping the CRC and length of everything written.
+type crcWriter struct {
+	// file receives the bytes.
+	file io.Writer
+
+	// written is the number of bytes written so far.
+	written int
+
+	// crc is the CRC32 of the bytes written so far.
+	crc uint32
+}
+
+// Write writes p to the file and folds it into the CRC.
+//
+// Takes p ([]byte) which holds the bytes to write.
+//
+// Returns int which is the number of bytes written.
+// Returns error when the file write fails.
+func (w *crcWriter) Write(p []byte) (int, error) {
+	n, err := w.file.Write(p)
+	w.crc = crc32.Update(w.crc, crcTable, p[:n])
+	w.written += n
+	return n, err
+}
+
+// limitedDataReader reads decompressed snapshot data, failing with
+// wal_domain.ErrSnapshotTooLarge once more than its limit has been read.
+type limitedDataReader struct {
+	// reader supplies the decompressed data.
+	reader io.Reader
+
+	// remaining is how many more bytes may be read.
+	remaining int64
+
+	// limit is the total number of bytes that may be read.
+	limit int64
+}
+
+// Read reads decompressed data, up to the limit.
+//
+// Takes p ([]byte) which receives the data.
+//
+// Returns int which is the number of bytes read.
+// Returns error when reading fails, or wraps wal_domain.ErrSnapshotTooLarge when the data
+// goes past the limit or needs more memory to decompress than the limit allows.
+func (r *limitedDataReader) Read(p []byte) (int, error) {
+	if r.remaining <= 0 {
+		var probe [1]byte
+		n, err := r.reader.Read(probe[:])
+		if n > 0 {
+			return 0, fmt.Errorf("%w: decompressed data is larger than %d bytes", wal_domain.ErrSnapshotTooLarge, r.limit)
+		}
+		return 0, r.translate(err)
+	}
+	if int64(len(p)) > r.remaining {
+		p = p[:r.remaining]
+	}
+	n, err := r.reader.Read(p)
+	r.remaining -= int64(n)
+	return n, r.translate(err)
+}
+
+// translate marks the decoder's memory limit errors as wal_domain.ErrSnapshotTooLarge.
+//
+// Takes err (error) which is the error from the decoder, or nil.
+//
+// Returns error which is err, wrapped when it reports a memory limit.
+func (r *limitedDataReader) translate(err error) error {
+	if errors.Is(err, zstd.ErrDecoderSizeExceeded) || errors.Is(err, zstd.ErrWindowSizeExceeded) {
+		return fmt.Errorf("%w: decompressing needs more than %d bytes: %w", wal_domain.ErrSnapshotTooLarge, r.limit, err)
+	}
+	return err
+}
+
 // initialiseCompression creates the zstd encoder and decoder, cleaning up on partial
 // failure.
 //
@@ -108,7 +204,7 @@ func (s *DiskSnapshot[K, V]) initialiseCompression(ctx context.Context, sandbox 
 	appCtx, l := logger_domain.From(context.WithoutCancel(ctx), log)
 	level := zstd.EncoderLevelFromZstd(s.config.CompressionLevel)
 
-	encoder, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(level))
+	encoder, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(level), zstd.WithEncoderConcurrency(1))
 	if err != nil {
 		if closeErr := sandbox.Close(); closeErr != nil {
 			l.Warn(appCtx, "closing sandbox after zstd encoder creation failure", logger_domain.Error(closeErr))
@@ -117,7 +213,9 @@ func (s *DiskSnapshot[K, V]) initialiseCompression(ctx context.Context, sandbox 
 	}
 	s.encoder = encoder
 
-	decoder, err := zstd.NewReader(nil)
+	decoder, err := zstd.NewReader(nil,
+		zstd.WithDecoderConcurrency(1),
+		zstd.WithDecoderMaxMemory(safeconv.Int64ToUint64(s.maxDataSize)))
 	if err != nil {
 		if closeErr := encoder.Close(); closeErr != nil {
 			l.Warn(appCtx, "closing zstd encoder after decoder creation failure", logger_domain.Error(closeErr))
@@ -134,10 +232,16 @@ func (s *DiskSnapshot[K, V]) initialiseCompression(ctx context.Context, sandbox 
 
 // Save persists a complete snapshot of all entries.
 //
+// Entries stream to disk as they are encoded, through the zstd encoder when compression
+// is on, so saving holds no copy of the whole snapshot in memory. The context is checked
+// every snapshotCancelCheckInterval entries; a cancelled save removes its temp file and
+// leaves any earlier snapshot in place.
+//
 // Takes entries ([]wal_domain.Entry[K, V]) which contains all entries to include in the
 // snapshot.
 //
-// Returns error when encoding, compression, or writing to disk fails.
+// Returns error when encoding, compression, or writing to disk fails, when an entry is
+// larger than a snapshot may hold, or when the context is cancelled.
 //
 // Safe for concurrent use. Holds a mutex lock for the entire operation.
 func (s *DiskSnapshot[K, V]) Save(ctx context.Context, entries []wal_domain.Entry[K, V]) error {
@@ -145,72 +249,87 @@ func (s *DiskSnapshot[K, V]) Save(ctx context.Context, entries []wal_domain.Entr
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	entriesData, err := s.encodeEntries(entries)
-	if err != nil {
-		return fmt.Errorf("encoding snapshot entries: %w", err)
+	writeData := s.streamEntries
+	var flags uint8
+	if s.config.EnableCompression && s.encoder != nil {
+		writeData = s.writeCompressedEntries
+		flags = flagCompressed
 	}
 
-	finalData, flags := s.compressData(entriesData)
-
-	header := s.buildSnapshotHeader(len(entries), finalData, flags)
-
-	if err := s.writeSnapshotFile(ctx, header, finalData); err != nil {
+	dataLen, err := s.writeSnapshotFile(ctx, len(entries), flags, func(w *bufio.Writer) error {
+		return writeData(ctx, w, entries)
+	})
+	if err != nil {
 		return fmt.Errorf("writing snapshot file: %w", err)
 	}
 
-	s.recordSaveMetrics(ctx, startTime, len(entries), len(finalData), flags)
+	s.recordSaveMetrics(ctx, startTime, len(entries), dataLen, flags)
 
 	return nil
 }
 
-// encodeEntries encodes all entries to a byte buffer.
+// streamEntries encodes each entry with its length prefix and CRC straight into the
+// write buffer.
 //
+// Takes w (*bufio.Writer) which receives the encoded entries.
 // Takes entries ([]Entry) which contains the entries to encode.
 //
-// Returns []byte which contains the encoded entries with length prefixes.
-// Returns error when encoding any entry fails.
-func (s *DiskSnapshot[K, V]) encodeEntries(entries []wal_domain.Entry[K, V]) ([]byte, error) {
-	var buffer bytes.Buffer
-	var lenBuf [lengthSize]byte
-
+// Returns error when encoding or writing any entry fails, or when the context is
+// cancelled.
+func (s *DiskSnapshot[K, V]) streamEntries(ctx context.Context, w *bufio.Writer, entries []wal_domain.Entry[K, V]) error {
 	for i, entry := range entries {
-		result, err := s.codec.EncodeWithCRC(entry)
-		if err != nil {
-			return nil, fmt.Errorf("encoding entry %d: %w", i, err)
+		if i%snapshotCancelCheckInterval == 0 && ctx.Err() != nil {
+			return fmt.Errorf("saving snapshot stopped after %d of %d entries: %w", i, len(entries), cancellationError(ctx))
 		}
-
-		binary.BigEndian.PutUint32(lenBuf[:], safeconv.IntToUint32(len(result.Data)))
-		_, _ = buffer.Write(lenBuf[:])
-		_, _ = buffer.Write(result.Data)
-		result.Release()
+		if w.Available() < snapshotEntryHeadroom {
+			if err := w.Flush(); err != nil {
+				return fmt.Errorf(errFormatWritingData, err)
+			}
+		}
+		encoded, err := s.codec.AppendWithLengthAndCRC(w.AvailableBuffer(), entry)
+		if err != nil {
+			return fmt.Errorf("encoding entry %d: %w", i, err)
+		}
+		if _, err := w.Write(encoded); err != nil {
+			return fmt.Errorf(errFormatWritingData, err)
+		}
 	}
-
-	return buffer.Bytes(), nil
+	return nil
 }
 
-// compressData optionally compresses the data and returns the flags.
+// writeCompressedEntries streams the entries through the zstd encoder as one frame.
 //
-// Takes data ([]byte) which is the raw data to compress.
+// Takes w (*bufio.Writer) which receives the compressed data.
+// Takes entries ([]Entry) which contains the entries to encode.
 //
-// Returns []byte which is the compressed data, or the original if compression is
-// disabled.
-// Returns uint8 which is the compression flag indicating the data state.
-func (s *DiskSnapshot[K, V]) compressData(data []byte) ([]byte, uint8) {
-	if s.config.EnableCompression && s.encoder != nil {
-		return s.encoder.EncodeAll(data, nil), flagCompressed
+// Returns error when encoding, compressing or writing fails, or when the context is
+// cancelled.
+func (s *DiskSnapshot[K, V]) writeCompressedEntries(ctx context.Context, w *bufio.Writer, entries []wal_domain.Entry[K, V]) error {
+	s.encoder.Reset(w)
+	defer s.encoder.Reset(nil)
+
+	uncompressed := bufio.NewWriterSize(s.encoder, snapshotIOBufferSize)
+	if err := s.streamEntries(ctx, uncompressed, entries); err != nil {
+		return err
 	}
-	return data, 0
+	if err := uncompressed.Flush(); err != nil {
+		return fmt.Errorf("compressing snapshot data: %w", err)
+	}
+	if err := s.encoder.Close(); err != nil {
+		return fmt.Errorf("compressing snapshot data: %w", err)
+	}
+	return nil
 }
 
 // buildSnapshotHeader creates the snapshot header with CRCs.
 //
 // Takes entryCount (int) which specifies the number of entries in the snapshot.
-// Takes data ([]byte) which contains the snapshot data to compute CRC for.
+// Takes dataCRC (uint32) which is the CRC of the snapshot data.
 // Takes flags (uint8) which provides header flags for the snapshot.
 //
 // Returns []byte which contains the complete header with magic, version, flags, entry
 // count, timestamp, and CRC checksums.
-func (s *DiskSnapshot[K, V]) buildSnapshotHeader(entryCount int, data []byte, flags uint8) []byte {
+func (s *DiskSnapshot[K, V]) buildSnapshotHeader(entryCount int, dataCRC uint32, flags uint8) []byte {
 	header := make([]byte, snapshotHeaderSize)
 	offset := 0
 
@@ -231,7 +350,7 @@ func (s *DiskSnapshot[K, V]) buildSnapshotHeader(entryCount int, data []byte, fl
 	binary.BigEndian.PutUint64(header[offset:], safeconv.Int64ToUint64(s.clock.Now().UnixNano()))
 	offset += uint64Size
 
-	binary.BigEndian.PutUint32(header[offset:], crc32.Checksum(data, crcTable))
+	binary.BigEndian.PutUint32(header[offset:], dataCRC)
 	offset += uint32Size
 
 	binary.BigEndian.PutUint32(header[offset:], crc32.Checksum(header[:offset], crcTable))
@@ -239,23 +358,29 @@ func (s *DiskSnapshot[K, V]) buildSnapshotHeader(entryCount int, data []byte, fl
 	return header
 }
 
-// writeSnapshotFile writes header and data to a temp file, then atomically renames it to
-// the final snapshot file.
+// writeSnapshotFile writes a snapshot to a temp file, then atomically renames it to the
+// final snapshot file.
 //
-// Takes header ([]byte) which contains the snapshot metadata.
-// Takes data ([]byte) which contains the serialised snapshot content.
+// The data streams through a buffer after room for the header, whose data CRC is only
+// known at the end, so the header is written last.
 //
+// Takes entryCount (int) which is the number of entries the data holds.
+// Takes flags (uint8) which provides header flags for the snapshot.
+// Takes writeData (func(*bufio.Writer) error) which writes the snapshot data.
+//
+// Returns int which is the length of the data written after the header.
 // Returns error when the temp file cannot be created, written, or renamed.
-func (s *DiskSnapshot[K, V]) writeSnapshotFile(ctx context.Context, header, data []byte) error {
+func (s *DiskSnapshot[K, V]) writeSnapshotFile(ctx context.Context, entryCount int, flags uint8, writeData func(*bufio.Writer) error) (int, error) {
 	tempName := s.config.SnapshotFileName + ".tmp"
 
 	file, err := s.sandbox.OpenFile(tempName, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, filePermissions)
 	if err != nil {
-		return fmt.Errorf("creating temp snapshot file: %w", err)
+		return 0, fmt.Errorf("creating temp snapshot file: %w", err)
 	}
 
-	if err := s.writeAndSync(ctx, file, tempName, header, data); err != nil {
-		return fmt.Errorf("writing and syncing snapshot: %w", err)
+	dataLen, err := s.writeAndSync(ctx, file, tempName, entryCount, flags, writeData)
+	if err != nil {
+		return 0, fmt.Errorf("writing and syncing snapshot: %w", err)
 	}
 
 	if err := s.sandbox.Rename(tempName, s.config.SnapshotFileName); err != nil {
@@ -263,12 +388,12 @@ func (s *DiskSnapshot[K, V]) writeSnapshotFile(ctx context.Context, header, data
 			_, l := logger_domain.From(ctx, log)
 			l.Warn(ctx, "removing temp snapshot after rename failure", logger_domain.Error(rmErr))
 		}
-		return fmt.Errorf("renaming snapshot file: %w", err)
+		return 0, fmt.Errorf("renaming snapshot file: %w", err)
 	}
 
 	s.syncSnapshotDirectory(ctx)
 
-	return nil
+	return dataLen, nil
 }
 
 // syncSnapshotDirectory fsyncs the sandbox root so the rename of the snapshot file is
@@ -295,15 +420,24 @@ func (s *DiskSnapshot[K, V]) syncSnapshotDirectory(ctx context.Context) {
 	}
 }
 
-// writeAndSync writes header and data to the file, syncs, and closes it.
+// writeAndSync writes the data and then the header to the file, syncs, and closes it.
 //
 // Takes file (safedisk.FileHandle) which is the open file to write to.
 // Takes tempName (string) which is the temporary file path for cleanup on error.
-// Takes header ([]byte) which contains the snapshot header bytes.
-// Takes data ([]byte) which contains the snapshot data bytes.
+// Takes entryCount (int) which is the number of entries the data holds.
+// Takes flags (uint8) which provides header flags for the snapshot.
+// Takes writeData (func(*bufio.Writer) error) which writes the snapshot data.
 //
+// Returns int which is the length of the data written after the header.
 // Returns error when writing, syncing, or closing the file fails.
-func (s *DiskSnapshot[K, V]) writeAndSync(ctx context.Context, file safedisk.FileHandle, tempName string, header, data []byte) error {
+func (s *DiskSnapshot[K, V]) writeAndSync(
+	ctx context.Context,
+	file safedisk.FileHandle,
+	tempName string,
+	entryCount int,
+	flags uint8,
+	writeData func(*bufio.Writer) error,
+) (int, error) {
 	_, l := logger_domain.From(ctx, log)
 	cleanup := func() {
 		if closeErr := file.Close(); closeErr != nil {
@@ -314,29 +448,41 @@ func (s *DiskSnapshot[K, V]) writeAndSync(ctx context.Context, file safedisk.Fil
 		}
 	}
 
-	if _, err := file.Write(header); err != nil {
+	var placeholder [snapshotHeaderSize]byte
+	if _, err := file.Write(placeholder[:]); err != nil {
 		cleanup()
-		return fmt.Errorf("writing snapshot header: %w", err)
+		return 0, fmt.Errorf("writing snapshot header: %w", err)
 	}
 
-	if _, err := file.Write(data); err != nil {
+	sink := &crcWriter{file: file, written: 0, crc: 0}
+	buffered := bufio.NewWriterSize(sink, snapshotIOBufferSize)
+	if err := writeData(buffered); err != nil {
 		cleanup()
-		return fmt.Errorf("writing snapshot data: %w", err)
+		return 0, err
+	}
+	if err := buffered.Flush(); err != nil {
+		cleanup()
+		return 0, fmt.Errorf(errFormatWritingData, err)
+	}
+
+	if _, err := file.WriteAt(s.buildSnapshotHeader(entryCount, sink.crc, flags), 0); err != nil {
+		cleanup()
+		return 0, fmt.Errorf("writing snapshot header: %w", err)
 	}
 
 	if err := file.Sync(); err != nil {
 		cleanup()
-		return fmt.Errorf("syncing snapshot file: %w", err)
+		return 0, fmt.Errorf("syncing snapshot file: %w", err)
 	}
 
 	if err := file.Close(); err != nil {
 		if rmErr := s.sandbox.Remove(tempName); rmErr != nil {
 			l.Warn(ctx, "removing temp snapshot after close failure", logger_domain.Error(rmErr))
 		}
-		return fmt.Errorf("closing snapshot file: %w", err)
+		return 0, fmt.Errorf("closing snapshot file: %w", err)
 	}
 
-	return nil
+	return sink.written, nil
 }
 
 // recordSaveMetrics records metrics and logs after a successful save.
@@ -366,9 +512,11 @@ func (s *DiskSnapshot[K, V]) recordSaveMetrics(ctx context.Context, startTime ti
 // Safe for concurrent use. Access is serialised by an internal mutex held for the
 // duration of iteration.
 //
-// NOTE: Compressed snapshots must still decompress fully before streaming entries, due to
-// zstd's block-based decompression. Uncompressed snapshots stream directly from the
-// in-memory data after CRC validation.
+// The data CRC is checked in a streaming pass over the file before any entry is yielded;
+// the entries then stream from disk in a second pass, decompressed as they are read when
+// the snapshot is compressed, so only one entry is held at a time. A stream that ends
+// before the header's entry count yields wal_domain.ErrCorrupted, and compressed data
+// past the size limit yields wal_domain.ErrSnapshotTooLarge.
 //
 // IMPORTANT: The iterator holds the snapshot lock during iteration. Callers should
 // consume all entries promptly or break out of the loop to release.
@@ -379,11 +527,12 @@ func (s *DiskSnapshot[K, V]) Load(ctx context.Context) iter.Seq2[wal_domain.Entr
 		s.mu.Lock()
 		defer s.mu.Unlock()
 
-		header, data, err := s.readSnapshotFile()
+		file, header, err := s.openSnapshotFile()
 		if err != nil {
 			yield(zero, err)
 			return
 		}
+		defer func() { _ = file.Close() }()
 
 		entryCount, flags, err := s.parseHeader(header)
 		if err != nil {
@@ -391,38 +540,37 @@ func (s *DiskSnapshot[K, V]) Load(ctx context.Context) iter.Seq2[wal_domain.Entr
 			return
 		}
 
-		if err := s.validateDataCRC(header, data); err != nil {
-			yield(zero, err)
-			return
+		reader, err := s.openSnapshotData(file, header, flags)
+		if flags&flagCompressed != 0 {
+			defer s.releaseDecoder(ctx)
 		}
-
-		data, err = s.decompressData(data, flags)
 		if err != nil {
 			yield(zero, err)
 			return
 		}
 
-		actualCount := s.yieldEntries(ctx, data, entryCount, yield)
+		actualCount := s.yieldEntries(ctx, reader, entryCount, yield)
 
 		s.recordLoadMetrics(ctx, startTime, actualCount, flags)
 	}
 }
 
-// yieldEntries streams entries from the data buffer to the yield function.
+// yieldEntries streams entries from the data reader to the yield function.
 //
-// Takes data ([]byte) which contains the serialised snapshot entries.
+// Takes reader (io.Reader) which supplies the serialised snapshot entries.
 // Takes entryCount (uint64) which specifies the maximum entries to read.
 // Takes yield (func(...)) which receives each entry or error and returns false to stop
 // iteration.
 //
 // Returns int which is the number of entries successfully yielded.
+//
+// A stream that ends before entryCount entries yields wal_domain.ErrCorrupted.
 func (s *DiskSnapshot[K, V]) yieldEntries(
 	ctx context.Context,
-	data []byte,
+	reader io.Reader,
 	entryCount uint64,
 	yield func(wal_domain.Entry[K, V], error) bool,
 ) int {
-	reader := bytes.NewReader(data)
 	var count int
 	var zero wal_domain.Entry[K, V]
 
@@ -438,6 +586,7 @@ func (s *DiskSnapshot[K, V]) yieldEntries(
 			return count
 		}
 		if done {
+			yield(zero, fmt.Errorf("%w: snapshot ended after %d of %d entries", wal_domain.ErrCorrupted, count, entryCount))
 			return count
 		}
 
@@ -452,17 +601,23 @@ func (s *DiskSnapshot[K, V]) yieldEntries(
 
 // readSnapshotEntry reads a single entry from the reader.
 //
-// Takes reader (*bytes.Reader) which provides the input data stream.
+// Each entry gets its own buffer because fast codecs may return values that reference
+// it.
+//
+// Takes reader (io.Reader) which provides the input data stream.
 //
 // Returns wal_domain.Entry[K, V] which is the decoded entry.
 // Returns bool which is true when EOF has been reached.
 // Returns error when reading or decoding fails.
-func (s *DiskSnapshot[K, V]) readSnapshotEntry(reader *bytes.Reader) (wal_domain.Entry[K, V], bool, error) {
+func (s *DiskSnapshot[K, V]) readSnapshotEntry(reader io.Reader) (wal_domain.Entry[K, V], bool, error) {
 	var lenBuf [lengthSize]byte
 
 	if _, err := io.ReadFull(reader, lenBuf[:]); err != nil {
 		if errors.Is(err, io.EOF) {
 			return wal_domain.Entry[K, V]{}, true, nil
+		}
+		if errors.Is(err, io.ErrUnexpectedEOF) {
+			return wal_domain.Entry[K, V]{}, false, fmt.Errorf("%w: entry length is cut short: %w", wal_domain.ErrCorrupted, err)
 		}
 		return wal_domain.Entry[K, V]{}, false, fmt.Errorf("reading entry length: %w", err)
 	}
@@ -474,6 +629,9 @@ func (s *DiskSnapshot[K, V]) readSnapshotEntry(reader *bytes.Reader) (wal_domain
 
 	entryData := make([]byte, length)
 	if _, err := io.ReadFull(reader, entryData); err != nil {
+		if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
+			return wal_domain.Entry[K, V]{}, false, fmt.Errorf("%w: entry of %d bytes is cut short: %w", wal_domain.ErrCorrupted, length, err)
+		}
 		return wal_domain.Entry[K, V]{}, false, fmt.Errorf("reading entry data: %w", err)
 	}
 
@@ -485,73 +643,120 @@ func (s *DiskSnapshot[K, V]) readSnapshotEntry(reader *bytes.Reader) (wal_domain
 	return result.Entry, false, nil
 }
 
-// readSnapshotFile opens and reads the snapshot file header and data.
+// openSnapshotFile opens the snapshot file and reads its header.
 //
+// Returns file (safedisk.FileHandle) which is positioned at the start of the data; the
+// caller closes it.
 // Returns header ([]byte) which contains the snapshot header bytes.
-// Returns data ([]byte) which contains the snapshot data bytes.
-// Returns err (error) when the file cannot be opened or read.
-func (s *DiskSnapshot[K, V]) readSnapshotFile() (header, data []byte, err error) {
-	file, err := s.sandbox.Open(s.config.SnapshotFileName)
+// Returns err (error) when the file cannot be opened or its header read.
+func (s *DiskSnapshot[K, V]) openSnapshotFile() (file safedisk.FileHandle, header []byte, err error) {
+	file, err = s.sandbox.Open(s.config.SnapshotFileName)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil, wal_domain.ErrSnapshotNotFound
 		}
 		return nil, nil, fmt.Errorf("opening snapshot file: %w", err)
 	}
-	defer func() { _ = file.Close() }()
 
 	header = make([]byte, snapshotHeaderSize)
 	if _, err := io.ReadFull(file, header); err != nil {
+		_ = file.Close()
 		return nil, nil, fmt.Errorf("reading snapshot header: %w", err)
 	}
 
-	data, err = io.ReadAll(file)
-	if err != nil {
-		return nil, nil, fmt.Errorf("reading snapshot data: %w", err)
-	}
-
-	return header, data, nil
+	return file, header, nil
 }
 
-// validateDataCRC checks the data CRC against the stored value in the header.
+// openSnapshotData validates the data CRC and returns a reader over the entries.
 //
+// Takes file (safedisk.FileHandle) which is positioned at the start of the data.
 // Takes header ([]byte) which contains the stored CRC value.
-// Takes data ([]byte) which is the data to compute the CRC for.
-//
-// Returns error when the computed CRC does not match the stored CRC.
-func (*DiskSnapshot[K, V]) validateDataCRC(header, data []byte) error {
-	dataCRC := binary.BigEndian.Uint32(header[headerOffsetDataCRC : headerOffsetDataCRC+uint32Size])
-	computedCRC := crc32.Checksum(data, crcTable)
-	if dataCRC != computedCRC {
-		return fmt.Errorf("%w: data CRC mismatch (stored=%08x, computed=%08x)",
-			wal_domain.ErrCorrupted, dataCRC, computedCRC)
-	}
-	return nil
-}
-
-// decompressData decompresses the data if the compressed flag is set.
-//
-// Takes data ([]byte) which is the raw data to decompress.
 // Takes flags (uint8) which contains compression status bits.
 //
-// Returns []byte which is the decompressed data, or the original data if not compressed.
-// Returns error when compression is disabled but data is compressed, or when
-// decompression fails.
-func (s *DiskSnapshot[K, V]) decompressData(data []byte, flags uint8) ([]byte, error) {
-	if flags&flagCompressed == 0 {
-		return data, nil
+// Returns io.Reader which yields the uncompressed entry data.
+// Returns error when the data cannot be read, its CRC does not match, or it cannot be
+// decompressed.
+//
+// Compressed data is decompressed as it is read; the caller must call releaseDecoder
+// when done.
+func (s *DiskSnapshot[K, V]) openSnapshotData(file safedisk.FileHandle, header []byte, flags uint8) (io.Reader, error) {
+	buffered := bufio.NewReaderSize(file, snapshotIOBufferSize)
+	dataLen, err := s.validateDataCRC(header, buffered)
+	if err != nil {
+		return nil, err
 	}
 
+	if _, err := file.Seek(snapshotHeaderSize, io.SeekStart); err != nil {
+		return nil, fmt.Errorf("rewinding snapshot data: %w", err)
+	}
+	buffered.Reset(file)
+
+	if flags&flagCompressed == 0 {
+		return buffered, nil
+	}
+	return s.openCompressedData(buffered, dataLen)
+}
+
+// validateDataCRC streams the data and checks its CRC against the stored value in the
+// header.
+//
+// Load reads the data once here and again to decode it, so no entry is yielded from a
+// snapshot that fails its check. This doubles the start-up reads of a large snapshot,
+// which costs less than holding every decoded entry in memory until the check is done.
+//
+// Takes header ([]byte) which contains the stored CRC value.
+// Takes data (io.Reader) which supplies the data to compute the CRC for.
+//
+// Returns int64 which is the length of the data.
+// Returns error when the data cannot be read or the computed CRC does not match the
+// stored CRC.
+func (*DiskSnapshot[K, V]) validateDataCRC(header []byte, data io.Reader) (int64, error) {
+	hash := crc32.New(crcTable)
+	dataLen, err := io.Copy(hash, data)
+	if err != nil {
+		return 0, fmt.Errorf("reading snapshot data: %w", err)
+	}
+	dataCRC := binary.BigEndian.Uint32(header[headerOffsetDataCRC : headerOffsetDataCRC+uint32Size])
+	computedCRC := hash.Sum32()
+	if dataCRC != computedCRC {
+		return 0, fmt.Errorf("%w: data CRC mismatch (stored=%08x, computed=%08x)",
+			wal_domain.ErrCorrupted, dataCRC, computedCRC)
+	}
+	return dataLen, nil
+}
+
+// openCompressedData checks the compressed data's size and returns a reader that
+// decompresses it as it is read.
+//
+// Takes data (io.Reader) which supplies the compressed data.
+// Takes dataLen (int64) which is the length of the compressed data.
+//
+// Returns io.Reader which yields the decompressed data, failing with
+// wal_domain.ErrSnapshotTooLarge past maxDataSize.
+// Returns error when compression is disabled, the compressed data is larger than
+// maxDataSize, or the decoder cannot start.
+func (s *DiskSnapshot[K, V]) openCompressedData(data io.Reader, dataLen int64) (io.Reader, error) {
 	if s.decoder == nil {
 		return nil, errors.New("snapshot is compressed but compression is disabled")
 	}
-
-	decompressed, err := s.decoder.DecodeAll(data, nil)
-	if err != nil {
+	if dataLen > s.maxDataSize {
+		return nil, fmt.Errorf("%w: compressed data is %d bytes, limit %d", wal_domain.ErrSnapshotTooLarge, dataLen, s.maxDataSize)
+	}
+	if err := s.decoder.Reset(data); err != nil {
 		return nil, fmt.Errorf("decompressing snapshot data: %w", err)
 	}
+	return &limitedDataReader{reader: s.decoder, remaining: s.maxDataSize, limit: s.maxDataSize}, nil
+}
 
-	return decompressed, nil
+// releaseDecoder detaches the zstd decoder from the snapshot file after a load.
+func (s *DiskSnapshot[K, V]) releaseDecoder(ctx context.Context) {
+	if s.decoder == nil {
+		return
+	}
+	if err := s.decoder.Reset(nil); err != nil {
+		_, l := logger_domain.From(ctx, log)
+		l.Warn(ctx, "releasing zstd decoder after snapshot load", logger_domain.Error(err))
+	}
 }
 
 // recordLoadMetrics records metrics and logs after a successful load.
@@ -691,6 +896,21 @@ func WithSnapshotClock[K comparable, V any](clk clock.Clock) SnapshotOption[K, V
 	}
 }
 
+// withMaxSnapshotDataSize sets the largest compressed data a snapshot may hold, and the
+// most data it may decompress to. Loading a larger snapshot fails with
+// wal_domain.ErrSnapshotTooLarge. Values below one keep the default of 8 GiB.
+//
+// Takes limit (int64) which is the limit in bytes.
+//
+// Returns SnapshotOption[K, V] which configures the snapshot store.
+func withMaxSnapshotDataSize[K comparable, V any](limit int64) SnapshotOption[K, V] {
+	return func(s *DiskSnapshot[K, V]) {
+		if limit > 0 {
+			s.maxDataSize = limit
+		}
+	}
+}
+
 // NewDiskSnapshot creates a new disk-based snapshot store.
 //
 // ctx is kept for logging in the initialisation and cleanup paths.
@@ -728,10 +948,11 @@ func NewDiskSnapshot[K comparable, V any](
 		config:  config,
 		sandbox: sandbox,
 
-		clock:   clock.RealClock(),
-		encoder: nil,
-		decoder: nil,
-		mu:      sync.Mutex{},
+		clock:       clock.RealClock(),
+		encoder:     nil,
+		decoder:     nil,
+		maxDataSize: defaultMaxSnapshotDataSize,
+		mu:          sync.Mutex{},
 	}
 
 	for _, opt := range opts {

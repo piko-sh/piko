@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path/filepath"
 	"strings"
 
@@ -33,13 +34,11 @@ import (
 )
 
 var (
-	// EmbeddedFrontendTemplates contains the embedded frontend JavaScript and CSS assets.
+	// EmbeddedFrontendTemplates contains the built frontend assets.
 	//
-	//go:embed built/*
+	// Source maps are embedded only in their gzip form and expanded on first identity access.
+	//go:embed built/*.js built/*.br built/*.gz built/*.etag built/*.sri
 	EmbeddedFrontendTemplates embed.FS
-
-	// assetStore holds the in-memory cache of embedded frontend assets keyed by path.
-	assetStore map[string]*EmbeddedAsset
 )
 
 // EmbeddedAsset represents a cached frontend asset with its metadata.
@@ -68,13 +67,13 @@ type EmbeddedAsset struct {
 // loading all assets with their ETags and MIME types.
 //
 // Returns error when the embedded filesystem cannot be walked.
-func InitAssetStore(ctx context.Context) error {
-	ctx, span, l := log.Span(ctx, "InitEmbeddedAssetCache",
+func (assets *FrameworkAssets) InitAssetStore(ctx context.Context) error {
+	ctx, span, l := logger().Span(ctx, "InitEmbeddedAssetCache",
 		logger_domain.String(logger_domain.FieldStrComponent, "EmbeddedAssetCache"),
 	)
 	defer span.End()
 
-	assetCacheInitCount.Add(ctx, 1)
+	metrics().assetCacheInitCount.Add(ctx, 1)
 	l.Internal(ctx, "Initialising embedded asset cache via init()...")
 
 	store := make(map[string]*EmbeddedAsset)
@@ -84,7 +83,7 @@ func InitAssetStore(ctx context.Context) error {
 			if err != nil {
 				return fmt.Errorf("walking embedded asset path %q: %w", assetPath, err)
 			}
-			if d.IsDir() || strings.HasSuffix(assetPath, ".etag") || strings.HasSuffix(assetPath, ".sri") {
+			if d.IsDir() || strings.HasSuffix(assetPath, ".etag") || strings.HasSuffix(assetPath, ".sri") || strings.HasSuffix(assetPath, ".map.gz") {
 				return nil
 			}
 
@@ -98,14 +97,14 @@ func InitAssetStore(ctx context.Context) error {
 	})
 
 	if err != nil {
-		assetCacheInitErrorCount.Add(ctx, 1)
+		metrics().assetCacheInitErrorCount.Add(ctx, 1)
 		l.ReportError(ctx, span, err, "Failed to walk embedded filesystem to build asset cache")
 		return fmt.Errorf("walking embedded filesystem to build asset cache: %w", err)
 	}
 
-	assetStore = store
+	previousSize := assets.replaceEmbeddedAssets(store)
 
-	populateSRIHashes(ctx, store)
+	assets.populateSRIHashes(ctx, store)
 
 	if versionErr := runtimeVersionError(); versionErr != nil {
 		l.Warn(ctx, "Cannot compute the framework runtime version, so pages will use unversioned bundle URLs",
@@ -113,12 +112,37 @@ func InitAssetStore(ctx context.Context) error {
 		)
 	}
 
-	assetCacheSize.Add(ctx, int64(len(assetStore)))
+	metrics().assetCacheSize.Add(ctx, int64(len(store)-previousSize))
 	l.Internal(ctx, "Embedded asset cache initialised successfully",
-		logger_domain.Int("itemCount", len(assetStore)),
+		logger_domain.Int("itemCount", len(store)),
 	)
 
 	return nil
+}
+
+// replaceEmbeddedAssets swaps in a freshly loaded set of embedded assets. Assets that
+// are not embedded, such as modules added by RegisterCustomModule, are carried over so a
+// second InitAssetStore call does not drop them.
+//
+// Takes store (map[string]*EmbeddedAsset) which holds the embedded assets; the carried
+// over assets are added to it.
+//
+// Returns int which is the number of assets in the store before the swap.
+func (assets *FrameworkAssets) replaceEmbeddedAssets(store map[string]*EmbeddedAsset) int {
+	assets.assetStoreWriteMu.Lock()
+	defer assets.assetStoreWriteMu.Unlock()
+
+	previousSize := 0
+	if current := assets.assetStore.Load(); current != nil {
+		previousSize = len(*current)
+		for assetPath, asset := range *current {
+			if _, embedded := store[assetPath]; !embedded {
+				store[assetPath] = asset
+			}
+		}
+	}
+	assets.assetStore.Store(&store)
+	return previousSize
 }
 
 // populateSRIHashes computes and stores SRI hashes for uncompressed, non-source-map
@@ -126,10 +150,10 @@ func InitAssetStore(ctx context.Context) error {
 //
 // Takes store (map[string]*EmbeddedAsset) which provides the assets to compute hashes
 // for.
-func populateSRIHashes(ctx context.Context, store map[string]*EmbeddedAsset) {
+func (assets *FrameworkAssets) populateSRIHashes(ctx context.Context, store map[string]*EmbeddedAsset) {
 	for assetPath, asset := range store {
 		if asset.Encoding == "" && !strings.HasSuffix(assetPath, ".map") {
-			SetSRIHash(assetPath, loadAssetSRI(ctx, assetPath, asset.Content))
+			assets.SetSRIHash(assetPath, loadAssetSRI(ctx, assetPath, asset.Content))
 		}
 	}
 }
@@ -140,20 +164,50 @@ func populateSRIHashes(ctx context.Context, store map[string]*EmbeddedAsset) {
 //
 // Returns *EmbeddedAsset which is the cached asset, or nil if not found.
 // Returns bool which is true if the asset exists, false otherwise.
-func GetAsset(ctx context.Context, assetPath string) (*EmbeddedAsset, bool) {
-	ctx, span, l := log.Span(ctx, "GetAsset",
+func (assets *FrameworkAssets) GetAsset(ctx context.Context, assetPath string) (*EmbeddedAsset, bool) {
+	ctx, span, l := logger().Span(ctx, "GetAsset",
 		logger_domain.String(logger_domain.FieldStrPath, assetPath),
 	)
 	defer span.End()
 
-	assetCacheReadCount.Add(ctx, 1)
+	metrics().assetCacheReadCount.Add(ctx, 1)
 
-	asset, found := assetStore[assetPath]
+	asset, found := assets.lookupAsset(assetPath)
+	if !found && strings.HasSuffix(assetPath, ".map") && assets.assetStore.Load() != nil {
+		asset, found = assets.expandSourceMap(ctx, assetPath)
+	}
 	if !found {
-		assetCacheMissCount.Add(ctx, 1)
+		metrics().assetCacheMissCount.Add(ctx, 1)
 		l.Trace(ctx, "Asset cache miss", logger_domain.String(logger_domain.FieldStrPath, assetPath))
 	}
 
+	return asset, found
+}
+
+// hasAsset reports whether the asset store holds an asset at the given path, without the
+// tracing and metrics of GetAsset.
+//
+// Takes assetPath (string) which is the path to look up in the cache.
+//
+// Returns bool which is true if the asset exists.
+func (assets *FrameworkAssets) hasAsset(assetPath string) bool {
+	_, found := assets.lookupAsset(assetPath)
+	return found
+}
+
+// lookupAsset reads an asset from the current asset store.
+//
+// Takes assetPath (string) which is the path to look up.
+//
+// Returns *EmbeddedAsset which is the cached asset, or nil if not found.
+// Returns bool which is false when the store is not initialised or holds no asset at the
+// path.
+func (assets *FrameworkAssets) lookupAsset(assetPath string) (*EmbeddedAsset, bool) {
+	store := assets.assetStore.Load()
+	if store == nil {
+		return nil, false
+	}
+	asset, found := (*store)[assetPath]
 	return asset, found
 }
 
@@ -165,8 +219,8 @@ func GetAsset(ctx context.Context, assetPath string) (*EmbeddedAsset, bool) {
 // Takes acceptEncoding (string) which is the client's Accept-Encoding header.
 //
 // Returns string which is the path to the best available asset variant.
-func DetermineBestAssetPath(ctx context.Context, basePath, acceptEncoding string) string {
-	ctx, span, l := log.Span(ctx, "DetermineBestAssetPath",
+func (assets *FrameworkAssets) DetermineBestAssetPath(ctx context.Context, basePath, acceptEncoding string) string {
+	ctx, span, l := logger().Span(ctx, "DetermineBestAssetPath",
 		logger_domain.String(logger_domain.FieldStrPath, basePath),
 		logger_domain.String("acceptEncoding", acceptEncoding),
 	)
@@ -174,7 +228,7 @@ func DetermineBestAssetPath(ctx context.Context, basePath, acceptEncoding string
 
 	if strings.Contains(acceptEncoding, "br") {
 		brPath := basePath + ".br"
-		if _, ok := assetStore[brPath]; ok {
+		if assets.hasAsset(brPath) {
 			l.Trace(ctx, "Using Brotli compressed asset",
 				logger_domain.String(logger_domain.FieldStrPath, brPath),
 			)
@@ -184,7 +238,7 @@ func DetermineBestAssetPath(ctx context.Context, basePath, acceptEncoding string
 
 	if strings.Contains(acceptEncoding, "gzip") || strings.Contains(acceptEncoding, "gz") {
 		gzPath := basePath + ".gz"
-		if _, ok := assetStore[gzPath]; ok {
+		if assets.hasAsset(gzPath) {
 			l.Trace(ctx, "Using Gzip compressed asset",
 				logger_domain.String(logger_domain.FieldStrPath, gzPath),
 			)
@@ -208,30 +262,28 @@ func DetermineBestAssetPath(ctx context.Context, basePath, acceptEncoding string
 // Takes etag (string) which sets the ETag header for cache checking.
 //
 // Returns error when the asset store has not been initialised.
-func RegisterCustomModule(ctx context.Context, name string, content []byte, etag string) error {
-	ctx, span, l := log.Span(ctx, "RegisterCustomModule",
+func (assets *FrameworkAssets) RegisterCustomModule(ctx context.Context, name string, content []byte, etag string) error {
+	ctx, span, l := logger().Span(ctx, "RegisterCustomModule",
 		logger_domain.String("module_name", name),
 	)
 	defer span.End()
 
-	if assetStore == nil {
+	assetPath := fmt.Sprintf("built/ppframework.%s.min.js", name)
+	asset := &EmbeddedAsset{
+		Content:  content,
+		ETag:     etag,
+		MimeType: "application/javascript; charset=utf-8",
+		Encoding: "",
+		Embedded: false,
+	}
+
+	if !assets.storeAsset(assetPath, asset) {
 		err := errors.New("asset store not initialised; call InitAssetStore first")
 		l.ReportError(ctx, span, err, "Cannot register custom module")
 		return fmt.Errorf("registering custom module %q: %w", name, err)
 	}
 
-	assetPath := fmt.Sprintf("built/ppframework.%s.min.js", name)
-	mimeType := "application/javascript; charset=utf-8"
-
-	assetStore[assetPath] = &EmbeddedAsset{
-		Content:  content,
-		ETag:     etag,
-		MimeType: mimeType,
-		Encoding: "",
-		Embedded: false,
-	}
-
-	SetSRIHash(assetPath, ComputeSRIHash(content))
+	assets.SetSRIHash(assetPath, ComputeSRIHash(content))
 
 	l.Internal(ctx, "Custom frontend module registered",
 		logger_domain.String("asset_path", assetPath),
@@ -241,6 +293,50 @@ func RegisterCustomModule(ctx context.Context, name string, content []byte, etag
 	return nil
 }
 
+// storeAsset adds or replaces one asset by copying the current store, changing the copy
+// and swapping it in, so readers never see a map that is being written.
+//
+// Takes assetPath (string) which is the path to store the asset under.
+// Takes asset (*EmbeddedAsset) which is the asset to store.
+//
+// Returns bool which is false when the asset store has not been initialised.
+func (assets *FrameworkAssets) storeAsset(assetPath string, asset *EmbeddedAsset) bool {
+	assets.assetStoreWriteMu.Lock()
+	defer assets.assetStoreWriteMu.Unlock()
+
+	return assets.storeAssetLocked(assetPath, asset)
+}
+
+// storeAssetLocked publishes an updated cache while holding the writer lock.
+func (assets *FrameworkAssets) storeAssetLocked(assetPath string, asset *EmbeddedAsset) bool {
+	current := assets.assetStore.Load()
+	if current == nil {
+		return false
+	}
+	next := maps.Clone(*current)
+	next[assetPath] = asset
+	assets.assetStore.Store(&next)
+	return true
+}
+
+// expandSourceMap caches the identity representation on its first read. Serialise
+// cold inflations so concurrent browser requests expand each map only once.
+func (assets *FrameworkAssets) expandSourceMap(ctx context.Context, assetPath string) (*EmbeddedAsset, bool) {
+	if _, err := fs.Stat(EmbeddedFrontendTemplates, assetPath+".gz"); err != nil {
+		return nil, false
+	}
+	assets.assetStoreWriteMu.Lock()
+	defer assets.assetStoreWriteMu.Unlock()
+	if cached, found := assets.lookupAsset(assetPath); found {
+		return cached, true
+	}
+	asset, err := loadEmbeddedAsset(ctx, assetPath)
+	if err != nil {
+		return nil, false
+	}
+	return asset, assets.storeAssetLocked(assetPath, asset)
+}
+
 // loadEmbeddedAsset reads and parses a single asset from the embedded file system.
 //
 // Takes assetPath (string) which specifies the path to the embedded asset.
@@ -248,15 +344,15 @@ func RegisterCustomModule(ctx context.Context, name string, content []byte, etag
 // Returns *EmbeddedAsset which contains the asset content, ETag, MIME type, and encoding.
 // Returns error when the asset cannot be read from the embedded file system.
 func loadEmbeddedAsset(ctx context.Context, assetPath string) (*EmbeddedAsset, error) {
-	ctx, l := logger_domain.From(ctx, log)
+	ctx, l := logger_domain.From(ctx, logger())
 
-	contentBytes, readErr := EmbeddedFrontendTemplates.ReadFile(assetPath)
+	contentBytes, readErr := ReadFrameworkFile(assetPath)
 	if readErr != nil {
 		l.Warn(ctx, "Failed to read embedded asset, skipping cache",
 			logger_domain.String(logger_domain.FieldStrPath, assetPath),
 			logger_domain.String(logger_domain.FieldStrError, readErr.Error()),
 		)
-		assetCacheReadErrorCount.Add(ctx, 1)
+		metrics().assetCacheReadErrorCount.Add(ctx, 1)
 		return nil, readErr
 	}
 
@@ -287,7 +383,7 @@ func loadEmbeddedAsset(ctx context.Context, assetPath string) (*EmbeddedAsset, e
 //
 // Returns string which is the ETag from the sidecar or one derived from the content.
 func loadAssetETag(ctx context.Context, assetFS fs.ReadFileFS, assetPath string, content []byte) string {
-	_, l := logger_domain.From(ctx, log)
+	_, l := logger_domain.From(ctx, logger())
 
 	etagBytes, err := assetFS.ReadFile(assetPath + ".etag")
 	if err != nil {
@@ -317,7 +413,7 @@ func loadAssetETag(ctx context.Context, assetFS fs.ReadFileFS, assetPath string,
 //
 // Returns string which is the SRI hash from the file or a computed one.
 func loadAssetSRI(ctx context.Context, assetPath string, content []byte) string {
-	ctx, l := logger_domain.From(ctx, log)
+	ctx, l := logger_domain.From(ctx, logger())
 
 	sriPath := assetPath + ".sri"
 	sriBytes, sriErr := EmbeddedFrontendTemplates.ReadFile(sriPath)

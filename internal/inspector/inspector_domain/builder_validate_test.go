@@ -1161,6 +1161,16 @@ func TestIsCompositeTypeWithNamedComponents(t *testing.T) {
 			expected:   false,
 		},
 		{
+			name:       "pointer to a map with a named key type",
+			typeString: "*map[lsproto.DocumentUri][]*lsproto.TextEdit",
+			expected:   true,
+		},
+		{
+			name:       "pointer to a map of primitives",
+			typeString: "*map[string]int",
+			expected:   false,
+		},
+		{
 			name:       "slice with named type",
 			typeString: "[]pkg.Type",
 			expected:   true,

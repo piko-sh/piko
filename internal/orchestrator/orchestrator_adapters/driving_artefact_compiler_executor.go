@@ -53,6 +53,9 @@ const (
 	// shortHashBytes is the number of leading hash bytes used in short content hashes for
 	// logs and storage keys.
 	shortHashBytes = 8
+	// tempBlobCleanupTimeout bounds the removal of a temporary blob after a failed write
+	// or rename. The removal runs even when the task's context has already ended.
+	tempBlobCleanupTimeout = 30 * time.Second
 )
 
 var (
@@ -118,6 +121,10 @@ type compilerPayload struct {
 // compilerExecutor runs artefact compilation tasks. It implements the
 // orchestrator_domain.TaskExecutor interface.
 type compilerExecutor struct {
+	// executionContext, when set, adds values to the context each task runs with; nil
+	// leaves the worker's context as it is.
+	executionContext func(context.Context) context.Context
+
 	// registryService provides access to artefact data and blob storage.
 	registryService registry_domain.RegistryService
 
@@ -154,6 +161,11 @@ func WithEmptyOutputs(emptyOutputs *EmptyOutputs) CompilerExecutorOption {
 // Returns error when the payload is invalid, task metadata cannot be fetched, source data
 // is unavailable, capability execution fails, or variant registration fails.
 func (e *compilerExecutor) Execute(ctx context.Context, payload map[string]any) (map[string]any, error) {
+	if e.executionContext != nil {
+		if enriched := e.executionContext(ctx); enriched != nil {
+			ctx = enriched
+		}
+	}
 	ctx, l := logger_domain.From(ctx, log)
 	ctx, span, l := l.Span(ctx, "compilerExecutor.Execute",
 		logger_domain.String("executor", ExecutorNameArtefactCompiler),
@@ -591,7 +603,7 @@ func (*compilerExecutor) streamToStorage(
 	if err != nil {
 		compilerSHA256Pool.Put(sha256Hasher)
 		compilerSHA384Pool.Put(sha384Hasher)
-		_ = blobStore.Delete(ctx, tempStorageKey)
+		removeTempBlob(ctx, blobStore, tempStorageKey)
 		l.ReportError(ctx, nil, err, "Failed to write temporary blob")
 		return streamToStorageResult{}, fmt.Errorf("failed to write temporary blob: %w", err)
 	}
@@ -620,7 +632,7 @@ func (*compilerExecutor) streamToStorage(
 	})
 
 	if err != nil {
-		_ = blobStore.Delete(ctx, tempStorageKey)
+		removeTempBlob(ctx, blobStore, tempStorageKey)
 		l.ReportError(ctx, nil, err, "Failed to rename blob")
 		return streamToStorageResult{}, fmt.Errorf("failed to rename blob: %w", err)
 	}
@@ -724,6 +736,7 @@ func NewCompilerExecutor(
 	opts ...CompilerExecutorOption,
 ) orchestrator_domain.TaskExecutor {
 	executor := &compilerExecutor{
+		executionContext:  nil,
 		registryService:   registry,
 		capabilityService: capabilities,
 		emptyOutputs:      nil,
@@ -868,4 +881,55 @@ func getString(payload map[string]any, key string) (string, error) {
 		return "", fmt.Errorf("payload key '%s' is invalid or empty", key)
 	}
 	return stringValue, nil
+}
+
+// findVariantByID searches for a variant with the given ID in a slice.
+//
+// Takes variants ([]registry_dto.Variant) which is the slice to search.
+// Takes id (string) which is the variant ID to find.
+//
+// Returns *registry_dto.Variant which points to the matching variant, or nil if not
+// found.
+func findVariantByID(variants []registry_dto.Variant, id string) *registry_dto.Variant {
+	for i := range variants {
+		if variants[i].VariantID == id {
+			return &variants[i]
+		}
+	}
+	return nil
+}
+
+// removeTempBlob deletes a temporary blob left by a failed write or rename. It runs on a
+// context that is detached from ctx's cancellation and bounded by tempBlobCleanupTimeout,
+// so a cancelled task still cleans up after itself. A failure is logged, because the
+// caller is already returning the original error.
+//
+// Takes blobStore (registry_domain.BlobStore) which holds the blob.
+// Takes key (string) which is the temporary blob's storage key.
+func removeTempBlob(ctx context.Context, blobStore registry_domain.BlobStore, key string) {
+	cleanupCtx, cancel := context.WithTimeoutCause(context.WithoutCancel(ctx), tempBlobCleanupTimeout,
+		errors.New("removing a temporary blob exceeded its timeout"))
+	defer cancel()
+
+	if err := blobStore.Delete(cleanupCtx, key); err != nil {
+		_, l := logger_domain.From(cleanupCtx, log)
+		l.Warn(cleanupCtx, "Failed to remove temporary blob",
+			logger_domain.String("key", key),
+			logger_domain.Error(err))
+	}
+}
+
+// WithCompilerExecutionContext adds values, such as where to write local build
+// diagnostics, to the context each compile task runs with.
+//
+// The callback must derive its result from the context it is given, so cancellation and
+// trace context are kept. A nil result leaves the context unchanged. Context values are not
+// put on the message bus, so the callback runs on the worker that executes the task.
+//
+// Takes enrich (func(context.Context) context.Context) which returns the context to run
+// the task with.
+//
+// Returns CompilerExecutorOption which sets the callback.
+func WithCompilerExecutionContext(enrich func(context.Context) context.Context) CompilerExecutorOption {
+	return func(e *compilerExecutor) { e.executionContext = enrich }
 }

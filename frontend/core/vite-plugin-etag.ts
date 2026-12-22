@@ -52,7 +52,7 @@ async function generateETagsForDir(dirPath: string): Promise<void> {
                 continue;
             }
 
-            if (entry.name.endsWith('.etag') || entry.name.endsWith('.sri')) {
+            if (entry.name.endsWith('.etag') || entry.name.endsWith('.sri') || entry.name.endsWith('.map.gz')) {
                 continue;
             }
 

@@ -333,3 +333,109 @@ func TestContainer_ConfigureFrameLimitsAcceptsConfiguredAndDefaultCollectionLimi
 	require.NoError(t, err)
 	assert.NotNil(t, service)
 }
+
+type stubBuildResultCache struct {
+	coordinator_domain.BuildResultCachePort
+}
+
+func TestLoadGlobalTranslationKeys(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		files    map[string]string
+		wantKeys map[string]struct{}
+		name     string
+	}{
+		{
+			name: "union of keys across locales",
+			files: map[string]string{
+				"locales/en.json":       `{"greeting": {"hello": "Hello"}, "farewell": "Bye"}`,
+				"locales/fr.json":       `{"greeting": {"hello": "Bonjour", "night": "Bonne nuit"}}`,
+				"locales/broken.json":   `{not json`,
+				"locales/notes.txt":     "ignored",
+				"locales/nested/x.json": `{"ignored": "yes"}`,
+			},
+			wantKeys: map[string]struct{}{"greeting.hello": {}, "greeting.night": {}, "farewell": {}},
+		},
+		{
+			name:  "no locales directory",
+			files: map[string]string{"pages/index.pk": "x"},
+		},
+		{
+			name:  "only unreadable translation files",
+			files: map[string]string{"locales/broken.json": `[`},
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			directory := t.TempDir()
+			for name, content := range testCase.files {
+				path := filepath.Join(directory, filepath.FromSlash(name))
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+				require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+			}
+			c := NewContainer()
+			c.serverConfig.Paths.BaseDir = new(directory)
+
+			keys := c.loadGlobalTranslationKeys(t.Context())
+
+			assert.Equal(t, testCase.wantKeys, keys)
+		})
+	}
+}
+
+func TestLoadGlobalTranslationKeys_SandboxFailure(t *testing.T) {
+	t.Parallel()
+
+	c := NewContainer()
+	c.sandboxFactory = func(string, string, safedisk.Mode) (safedisk.Sandbox, error) {
+		return nil, errors.New("sandbox refused")
+	}
+
+	assert.Nil(t, c.loadGlobalTranslationKeys(t.Context()))
+}
+
+func TestSetIntrospectionCacheOverride(t *testing.T) {
+	t.Parallel()
+
+	c := NewContainer()
+	override := &stubIntrospectionCache{}
+
+	c.SetIntrospectionCacheOverride(override)
+
+	assert.Same(t, override, c.introspectionCacheOverride)
+}
+
+func TestGetTypeInspectorManager(t *testing.T) {
+	directory := writeBuildTestProject(t, nil)
+	c := NewContainer()
+	c.serverConfig.Paths.BaseDir = new(directory)
+	c.SetTypeInspectorMaxCachedBuilds(3)
+
+	builder, err := c.GetTypeInspectorManager()
+
+	require.NoError(t, err)
+	require.NotNil(t, builder)
+	assert.Equal(t, 3, c.typeInspectorMaxCachedBuilds)
+	assert.DirExists(t, filepath.Join(directory, ".piko", "cache", "types"))
+}
+
+func TestGetTypeInspectorManager_WithoutADiskCache(t *testing.T) {
+	directory := writeBuildTestProject(t, nil)
+	c := NewContainer()
+	c.serverConfig.Paths.BaseDir = new(directory)
+	c.sandboxFactory = func(name, baseDir string, mode safedisk.Mode) (safedisk.Sandbox, error) {
+		if name == "type-inspector-cache" {
+			return nil, errors.New("read-only filesystem")
+		}
+		return safedisk.NewSandbox(baseDir, mode)
+	}
+
+	builder, err := c.GetTypeInspectorManager()
+
+	require.NoError(t, err)
+	assert.NotNil(t, builder)
+}

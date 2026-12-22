@@ -82,7 +82,7 @@ func generateFastPathStage(t *testing.T, result stagedServerResult, mainPage str
 
 func lastBuiltMainPage(t *testing.T, server *piko.SSRServer) *annotator_dto.ParsedComponent {
 	t.Helper()
-	coordinatorService, err := server.Container.GetCoordinatorService()
+	coordinatorService, err := containerOf(server).GetCoordinatorService()
 	require.NoError(t, err)
 	result, ok := coordinatorService.GetLastSuccessfulBuild()
 	require.True(t, ok, "expected a successful build")
@@ -151,7 +151,7 @@ func TestFastPath_TemplateUsesDroppedImport(t *testing.T) {
 	html := makeStagedRequest(t, result.server, "/main")
 	require.Contains(t, string(html), "plain heading")
 
-	coordinatorService, err := result.server.Container.GetCoordinatorService()
+	coordinatorService, err := containerOf(result.server).GetCoordinatorService()
 	require.NoError(t, err)
 	fallbacks, ok := coordinatorService.(interface{ FastPathFallbacks() uint64 })
 	require.True(t, ok, "the coordinator reports fast path fallbacks")

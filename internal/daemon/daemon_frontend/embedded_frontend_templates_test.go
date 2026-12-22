@@ -21,9 +21,11 @@
 package daemon_frontend
 
 import (
+	"fmt"
 	"io/fs"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 
@@ -154,7 +156,10 @@ func TestEmbeddedAssets_EveryBundleHasAStrongContentTag(t *testing.T) {
 	contentByETag := make(map[string][]byte)
 	err := fs.WalkDir(EmbeddedFrontendTemplates, "built", func(assetPath string, entry fs.DirEntry, walkErr error) error {
 		require.NoError(t, walkErr)
-		if entry.IsDir() || strings.HasSuffix(assetPath, ".etag") || strings.HasSuffix(assetPath, ".sri") {
+		// A compressed source map is the stored form of a .map file, which carries the tag;
+		// the asset store never serves it under its own name.
+		if entry.IsDir() || strings.HasSuffix(assetPath, ".etag") || strings.HasSuffix(assetPath, ".sri") ||
+			strings.HasSuffix(assetPath, ".map.gz") {
 			return nil
 		}
 
@@ -250,14 +255,14 @@ func TestRuntimeRecoveryScript_IsAClassicScriptSharingTheReloadLimit(t *testing.
 }
 
 func TestAssetStore_InitLookupCompressionAndCustomModules(t *testing.T) {
-	previousStore := assetStore
+	previousStore := defaultAssets.assetStore.Load()
 	previousSRI := IsSRIEnabled()
 	t.Cleanup(func() {
-		assetStore = previousStore
+		defaultAssets.assetStore.Store(previousStore)
 		SetSRIEnabled(previousSRI)
 	})
 
-	assetStore = nil
+	defaultAssets.assetStore.Store(nil)
 	err := RegisterCustomModule(t.Context(), "early", []byte("export {}"), `"etag"`)
 	require.Error(t, err)
 
@@ -287,4 +292,178 @@ func TestAssetStore_InitLookupCompressionAndCustomModules(t *testing.T) {
 	assert.Equal(t, `"w1"`, customAsset.ETag)
 
 	assert.Equal(t, ComputeSRIHash([]byte("missing-sri")), loadAssetSRI(t.Context(), "built/nonexistent-sri.js", []byte("missing-sri")))
+}
+
+func TestDetermineBestAssetPath(t *testing.T) {
+	assets := &FrameworkAssets{}
+	require.NoError(t, assets.InitAssetStore(t.Context()))
+
+	testCases := []struct {
+		name           string
+		basePath       string
+		acceptEncoding string
+		expected       string
+	}{
+		{name: "prefers brotli", basePath: CoreAssetPath, acceptEncoding: "gzip, deflate, br", expected: CoreAssetPath + ".br"},
+		{name: "falls back to gzip", basePath: CoreAssetPath, acceptEncoding: "gzip, deflate", expected: CoreAssetPath + ".gz"},
+		{name: "uncompressed when no encoding is accepted", basePath: CoreAssetPath, acceptEncoding: "", expected: CoreAssetPath},
+		{name: "uncompressed when no compressed variant exists", basePath: "built/missing.js", acceptEncoding: "br, gzip", expected: "built/missing.js"},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			assert.Equal(t, testCase.expected, assets.DetermineBestAssetPath(t.Context(), testCase.basePath, testCase.acceptEncoding))
+		})
+	}
+}
+
+func TestInitAssetStore(t *testing.T) {
+	assets := &FrameworkAssets{}
+	t.Cleanup(assets.ResetSRIState)
+	require.NoError(t, assets.InitAssetStore(t.Context()))
+
+	t.Run("loads assets with their sidecars", func(t *testing.T) {
+		asset, found := assets.GetAsset(t.Context(), CoreAssetPath)
+		require.True(t, found)
+		assert.NotEmpty(t, asset.Content)
+		assert.Equal(t, "application/javascript; charset=utf-8", asset.MimeType)
+		assert.Empty(t, asset.Encoding)
+		assert.NotContains(t, asset.ETag, "fallback-for-")
+	})
+
+	t.Run("records the encoding of compressed variants", func(t *testing.T) {
+		asset, found := assets.GetAsset(t.Context(), CoreAssetPath+".br")
+		require.True(t, found)
+		assert.Equal(t, "br", asset.Encoding)
+		assert.Equal(t, "application/javascript; charset=utf-8", asset.MimeType)
+	})
+
+	t.Run("does not store sidecar files", func(t *testing.T) {
+		for _, sidecar := range []string{CoreAssetPath + ".etag", CoreAssetPath + ".sri"} {
+			_, found := assets.GetAsset(t.Context(), sidecar)
+			assert.False(t, found, sidecar)
+		}
+	})
+
+	t.Run("stores SRI hashes for uncompressed assets", func(t *testing.T) {
+		assets.SetSRIEnabled(true)
+		asset, found := assets.GetAsset(t.Context(), CoreAssetPath)
+		require.True(t, found)
+		assert.Equal(t, ComputeSRIHash(asset.Content), assets.GetSRIHash(CoreAssetPath))
+	})
+
+	t.Run("reports a miss for an unknown path", func(t *testing.T) {
+		asset, found := assets.GetAsset(t.Context(), "built/missing.js")
+		assert.False(t, found)
+		assert.Nil(t, asset)
+	})
+}
+
+func TestRegisterCustomModule(t *testing.T) {
+	assets := &FrameworkAssets{}
+	t.Cleanup(assets.ResetSRIState)
+
+	t.Run("fails before the asset store is initialised", func(t *testing.T) {
+		withAssetStore(assets, t, nil)
+
+		err := assets.RegisterCustomModule(t.Context(), "early", []byte("export {}"), `"etag"`)
+		require.Error(t, err)
+		assert.False(t, assets.hasAsset("built/ppframework.early.min.js"))
+	})
+
+	t.Run("adds the module and its SRI hash", func(t *testing.T) {
+		require.NoError(t, assets.InitAssetStore(t.Context()))
+		restoreAssetStoreOnCleanup(assets, t)
+		assets.SetSRIEnabled(true)
+
+		content := []byte("export const widget = true;")
+		require.NoError(t, assets.RegisterCustomModule(t.Context(), "widget", content, `"widget-etag"`))
+
+		asset, found := assets.GetAsset(t.Context(), "built/ppframework.widget.min.js")
+		require.True(t, found)
+		assert.Equal(t, content, asset.Content)
+		assert.Equal(t, `"widget-etag"`, asset.ETag)
+		assert.Equal(t, "application/javascript; charset=utf-8", asset.MimeType)
+		assert.Empty(t, asset.Encoding)
+		assert.Equal(t, ComputeSRIHash(content), assets.GetSRIHash("built/ppframework.widget.min.js"))
+
+		_, coreFound := assets.GetAsset(t.Context(), CoreAssetPath)
+		assert.True(t, coreFound, "registering a module must keep the existing assets")
+	})
+}
+
+func TestAssetStoreConcurrentAccess(t *testing.T) {
+	assets := &FrameworkAssets{}
+	t.Cleanup(assets.ResetSRIState)
+	require.NoError(t, assets.InitAssetStore(t.Context()))
+	restoreAssetStoreOnCleanup(assets, t)
+
+	const writers = 8
+	var group sync.WaitGroup
+	for index := range writers {
+		group.Go(func() {
+			name := fmt.Sprintf("concurrent%d", index)
+			assert.NoError(t, assets.RegisterCustomModule(t.Context(), name, []byte(name), `"etag"`))
+		})
+		group.Go(func() {
+			_, found := assets.GetAsset(t.Context(), CoreAssetPath)
+			assert.True(t, found)
+			assert.NotEmpty(t, assets.DetermineBestAssetPath(t.Context(), CoreAssetPath, "br"))
+			assert.NotEmpty(t, assets.ServedAssetPath(CoreAssetPath))
+		})
+	}
+	group.Go(func() {
+		assert.NoError(t, assets.InitAssetStore(t.Context()))
+	})
+	group.Wait()
+
+	_, found := assets.GetAsset(t.Context(), CoreAssetPath)
+	assert.True(t, found)
+	for index := range writers {
+		assert.True(t, assets.hasAsset(fmt.Sprintf("built/ppframework.concurrent%d.min.js", index)),
+			"a module registered while the store is rebuilt must be kept")
+	}
+}
+
+func TestInitAssetStoreKeepsCustomModulesWhenRunAgain(t *testing.T) {
+	assets := &FrameworkAssets{}
+	t.Cleanup(assets.ResetSRIState)
+	require.NoError(t, assets.InitAssetStore(t.Context()))
+	restoreAssetStoreOnCleanup(assets, t)
+	assets.SetSRIEnabled(true)
+
+	content := []byte("export const kept = true;")
+	require.NoError(t, assets.RegisterCustomModule(t.Context(), "kept", content, `"kept-etag"`))
+	sizeWithModule := len(*assets.assetStore.Load())
+
+	require.NoError(t, assets.InitAssetStore(t.Context()))
+
+	asset, found := assets.GetAsset(t.Context(), "built/ppframework.kept.min.js")
+	require.True(t, found)
+	assert.Equal(t, content, asset.Content)
+	assert.Equal(t, ComputeSRIHash(content), assets.GetSRIHash("built/ppframework.kept.min.js"))
+	assert.Len(t, *assets.assetStore.Load(), sizeWithModule)
+}
+
+// withAssetStore replaces the asset store with store until the test ends.
+func withAssetStore(assets *FrameworkAssets, t *testing.T, store *map[string]*EmbeddedAsset) {
+	t.Helper()
+
+	restoreAssetStoreOnCleanup(assets, t)
+	assets.assetStore.Store(store)
+}
+
+// restoreAssetStoreOnCleanup puts the current asset store back when the test ends.
+func restoreAssetStoreOnCleanup(assets *FrameworkAssets, t *testing.T) {
+	t.Helper()
+
+	saved := assets.assetStore.Load()
+	t.Cleanup(func() { assets.assetStore.Store(saved) })
+}
+
+func TestLoadEmbeddedAssetRefusesAMissingAsset(t *testing.T) {
+	t.Parallel()
+
+	_, err := loadEmbeddedAsset(t.Context(), "built/missing.js")
+	assert.Error(t, err)
 }

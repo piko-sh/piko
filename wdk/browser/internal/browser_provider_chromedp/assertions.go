@@ -523,26 +523,32 @@ func CheckElementCount(ctx *ActionContext, selector string, expected int) error 
 // Returns error when the element cannot be found, the HTML cannot be read, or the HTML
 // does not match the expected value.
 func CheckHTML(ctx *ActionContext, selector, expected string) error {
-	_, err := FindElement(ctx.Ctx, selector)
-	if err != nil {
-		return fmt.Errorf(ErrFmtFindingElement, selector, err)
-	}
+	deadline := time.Now().Add(DefaultAssertionTimeout)
+	ticker := time.NewTicker(DefaultPollingInterval)
+	defer ticker.Stop()
 
-	html, err := GetElementHTML(ctx.Ctx, selector)
-	if err != nil {
-		return fmt.Errorf("getting HTML: %w", err)
-	}
+	for {
+		html, err := GetElementHTML(ctx.Ctx, selector)
+		if err == nil && html == expected {
+			return nil
+		}
 
-	if html != expected {
-		return &AssertionError{
-			Selector: selector,
-			Expected: expected,
-			Actual:   html,
-			Message:  "HTML mismatch",
+		if time.Now().After(deadline) {
+			if err != nil {
+				return fmt.Errorf(ErrFmtFindingElement, selector, err)
+			}
+			return &AssertionError{
+				Selector: selector,
+				Expected: expected,
+				Actual:   html,
+				Message:  "HTML mismatch",
+			}
+		}
+
+		if err := waitForTick(ctx.Ctx, ticker); err != nil {
+			return fmt.Errorf("checking HTML of %q: %w", selector, err)
 		}
 	}
-
-	return nil
 }
 
 // CheckFormData checks that a form contains the expected field values.

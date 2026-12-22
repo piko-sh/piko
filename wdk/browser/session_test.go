@@ -19,6 +19,7 @@
 package browser
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"testing"
@@ -26,14 +27,67 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"piko.sh/piko/wdk/browser/internal/browser_provider_chromedp"
 )
+
+func TestSession_DrivesAPage(t *testing.T) {
+	t.Parallel()
+
+	session, err := sharedHarness(t).NewSession()
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, session.Close()) })
+
+	require.NoError(t, session.Navigate(t.Context(), "/index.html"))
+	require.NoError(t, session.WaitReady(t.Context(), "#heading"))
+	require.NoError(t, session.SetViewport(t.Context(), 800, 600))
+	require.NoError(t, session.SetViewportWithScale(t.Context(), 640, 480, 2))
+
+	require.NoError(t, session.Eval(t.Context(), `document.title = "Changed by session"`))
+	title, err := session.EvalReturn(t.Context(), "document.title")
+	require.NoError(t, err)
+	assert.Equal(t, "Changed by session", title)
+
+	width, err := session.EvalReturn(t.Context(), "window.innerWidth")
+	require.NoError(t, err)
+	assert.InDelta(t, 640, width, 0)
+
+	screenshot, err := session.ScreenshotViewport(t.Context())
+	require.NoError(t, err)
+	assert.True(t, bytes.HasPrefix(screenshot, pngSignature))
+
+	require.NoError(t, session.Stop(t.Context()))
+	assert.Error(t, session.WaitReadyTimeout(t.Context(), "#missing", 100*time.Millisecond))
+}
+
+func TestSession_ReportsErrorsOnAClosedTab(t *testing.T) {
+	t.Parallel()
+
+	session, err := sharedHarness(t).NewSession()
+	require.NoError(t, err)
+	require.NoError(t, session.Close())
+
+	_, evalErr := session.EvalReturn(t.Context(), "1")
+	assert.ErrorContains(t, evalErr, "evaluating script")
+	assert.ErrorContains(t, session.SetViewportWithScale(t.Context(), 1, 1, 1), "setting viewport to 1x1 at scale 1.0")
+	assert.Error(t, session.Eval(t.Context(), "1"))
+	assert.Error(t, session.Navigate(t.Context(), "/index.html"))
+	_, screenshotErr := session.ScreenshotViewport(t.Context())
+	assert.Error(t, screenshotErr)
+}
+
+func TestSession_CloseWithoutAPageIsIdempotent(t *testing.T) {
+	session := &Session{}
+
+	require.NoError(t, session.Close())
+	require.NoError(t, session.Close())
+}
 
 func sessionOnTab(tab context.Context) *Session {
 	return &Session{page: &browser_provider_chromedp.IncognitoPage{Ctx: tab}}
 }
 
-func TestOperationCarriesCallerCause(t *testing.T) {
+func TestSession_OperationCarriesCallerCause(t *testing.T) {
 	session := sessionOnTab(t.Context())
 	cause := errors.New("caller stopped")
 	caller, cancel := context.WithCancelCause(t.Context())
@@ -50,7 +104,7 @@ func TestOperationCarriesCallerCause(t *testing.T) {
 	require.ErrorIs(t, context.Cause(operation), cause)
 }
 
-func TestOperationOnDoneCallerEndsAtOnce(t *testing.T) {
+func TestSession_OperationOnDoneCallerEndsAtOnce(t *testing.T) {
 	session := sessionOnTab(t.Context())
 	cause := errors.New("already over")
 	caller, cancel := context.WithCancelCause(t.Context())
@@ -63,7 +117,7 @@ func TestOperationOnDoneCallerEndsAtOnce(t *testing.T) {
 	require.ErrorIs(t, context.Cause(operation), cause)
 }
 
-func TestOperationEndsWithTheTab(t *testing.T) {
+func TestSession_OperationEndsWithTheTab(t *testing.T) {
 	tabCause := errors.New("tab closed")
 	tab, closeTab := context.WithCancelCause(t.Context())
 	session := sessionOnTab(tab)
@@ -75,7 +129,7 @@ func TestOperationEndsWithTheTab(t *testing.T) {
 	require.ErrorIs(t, context.Cause(operation), tabCause)
 }
 
-func TestOperationReportsEarliestDeadline(t *testing.T) {
+func TestSession_OperationReportsEarliestDeadline(t *testing.T) {
 	later := time.Now().Add(time.Hour)
 	sooner := time.Now().Add(time.Minute)
 	tests := []struct {
@@ -113,7 +167,7 @@ func TestOperationReportsEarliestDeadline(t *testing.T) {
 	}
 }
 
-func TestOperationReleaseLeavesCallerAndTabRunning(t *testing.T) {
+func TestSession_OperationReleaseLeavesCallerAndTabRunning(t *testing.T) {
 	tab, closeTab := context.WithCancel(t.Context())
 	defer closeTab()
 	caller, cancel := context.WithCancel(t.Context())
@@ -127,7 +181,7 @@ func TestOperationReleaseLeavesCallerAndTabRunning(t *testing.T) {
 	require.NoError(t, tab.Err())
 }
 
-func TestActionContextUsesTheOperation(t *testing.T) {
+func TestSession_ActionContextUsesTheOperation(t *testing.T) {
 	session := sessionOnTab(t.Context())
 	session.serverURL = "http://127.0.0.1:1"
 	action, release := session.actionCtx(t.Context())
@@ -136,13 +190,6 @@ func TestActionContextUsesTheOperation(t *testing.T) {
 	require.NoError(t, action.Ctx.Err())
 	release()
 	require.Error(t, action.Ctx.Err())
-}
-
-func TestCloseWithoutPageIsIdempotent(t *testing.T) {
-	session := &Session{}
-
-	require.NoError(t, session.Close())
-	require.NoError(t, session.Close())
 }
 
 func withOptionalDeadline(t *testing.T, parent context.Context, deadline time.Time) context.Context {

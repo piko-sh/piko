@@ -15,6 +15,7 @@
 // This project stands against fascism, authoritarianism, and all forms of
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
+
 package bootstrap
 
 import (
@@ -25,11 +26,43 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
 	cache_provider_mock "piko.sh/piko/internal/cache/cache_adapters/provider_mock"
 	"piko.sh/piko/internal/cache/cache_domain"
 	"piko.sh/piko/internal/ratelimiter/ratelimiter_dto"
 )
+
+func TestGetRateLimiter_UsesCacheBackedStores(t *testing.T) {
+	c := newShutdownScopedContainer(t)
+
+	limiter, err := c.GetRateLimiter()
+
+	require.NoError(t, err)
+	require.NotNil(t, limiter)
+	second, err := c.GetRateLimiter()
+	require.NoError(t, err)
+	assert.Same(t, limiter, second)
+}
+
+func TestGetRateLimiter_FallsBackToNoopWhenCacheUnavailable(t *testing.T) {
+	c := newShutdownScopedContainer(t)
+	c.cacheOnce.Do(func() {})
+	c.cacheErr = errors.New("cache unavailable")
+
+	limiter, err := c.GetRateLimiter()
+
+	require.NoError(t, err)
+	require.NotNil(t, limiter)
+}
+
+func TestGetRateLimiter_FallsBackToNoopWhenStoresCannotBeBuilt(t *testing.T) {
+	c := newShutdownScopedContainer(t)
+	c.cacheOnce.Do(func() {})
+
+	limiter, err := c.GetRateLimiter()
+
+	require.NoError(t, err)
+	require.NotNil(t, limiter)
+}
 
 const (
 	sharedCacheProviderName = "shared"

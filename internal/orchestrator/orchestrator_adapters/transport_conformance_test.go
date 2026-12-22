@@ -21,6 +21,7 @@ package orchestrator_adapters
 import (
 	"context"
 	"errors"
+	"math"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -343,6 +344,43 @@ func TestSweep_LeavesRecentlyQueuedTasksAlone(t *testing.T) {
 		"no queued task is republished within two sweep intervals of its dispatch")
 }
 
+func TestSweep_StartupSweepSkipsTasksDispatchedWhileItRuns(t *testing.T) {
+	gate := make(chan struct{})
+	held := executorFunc(func(ctx context.Context, _ map[string]any) (map[string]any, error) {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+		}
+		return nil, nil
+	})
+	r := startTransportRig(t, orchestrator_domain.TransportLocal, func(c *orchestrator_domain.DispatcherConfig) {
+		c.SweepInterval = -1
+		c.WatermillNormalHandlers = 1
+	}, map[string]orchestrator_domain.TaskExecutor{"held": held})
+	t.Cleanup(func() { close(gate) })
+	require.Eventually(t, func() bool { return r.dispatcher.startupSwept.Load() }, 5*time.Second, time.Millisecond,
+		"the startup sweep did not finish")
+
+	afterStartup := r.dispatchTask(t, "held", orchestrator_domain.PriorityNormal)
+	assert.False(t, r.dispatcher.skipInStartupSweep(afterStartup.ID),
+		"a task dispatched after the startup sweep is not remembered")
+
+	r.dispatcher.startupSweep.boundary.Store(math.MaxInt64)
+	r.dispatcher.startupSweep.running.Store(true)
+	t.Cleanup(func() { r.dispatcher.startupSweep.running.Store(false) })
+	during := r.dispatchTask(t, "held", orchestrator_domain.PriorityNormal)
+	assert.True(t, r.dispatcher.skipInStartupSweep(during.ID),
+		"the startup sweep skips a task dispatched while it runs")
+
+	lost := orchestrator_domain.NewTask("held", nil)
+	lost.ExecuteAt = time.Now()
+	require.NoError(t, r.store.CreateTask(t.Context(), lost))
+
+	pass := r.dispatcher.republishLost(
+		r.dispatcher.startupSweepRequest(map[string]struct{}{afterStartup.ID: {}}, time.Now().Add(time.Second), orchestrator_domain.SweepCursor{}))
+	assert.Equal(t, 1, pass.swept, "only the lost task is republished, not the one dispatched during the sweep")
+}
+
 func TestTransport_BusCarriesBinaryReferences(t *testing.T) {
 	var runs atomic.Int32
 	r := startTransportRig(t, orchestrator_domain.TransportBus, nil, map[string]orchestrator_domain.TaskExecutor{
@@ -410,4 +448,23 @@ func TestTransport_RerunOfAReleasedTaskRunsWithoutTheSweep(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the rerun created when the unrequired task was released was left for the sweep")
 	}
+}
+
+func TestTransport_SweepLeavesATaskBeingDispatchedAlone(t *testing.T) {
+	r := startTransportRig(t, orchestrator_domain.TransportLocal, nil, map[string]orchestrator_domain.TaskExecutor{
+		"work": executorFunc(func(context.Context, map[string]any) (map[string]any, error) { return nil, nil }),
+	})
+	require.Eventually(t, func() bool { return r.dispatcher.started.Load() }, time.Second, time.Millisecond)
+
+	task := orchestrator_domain.NewTask("work", map[string]any{})
+	task.DeduplicationKey = "dedup:sweep"
+	var markedDuringCheck bool
+	err := r.dispatcher.DispatchIfRequired(t.Context(), task, func(context.Context) (bool, error) {
+		markedDuringCheck = r.dispatcher.isDispatching(task.ID)
+		return false, nil
+	})
+
+	require.ErrorIs(t, err, orchestrator_domain.ErrTaskNotRequired)
+	assert.True(t, markedDuringCheck, "a task whose requirement check is running must be skipped by sweeps")
+	assert.False(t, r.dispatcher.isDispatching(task.ID), "the mark must be cleared once the dispatch returns")
 }

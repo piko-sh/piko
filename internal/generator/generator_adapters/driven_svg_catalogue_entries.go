@@ -203,8 +203,17 @@ func (a *SVGCatalogueAdapter) buildSVGEntry(
 		return invalidSVGAssetEntry(assetID, relativePath, digest)
 	}
 
+	unminified := parsed
 	parsed = a.minifyAndReparseSVG(ctx, assetID, raw, maxInputBytes, parsed)
 	symbolResult := svgasset.BuildSymbolAndDefs(assetID, parsed, svgasset.WithMaxInputBytes(maxInputBytes))
+	if symbolResult.FellBack && parsed != unminified {
+		unminifiedResult := svgasset.BuildSymbolAndDefs(assetID, unminified, svgasset.WithMaxInputBytes(maxInputBytes))
+		if !unminifiedResult.FellBack {
+			l.Warn(ctx, svgWarningMinifiedSymbolFellBack,
+				logger_domain.String(svgLogKeyAssetID, assetID))
+			parsed, symbolResult = unminified, unminifiedResult
+		}
+	}
 	if symbolResult.FellBack && a.firstWarningForContent(svgWarningSymbolFellBack, digest) {
 		l.Warn(ctx, svgWarningSymbolFellBack,
 			logger_domain.String(svgLogKeyAssetID, assetID))

@@ -25,6 +25,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -33,6 +34,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace/noop"
+
+	"piko.sh/piko/internal/daemon/daemon_domain"
+	"piko.sh/piko/internal/tlscert"
 )
 
 const (
@@ -549,5 +553,74 @@ func TestHTTPServerErrorWriter_Write(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.Equal(t, len(message), written)
+	}
+}
+
+// TestHealthAdapter_ShutdownWhenNeverStarted covers the health adapter exactly as
+// bootstrap builds it (NewServerAdapterFromTLSConfig with the health purpose) when
+// ListenAndServe never runs, which is what an in-process Start does: the daemon builds
+// the adapter, serves through InProcessHandler without a listener, and Stop still shuts
+// the adapter down.
+func TestHealthAdapter_ShutdownWhenNeverStarted(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		tlsValues func(t *testing.T) tlscert.TLSValues
+		name      string
+	}{
+		{
+			name:      "plain",
+			tlsValues: func(*testing.T) tlscert.TLSValues { return tlscert.TLSValues{} },
+		},
+		{
+			name: "tls from certificate files",
+			tlsValues: func(t *testing.T) tlscert.TLSValues {
+				certPath, keyPath := generateTestCertPair(t, t.TempDir(), 365*24*time.Hour)
+				return tlscert.TLSValues{Mode: tlscert.TLSModeCertFile, CertFile: certPath, KeyFile: keyPath}
+			},
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			health, cleanup, err := NewServerAdapterFromTLSConfig(
+				t.Context(), testCase.tlsValues(t), serverPurposeHealth, nil)
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, cleanup()) })
+
+			adapter, ok := health.(*driverHTTPServerAdapter)
+			require.True(t, ok, "expected *driverHTTPServerAdapter, got %T", health)
+			require.Nil(t, adapter.server.Load(), "a freshly built adapter holds no server")
+
+			assert.NoError(t, health.Shutdown(t.Context()), "the first Shutdown of a never-started adapter")
+			assert.NoError(t, health.Shutdown(t.Context()), "Shutdown is safe to repeat")
+
+			ctx, cancel := context.WithCancelCause(t.Context())
+			cancel(errors.New("health shutdown context ended"))
+			assert.NoError(t, health.Shutdown(ctx), "an ended context changes nothing: there is no server to wait for")
+
+			daemon := daemon_domain.NewService(&daemon_domain.DaemonServiceDependencies{
+				Server:       NewDriverHTTPServerAdapter(),
+				HealthServer: health,
+				HealthRouter: http.NotFoundHandler(),
+				FinalRouter: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.WriteHeader(http.StatusNoContent)
+				}),
+			})
+			recorder := httptest.NewRecorder()
+			daemon.InProcessHandler(t.Context()).ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
+			assert.Equal(t, http.StatusNoContent, recorder.Code, "the in-process handler serves without a listener")
+
+			assert.NoError(t, daemon.Stop(t.Context()),
+				"Stop shuts the never-started health adapter down without error")
+			assert.Nil(t, adapter.server.Load(), "Stop did not start the health server")
+			select {
+			case <-health.Bound():
+				assert.Fail(t, "a health adapter that never started must never report itself bound")
+			default:
+			}
+		})
 	}
 }

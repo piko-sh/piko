@@ -372,7 +372,7 @@ func (c *Container) createDefaultRenderer() {
 		[]render_domain.TransformationPort{},
 		c.GetRenderRegistry(),
 		csrfService,
-		renderOpts...,
+		append(renderOpts, render_domain.WithFrameworkAssets(c.FrameworkAssets()))...,
 	)
 }
 
@@ -422,7 +422,7 @@ func (c *Container) createDefaultI18nService() {
 	l.Internal(ctx, "Creating default I18nService...")
 	serverConfig := c.serverConfig
 
-	i18nSandbox, err := c.createSandbox("i18n-source", deref(serverConfig.Paths.BaseDir, "."), safedisk.ModeReadOnly)
+	i18nSandbox, err := c.createServiceSandbox("i18n-source", deref(serverConfig.Paths.BaseDir, "."), safedisk.ModeReadOnly)
 	if err != nil {
 		c.i18nErr = err
 		return

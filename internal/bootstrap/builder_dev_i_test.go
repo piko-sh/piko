@@ -22,9 +22,11 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
+	"sync"
 	"testing"
 	"time"
 
@@ -46,21 +48,62 @@ import (
 	"piko.sh/piko/internal/templater/templater_dto"
 )
 
-type registeringInterpreterPool struct{}
+// registeringInterpreterPool stands in for the Go interpreter pool. Running a program
+// registers an empty template builder for every compiled package, which is what the init
+// functions of the generated code do. A pool made by newRegisteringInterpreterPool also
+// fails every compile with compileErr and removes its registrations when the test ends.
+type registeringInterpreterPool struct {
+	// compileErr fails every compile when set.
+	compileErr error
 
-type registeringInterpreter struct{}
+	// registryKeys lists the registry keys the pool's interpreters filled.
+	registryKeys []string
+
+	// mu guards registryKeys.
+	mu sync.Mutex
+}
+
+// registeringInterpreter is one interpreter of a registeringInterpreterPool.
+type registeringInterpreter struct {
+	pool *registeringInterpreterPool
+}
+
+// newRegisteringInterpreterPool returns a pool whose registrations are removed when the
+// test ends.
+//
+// Returns *registeringInterpreterPool which acts as both the pool and the provider.
+func newRegisteringInterpreterPool(t *testing.T) *registeringInterpreterPool {
+	t.Helper()
+
+	pool := &registeringInterpreterPool{}
+	t.Cleanup(func() {
+		pool.mu.Lock()
+		defer pool.mu.Unlock()
+		for _, registryKey := range pool.registryKeys {
+			templater_domain.Unregister(registryKey)
+		}
+	})
+	return pool
+}
 
 func (*registeringInterpreterPool) LoadModules(context.Context) error { return nil }
 
-func (*registeringInterpreterPool) Get() (templater_domain.InterpreterPort, error) {
-	return &registeringInterpreter{}, nil
+func (p *registeringInterpreterPool) Get() (templater_domain.InterpreterPort, error) {
+	return &registeringInterpreter{pool: p}, nil
 }
 
-func (*registeringInterpreter) CompileAndExecute(_ context.Context, modulePath string, packages map[string]map[string]string) error {
+func (i *registeringInterpreter) CompileAndExecute(_ context.Context, modulePath string, packages map[string]map[string]string) error {
+	if i.pool.compileErr != nil {
+		return i.pool.compileErr
+	}
 	for packagePath := range packages {
-		templater_domain.RegisterASTFunc(modulePath+"/"+packagePath, func(*templater_dto.RequestData, any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
+		registryKey := modulePath + "/" + packagePath
+		templater_domain.RegisterASTFunc(registryKey, func(*templater_dto.RequestData, any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 			return &ast_domain.TemplateAST{}, templater_dto.InternalMetadata{}, nil
 		})
+		i.pool.mu.Lock()
+		i.pool.registryKeys = append(i.pool.registryKeys, registryKey)
+		i.pool.mu.Unlock()
 	}
 	return nil
 }
@@ -330,4 +373,92 @@ func TestDaemon_DevInterpretedSeedsCaptchaInitScripts(t *testing.T) {
 		artefact, getErr := registry.GetArtefact(t.Context(), "captcha/init-client-side.js")
 		return getErr == nil && artefact != nil
 	}, 5*time.Second, 50*time.Millisecond, "dev-i must seed the provider's init script")
+}
+
+func (p *registeringInterpreterPool) RegisterSymbols(templater_domain.SymbolExports) {}
+
+func (p *registeringInterpreterPool) NewInterpreterPool() templater_domain.InterpreterPoolPort {
+	return p
+}
+
+func TestDaemon_InterpretedModeReportsInitialBuildFailures(t *testing.T) {
+	skipFullBuildInShortMode(t)
+
+	testCases := []struct {
+		files       map[string]string
+		compileErr  error
+		name        string
+		wantErrText string
+	}{
+		{
+			name:        "interpreter failure",
+			files:       map[string]string{"pages/index.pk": buildTestPage},
+			compileErr:  errors.New("interpreter exploded"),
+			wantErrText: "interpreter exploded",
+		},
+		{
+			name:        "invalid error page name",
+			files:       map[string]string{"pages/index.pk": buildTestPage, "pages/!oops.pk": buildTestPage},
+			wantErrText: "initial blocking JIT build failed",
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			directory := writeBuildTestProject(t, testCase.files)
+			pool := newRegisteringInterpreterPool(t)
+			pool.compileErr = testCase.compileErr
+			deps := &Dependencies{AppRouter: chi.NewRouter(), InterpreterPool: pool, InterpreterProvider: pool}
+			container, err := ConfigAndContainer(context.Background(), deps, WithBaseDir(directory))
+			require.NoError(t, err)
+
+			daemon, err := Daemon(t.Context(), runModeDevInterpreted, container, deps)
+
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), testCase.wantErrText)
+			assert.Nil(t, daemon)
+		})
+	}
+}
+
+func TestDaemon_InterpretedModeServesPagesFromTheInitialBuild(t *testing.T) {
+	skipFullBuildInShortMode(t)
+
+	directory := writeBuildTestProject(t, map[string]string{
+		"pages/index.pk":    buildTestPage,
+		"pages/!404.pk":     buildTestPage,
+		"pages/readme.md":   "ignored",
+		"partials/card.pk":  buildTestPartial,
+		"emails/welcome.pk": buildTestEmail,
+	})
+	pool := newRegisteringInterpreterPool(t)
+	deps := &Dependencies{AppRouter: chi.NewRouter(), InterpreterPool: pool, InterpreterProvider: pool}
+	container, err := ConfigAndContainer(context.Background(), deps, WithBaseDir(directory), WithDevWidget(), WithDevHotreload())
+	require.NoError(t, err)
+
+	daemon, err := Daemon(t.Context(), runModeDevInterpreted, container, deps)
+
+	require.NoError(t, err)
+	require.NotNil(t, daemon)
+	assert.NotEmpty(t, pool.registryKeys)
+	assert.DirExists(t, filepath.Join(directory, "dist", "ts"))
+	assert.NotNil(t, container.GetEmailTemplateService())
+
+	recorder := httptest.NewRecorder()
+	daemon.GetHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
+	assert.Equal(t, http.StatusOK, recorder.Code)
+}
+
+func TestDaemon_InterpretedModeWithoutPagesStartsWithNoRoutes(t *testing.T) {
+	directory := writeBuildTestProject(t, map[string]string{"pages/.keep": ""})
+	pool := newRegisteringInterpreterPool(t)
+	deps := &Dependencies{AppRouter: chi.NewRouter(), InterpreterPool: pool, InterpreterProvider: pool}
+	container, err := ConfigAndContainer(context.Background(), deps, WithBaseDir(directory))
+	require.NoError(t, err)
+
+	daemon, err := Daemon(t.Context(), runModeDevInterpreted, container, deps)
+
+	require.NoError(t, err)
+	require.NotNil(t, daemon)
+	assert.Empty(t, pool.registryKeys)
 }

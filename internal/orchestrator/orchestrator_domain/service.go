@@ -416,7 +416,10 @@ func (s *orchestratorService) Schedule(ctx context.Context, task *Task, executeA
 
 // Run starts the orchestrator and waits for cancellation.
 //
-// The service skips startup if Stop was called earlier.
+// Spawns goroutines for task dispatching, batch insertion, scheduled task promotion, and
+// completion event handling. Blocks until the context is cancelled or Stop is called. The
+// service skips startup if Stop was called earlier, so a Run that starts after Stop
+// returns at once without starting anything.
 //
 // Concurrency: A service can have one active Run call at a time.
 func (s *orchestratorService) Run(ctx context.Context) {

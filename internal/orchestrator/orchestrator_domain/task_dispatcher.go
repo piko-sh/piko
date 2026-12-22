@@ -91,9 +91,17 @@ const (
 	// one pending rerun.
 	defaultMaxPendingReruns = 10_000
 
+	// defaultMaxStartupSweepTracked is the default number of new tasks due in the second of
+	// Start that the startup sweep remembers by ID.
+	defaultMaxStartupSweepTracked = 1 << 16
+
 	// defaultSweepInterval is how often a dispatcher re-dispatches due tasks whose messages
 	// may have been lost.
 	defaultSweepInterval = 30 * time.Second
+
+	// defaultMaintenancePassTimeout bounds one pass that purges old tasks and removes
+	// lapsed node leases.
+	defaultMaintenancePassTimeout = 5 * time.Minute
 )
 
 // DispatchRequirement reports whether the work a task would do is required.
@@ -270,6 +278,14 @@ type DispatcherConfig struct {
 	// default of 10,000.
 	MaxPendingReruns int
 
+	// MaxStartupSweepTracked bounds how many new tasks due in the same second as Start the
+	// startup sweep remembers by ID, so it does not publish them twice.
+	//
+	// Tasks due after that second are never read by the startup sweep and need no memory.
+	// Beyond the limit the startup sweep may publish a task twice, which is safe because
+	// claims are fenced by attempt. Zero or negative uses the default of 65,536.
+	MaxStartupSweepTracked int
+
 	// OverflowLimit bounds task references held outside the transport.
 	//
 	// At capacity, dispatch before startup and deferred dispatch return ErrOverflowFull;
@@ -281,6 +297,14 @@ type DispatcherConfig struct {
 	// Zero uses 30 seconds. A negative value disables periodic sweeps but retains the
 	// startup sweep.
 	SweepInterval time.Duration
+
+	// MaintenancePassTimeout bounds one maintenance pass, which purges old completed and
+	// failed tasks and removes lapsed node leases.
+	//
+	// The pass runs after the lost-message sweep with its own budget, so a large backlog
+	// does not delay the sweep. A purge that runs out of time stops and carries on in the
+	// next pass. Zero or negative uses the default of 5 minutes.
+	MaintenancePassTimeout time.Duration
 
 	// Transport selects how tasks reach workers. TransportAuto, the default, delivers them
 	// in-process when the event bus is node-local, and over the bus otherwise.
@@ -324,6 +348,17 @@ func (c DispatcherConfig) EffectiveMaxPendingReruns() int {
 	return defaultMaxPendingReruns
 }
 
+// EffectiveMaxStartupSweepTracked returns the configured limit on tasks the startup sweep
+// remembers by ID, falling back to the default when unset or non-positive.
+//
+// Returns int which is the effective limit.
+func (c DispatcherConfig) EffectiveMaxStartupSweepTracked() int {
+	if c.MaxStartupSweepTracked > 0 {
+		return c.MaxStartupSweepTracked
+	}
+	return defaultMaxStartupSweepTracked
+}
+
 // EffectiveSweepInterval returns how often to sweep for lost dispatches, falling back to
 // the default when unset.
 //
@@ -334,6 +369,17 @@ func (c DispatcherConfig) EffectiveSweepInterval() time.Duration {
 		return defaultSweepInterval
 	}
 	return c.SweepInterval
+}
+
+// EffectiveMaintenancePassTimeout returns how long one maintenance pass may run, falling
+// back to the default when unset or non-positive.
+//
+// Returns time.Duration which is the effective maintenance pass budget.
+func (c DispatcherConfig) EffectiveMaintenancePassTimeout() time.Duration {
+	if c.MaintenancePassTimeout > 0 {
+		return c.MaintenancePassTimeout
+	}
+	return defaultMaintenancePassTimeout
 }
 
 // EffectiveMaxRetryBackoff returns the configured cap on retry delays, falling back to
@@ -449,8 +495,10 @@ func DefaultDispatcherConfig() DispatcherConfig {
 		MaxRetryBackoff:         defaultMaxRetryBackoff,
 		ExecutorAbandonGrace:    defaultExecutorAbandonGrace,
 		MaxPendingReruns:        defaultMaxPendingReruns,
+		MaxStartupSweepTracked:  defaultMaxStartupSweepTracked,
 		OverflowLimit:           defaultOverflowLimit,
 		SweepInterval:           defaultSweepInterval,
+		MaintenancePassTimeout:  defaultMaintenancePassTimeout,
 		Transport:               TransportAuto,
 		SkipRecovery:            false,
 	}

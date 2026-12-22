@@ -286,3 +286,54 @@ type ProfilingStatus struct {
 	// Enabled is true when on-demand profiling is active.
 	Enabled bool
 }
+
+// GoScriptInspector exposes the ListGoScriptComponents RPC: the app's lang="gs" scripts as
+// the dev widget's GoScript tab shows them. It is the data port for GoScriptPanel.
+type GoScriptInspector interface {
+	Provider
+
+	// ListComponents returns every script with its last compile.
+	//
+	// Returns []GoScriptComponent which is the (possibly empty) list.
+	// Returns error when the call fails.
+	ListComponents(ctx context.Context) ([]GoScriptComponent, error)
+}
+
+// GoScriptComponent mirrors one GoScriptComponent of the RPC.
+type GoScriptComponent struct {
+	// Updated is when the script was last compiled.
+	Updated time.Time
+
+	// Source names the host file.
+	Source string
+
+	// Tag is the custom element name; empty for a page.
+	Tag string
+
+	// Kind is "component" or "page".
+	Kind string
+
+	// Generation is the product's content address; empty when the script failed.
+	Generation string
+
+	// Target is the browser target.
+	Target string
+
+	// Package is the goscript package path.
+	Package string
+
+	// Entry is the module the page imports.
+	Entry string
+
+	// NativeModule is the wasm-native module of a native build.
+	NativeModule string
+
+	// Diagnostics lists the problems of the last compile.
+	Diagnostics []string
+
+	// Explain holds goscript's explain remarks, when the app asked for them.
+	Explain []string
+
+	// UsesWasm reports whether the page loads WebAssembly for the script.
+	UsesWasm bool
+}

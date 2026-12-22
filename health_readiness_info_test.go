@@ -369,7 +369,7 @@ func TestHealthProbe_ReportsMissingMonitoringAsUnhealthy(t *testing.T) {
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
 			server := New()
-			server.Container = testCase.container
+			server.container.Store(testCase.container)
 
 			snapshot := server.HealthProbe().CheckReadiness(t.Context())
 
@@ -402,7 +402,7 @@ func TestHealthProbe_SamplesTheMonitoringReadinessTree(t *testing.T) {
 			}
 			opts := append([]Option{func(c *Container) { c.SetMonitoringService(monitoringService) }}, testCase.opts...)
 			server := New()
-			server.Container = bootstrap.NewContainer(opts...)
+			server.container.Store(bootstrap.NewContainer(opts...))
 
 			snapshot := server.HealthProbe().CheckReadiness(t.Context())
 

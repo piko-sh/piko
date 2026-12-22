@@ -12,11 +12,16 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// This project stands against fascism, authoritarianism, and all forms of
+// oppression. We built this to empower people, not to enable those who would
+// strip others of their rights and dignity.
+
 //go:build unix
 
 package browser
 
 import (
+	"errors"
 	"os/exec"
 	"syscall"
 )
@@ -29,16 +34,21 @@ func configureServerProcessGroup(command *exec.Cmd) {
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 }
 
-// killServerProcessTree kills the server's process group, falling back to the server
-// process alone when its group cannot be resolved.
+// killServerProcessTree kills the server's process group when the server was started in
+// one of its own, and otherwise the server process alone. Once the server has been
+// reaped, call it only straight after the reap: a child the server started may still be
+// running in the group, but a group with no members left frees the ID for reuse.
 //
 // Takes command (*exec.Cmd) which is the started server command.
 //
 // Returns error when the kill signal cannot be delivered.
 func killServerProcessTree(command *exec.Cmd) error {
-	pgid, err := syscall.Getpgid(command.Process.Pid)
-	if err != nil {
-		return command.Process.Kill()
+	if command.SysProcAttr == nil || !command.SysProcAttr.Setpgid {
+		return ignoreFinishedProcess(command.Process.Kill())
 	}
-	return syscall.Kill(-pgid, syscall.SIGKILL)
+	err := syscall.Kill(-command.Process.Pid, syscall.SIGKILL)
+	if errors.Is(err, syscall.ESRCH) {
+		return nil
+	}
+	return err
 }

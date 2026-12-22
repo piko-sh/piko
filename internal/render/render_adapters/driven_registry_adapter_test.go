@@ -678,7 +678,7 @@ func TestExtractComponentMetadata(t *testing.T) {
 			},
 		}
 
-		result := extractComponentMetadata(artefact, map[string]struct{}{}, "/artefacts")
+		result := extractComponentMetadata(artefact, map[string]struct{}{}, "/artefacts", nil)
 
 		assert.Nil(t, result)
 	})
@@ -692,7 +692,7 @@ func TestExtractComponentMetadata(t *testing.T) {
 			},
 		}
 
-		result := extractComponentMetadata(artefact, map[string]struct{}{}, "/artefacts")
+		result := extractComponentMetadata(artefact, map[string]struct{}{}, "/artefacts", nil)
 
 		assert.Nil(t, result)
 	})
@@ -710,7 +710,7 @@ func TestExtractComponentMetadata(t *testing.T) {
 			},
 		}
 
-		result := extractComponentMetadata(artefact, map[string]struct{}{"other-widget": {}}, "/artefacts")
+		result := extractComponentMetadata(artefact, map[string]struct{}{"other-widget": {}}, "/artefacts", nil)
 
 		assert.Nil(t, result)
 	})
@@ -731,7 +731,7 @@ func TestExtractComponentMetadata(t *testing.T) {
 			},
 		}
 
-		result := extractComponentMetadata(artefact, map[string]struct{}{"my-widget": {}}, "/artefacts")
+		result := extractComponentMetadata(artefact, map[string]struct{}{"my-widget": {}}, "/artefacts", nil)
 
 		require.NotNil(t, result)
 		assert.Equal(t, "my-widget", result.TagName)
@@ -745,7 +745,7 @@ func TestBuildComponentResults(t *testing.T) {
 	t.Run("empty artefacts returns empty map", func(t *testing.T) {
 		t.Parallel()
 
-		result := buildComponentResults(nil, map[string]struct{}{"test": {}}, "/artefacts")
+		result := buildComponentResults(nil, map[string]struct{}{"test": {}}, "/artefacts", nil)
 
 		assert.Empty(t, result)
 	})
@@ -781,7 +781,7 @@ func TestBuildComponentResults(t *testing.T) {
 		}
 
 		requested := map[string]struct{}{"widget-a": {}}
-		result := buildComponentResults(artefacts, requested, "/artefacts")
+		result := buildComponentResults(artefacts, requested, "/artefacts", nil)
 
 		assert.Len(t, result, 1)
 		assert.Contains(t, result, "widget-a")
@@ -1243,7 +1243,7 @@ func TestHotEditMovesTheComponentURLToTheEdit(t *testing.T) {
 
 	artefact, chains := hotEditedComponentArtefact()
 
-	meta := extractComponentMetadata(artefact, map[string]struct{}{"pp-button": {}}, "/_piko/assets")
+	meta := extractComponentMetadata(artefact, map[string]struct{}{"pp-button": {}}, "/_piko/assets", nil)
 
 	require.NotNil(t, meta)
 	assert.Equal(t, path.Join("/_piko/assets", chains.runtime[1].StorageKey), meta.BaseJSPath,

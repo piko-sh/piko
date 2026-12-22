@@ -122,3 +122,24 @@ func TestNewComponentTester_RendersTheBuiltTree(t *testing.T) {
 	assert.Equal(t, 1, view.QueryAST("h1").Len())
 	assert.Contains(t, view.HTMLString(), "Hello")
 }
+
+func TestNewTestRequestBuildsARequest(t *testing.T) {
+	t.Parallel()
+
+	request := NewTestRequest("GET", "/blog?page=2").Build(t.Context())
+	t.Cleanup(request.Release)
+
+	assert.Equal(t, "GET", request.Method())
+	assert.Equal(t, "/blog", request.URL().Path)
+}
+
+func TestNewComponentTesterAppliesOptions(t *testing.T) {
+	t.Parallel()
+
+	tester := NewComponentTester(t, nil, WithPageID("pages/about"))
+	require.NotNil(t, tester)
+
+	componentConfig := pikotest_dto.DefaultComponentConfig()
+	WithPageID("pages/home")(&componentConfig)
+	assert.Equal(t, "pages/home", componentConfig.PageID)
+}

@@ -114,6 +114,10 @@ var (
 // DataLoaderAdapterConfig holds configuration for DataLoaderRegistryAdapter. It specifies
 // cache capacities and TTLs for both component and SVG caches.
 type DataLoaderAdapterConfig struct {
+	// FrameworkAssets holds the server's SRI configuration and hashes; nil leaves component
+	// scripts without integrity attributes.
+	FrameworkAssets *daemon_frontend.FrameworkAssets
+
 	// Clock provides the current time for SVG snapshot expiry checks; nil uses the real
 	// system clock.
 	Clock clock.Clock
@@ -624,7 +628,7 @@ func NewDataLoaderRegistryAdapter(
 		svgSnapshotMu:          sync.Mutex{},
 	}
 
-	adapter.componentBulkLoader = createComponentBulkLoader(registryService, artefactServePath)
+	adapter.componentBulkLoader = createComponentBulkLoader(registryService, artefactServePath, daemon_frontend.OrDefault(config.FrameworkAssets))
 	adapter.svgBulkLoader = createSVGBulkLoader(registryService)
 	adapter.componentCache, adapter.svgCache = createCaches(config)
 
@@ -671,6 +675,7 @@ func applyConfigDefaults(config *DataLoaderAdapterConfig) *DataLoaderAdapterConf
 func createComponentBulkLoader(
 	registryService registry_domain.RegistryService,
 	artefactServePath string,
+	assets *daemon_frontend.FrameworkAssets,
 ) otter.BulkLoader[string, *render_dto.ComponentMetadata] {
 	return otter.BulkLoaderFunc[string, *render_dto.ComponentMetadata](
 		func(ctx context.Context, componentTypes []string) (map[string]*render_dto.ComponentMetadata, error) {
@@ -686,8 +691,8 @@ func createComponentBulkLoader(
 			}
 
 			requestedTypes := buildLookupSet(componentTypes)
-			results := buildComponentResults(artefacts, requestedTypes, artefactServePath)
-			attachRequiredModules(ctx, registryService, artefacts, results)
+			results := buildComponentResults(artefacts, requestedTypes, artefactServePath, assets)
+			attachRequiredModules(ctx, registryService, artefacts, results, assets)
 
 			return results, nil
 		},
@@ -706,8 +711,9 @@ func attachRequiredModules(
 	registryService registry_domain.RegistryService,
 	artefacts []*registry_dto.ArtefactMeta,
 	results map[string]*render_dto.ComponentMetadata,
+	assets *daemon_frontend.FrameworkAssets,
 ) {
-	scans := collectComponentModuleScans(artefacts, results)
+	scans := collectComponentModuleScans(artefacts, results, assets)
 	if len(scans) == 0 {
 		return
 	}
@@ -738,6 +744,7 @@ func attachRequiredModules(
 func collectComponentModuleScans(
 	artefacts []*registry_dto.ArtefactMeta,
 	results map[string]*render_dto.ComponentMetadata,
+	assets *daemon_frontend.FrameworkAssets,
 ) []componentModuleScan {
 	scans := make([]componentModuleScan, 0, len(artefacts))
 
@@ -752,7 +759,7 @@ func collectComponentModuleScans(
 			continue
 		}
 
-		serveVariant := selectComponentServeVariant(artefact, jsVariant)
+		serveVariant := selectComponentServeVariant(artefact, jsVariant, assets)
 		if serveVariant == nil {
 			continue
 		}
@@ -849,6 +856,7 @@ func scanComponentModules(
 	}
 
 	scan.meta.RequiredModules = extractRequiredModules(ctx, componentJS)
+	scan.meta.ChildTags = extractChildTags(componentJS, scan.meta.TagName)
 
 	return true
 }
@@ -869,8 +877,9 @@ func scanComponentModules(
 func selectComponentServeVariant(
 	artefact *registry_dto.ArtefactMeta,
 	jsVariant *registry_dto.Variant,
+	assets *daemon_frontend.FrameworkAssets,
 ) *registry_dto.Variant {
-	if !daemon_frontend.IsSRIEnabled() {
+	if !assets.IsSRIEnabled() {
 		return jsVariant
 	}
 
@@ -979,11 +988,12 @@ func buildComponentResults(
 	artefacts []*registry_dto.ArtefactMeta,
 	requestedTypes map[string]struct{},
 	artefactServePath string,
+	assets *daemon_frontend.FrameworkAssets,
 ) map[string]*render_dto.ComponentMetadata {
 	results := make(map[string]*render_dto.ComponentMetadata, len(artefacts))
 
 	for _, artefact := range artefacts {
-		if meta := extractComponentMetadata(artefact, requestedTypes, artefactServePath); meta != nil {
+		if meta := extractComponentMetadata(artefact, requestedTypes, artefactServePath, assets); meta != nil {
 			results[meta.TagName] = meta
 		}
 	}
@@ -1005,6 +1015,7 @@ func extractComponentMetadata(
 	artefact *registry_dto.ArtefactMeta,
 	requestedTypes map[string]struct{},
 	artefactServePath string,
+	assets *daemon_frontend.FrameworkAssets,
 ) *render_dto.ComponentMetadata {
 	jsVariant := findJSVariant(artefact)
 	if jsVariant == nil {
@@ -1020,14 +1031,15 @@ func extractComponentMetadata(
 		return nil
 	}
 
-	serveVariant := selectComponentServeVariant(artefact, jsVariant)
+	serveVariant := selectComponentServeVariant(artefact, jsVariant, assets)
 
 	return &render_dto.ComponentMetadata{
 		TagName:         tagName,
 		BaseJSPath:      path.Join(artefactServePath, serveVariant.StorageKey),
 		DefaultCSS:      "",
-		SRIHash:         daemon_frontend.FilterSRIHash(serveVariant.SRIHash),
+		SRIHash:         assets.FilterSRIHash(serveVariant.SRIHash),
 		RequiredModules: nil,
+		ChildTags:       nil,
 	}
 }
 

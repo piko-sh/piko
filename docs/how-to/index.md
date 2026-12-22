@@ -45,6 +45,7 @@ Choose a task below. If you are building your first site, start with the [tutori
 ## Client components
 
 - [How to add reactive state to a client component](client-components/reactivity.md)
+- [How to write a client component in GoScript](client-components/goscript.md)
 - [How to handle events in a client component](client-components/events.md)
 - [How to use the event bus for cross-component messaging](client-components/event-bus.md)
 - [How to share state between client components](client-components/share-state-between-components.md)

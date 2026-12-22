@@ -1238,7 +1238,7 @@ func TestPopGCHints(t *testing.T) {
 		_, err := core.PopGCHints(t.Context(), 0)
 
 		require.NoError(t, err, "pop must succeed")
-		assert.Equal(t, defaultGCHintLimit, seenLimit, "non-positive limit must default")
+		assert.Equal(t, registry_dto.DefaultGCBatchSize, seenLimit, "non-positive limit must default")
 	})
 
 	t.Run("oversized limit is clamped", func(t *testing.T) {
@@ -1252,10 +1252,10 @@ func TestPopGCHints(t *testing.T) {
 		}
 		core := newStubCore(newFakeDB(t), stub)
 
-		_, err := core.PopGCHints(t.Context(), maxGCHintLimit+1000)
+		_, err := core.PopGCHints(t.Context(), registry_dto.MaxGCHintPageSize+1000)
 
 		require.NoError(t, err, "pop must succeed")
-		assert.Equal(t, maxGCHintLimit, seenLimit, "oversized limit must be clamped")
+		assert.Equal(t, registry_dto.MaxGCHintPageSize, seenLimit, "oversized limit must be clamped")
 	})
 
 	t.Run("driver error is wrapped", func(t *testing.T) {

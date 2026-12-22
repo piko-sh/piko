@@ -620,7 +620,7 @@ func (op *buildOperation) runStaticAssetBuild(
 		&op.container.websiteConfig, buildPathsConfig, registryService,
 		orchestratorService, bridge, eventBus, renderer, resolver,
 		op.container.externalComponents, buildFactory,
-		append([]lifecycle_adapters.BuildServiceOption{lifecycle_adapters.WithLeftoverAdoption()}, opts...)...,
+		append([]lifecycle_adapters.BuildServiceOption{lifecycle_adapters.WithLeftoverAdoption(), lifecycle_adapters.WithFrameworkAssets(op.container.FrameworkAssets())}, opts...)...,
 	)
 	defer orchestratorService.Stop()
 	result, err := buildService.RunBuild(ctx)

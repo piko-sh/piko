@@ -62,13 +62,6 @@
 //  7. Resolver placeholders (e.g., "env:SECRET_KEY")
 //  8. Validation (via pluggable StructValidator interface)
 //
-// # Website configuration
-//
-// [ResolveWebsiteConfig] validates the programmatic configuration when supplied.
-// Otherwise it reads config.json at the project root and warns about unknown keys.
-// [WithWebsiteConfigMaxBytes] overrides the default file size limit. The server warns
-// when its [WebsiteConfigFingerprint] differs from the generated manifest.
-//
 // # Thread safety
 //
 // [Loader] instances are not safe for concurrent use during Load, but multiple loaders

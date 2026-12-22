@@ -1,0 +1,15 @@
+#piko.aot-types/1
+fn 52 1 63 2 a
+lit 52 1 0 ResolvedToastsConfig
+fn 65 1 70 2 ana
+fn 72 1 83 2 an
+fn 146 1 223 2 aa
+lit 146 1 0 ToastController
+fn 225 1 241 2 a
+use 225 1 duration ShowToastDetail
+lit 225 1 0 ShowToastDetail
+field defaultDuration n
+field maxVisible n
+type ResolvedToastsConfig position:v defaultDuration:n maxVisible:n
+type ShowToastDetail message:v variant:v duration:v
+type ToastController show:v destroy:v

@@ -56,8 +56,16 @@ type EmbeddedAsset struct {
 //
 // Returns *EmbeddedAsset which is always nil.
 // Returns bool which is always false to signal "not found".
-func GetAsset(_ context.Context, _ string) (*EmbeddedAsset, bool) {
+func (assets *FrameworkAssets) GetAsset(_ context.Context, _ string) (*EmbeddedAsset, bool) {
 	return nil, false
+}
+
+// hasAsset always reports false in WASM builds, where there is no asset store (see
+// GetAsset).
+//
+// Returns bool which is always false.
+func (assets *FrameworkAssets) hasAsset(_ string) bool {
+	return false
 }
 
 // DetermineBestAssetPath returns the base path unchanged in WASM builds. The full
@@ -67,7 +75,7 @@ func GetAsset(_ context.Context, _ string) (*EmbeddedAsset, bool) {
 // Takes basePath (string) which is returned as-is.
 //
 // Returns string equal to basePath.
-func DetermineBestAssetPath(_ context.Context, basePath, _ string) string {
+func (assets *FrameworkAssets) DetermineBestAssetPath(_ context.Context, basePath, _ string) string {
 	return basePath
 }
 
@@ -75,7 +83,7 @@ func DetermineBestAssetPath(_ context.Context, basePath, _ string) string {
 // embedded_frontend_templates.go file (`//go:build !js`).
 //
 // Returns error which is always nil.
-func InitAssetStore(_ context.Context) error {
+func (assets *FrameworkAssets) InitAssetStore(_ context.Context) error {
 	return nil
 }
 
@@ -83,6 +91,9 @@ func InitAssetStore(_ context.Context) error {
 // against.
 //
 // Returns error which is always nil.
-func RegisterCustomModule(_ context.Context, _ string, _ []byte, _ string) error {
+func (assets *FrameworkAssets) RegisterCustomModule(_ context.Context, _ string, _ []byte, _ string) error {
 	return nil
 }
+
+// FrameworkVariants is empty in the browser playground build.
+func FrameworkVariants() []FrameworkAsset { return nil }

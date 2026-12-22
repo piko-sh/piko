@@ -344,7 +344,7 @@ func (d *document) getHandlerHover(ctx *PKHoverContext) (*protocol.Hover, error)
 		return nil, nil
 	}
 
-	clientScript, found := sfcResult.ClientScript()
+	clientScript, found := sfcResult.JavaScriptScript()
 	if !found || clientScript.Content == "" {
 		return d.makeSimpleHover(ctx, "Event handler (no client script)")
 	}

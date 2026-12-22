@@ -161,11 +161,32 @@ type daemonService struct {
 	// watchMode points to the build config's WatchMode flag.
 	watchMode *bool
 
+	// inProcHandler is the handler InProcessHandler prepared; nil until it is first called.
+	inProcHandler http.Handler
+
+	// inProcCancel cancels the context of the in-process build-notification listener; nil
+	// when no in-process subscription is live. Guarded by inProcMu.
+	inProcCancel context.CancelCauseFunc
+
+	// inProcUnsubscribe ends the in-process coordinator subscription; nil when no
+	// in-process subscription is live. Guarded by inProcMu.
+	inProcUnsubscribe func()
+
 	// daemonConfig holds resolved network and health probe values as plain types.
 	daemonConfig DaemonConfig
 
+	// inProcWg tracks the in-process build-notification listener goroutine so Stop can
+	// wait for it to exit.
+	inProcWg sync.WaitGroup
 	// stopOnce guards single closure of the stop channel.
 	stopOnce sync.Once
+
+	// inProcOnce guards the single preparation performed by InProcessHandler.
+	inProcOnce sync.Once
+
+	// inProcMu guards inProcCancel and inProcUnsubscribe, and orders the in-process
+	// subscription against Stop.
+	inProcMu sync.Mutex
 }
 
 // fallbackSignalNotifier implements SignalNotifier using signal.NotifyContext. It is used
@@ -254,6 +275,8 @@ func (ds *daemonService) Stop(ctx context.Context) error {
 	l.Internal(ctx, "Stopping SEO artefact generation...")
 	ds.seo.stop(errSEOGenerationStopped)
 
+	ds.endInProcessSubscription(ctx)
+
 	l.Internal(ctx, "Stopping orchestrator service")
 	if ds.orchestratorService != nil {
 		ds.orchestratorService.Stop()
@@ -276,6 +299,115 @@ func (ds *daemonService) Stop(ctx context.Context) error {
 // Returns http.Handler which processes incoming HTTP requests.
 func (ds *daemonService) GetHandler() http.Handler {
 	return ds.finalRouter
+}
+
+// InProcessHandler prepares the daemon to serve requests without a network listener and
+// returns the final router wrapped with the same trace-context extraction and pooled
+// PikoRequestCtx carrier the main server uses.
+//
+// Production daemons turn watch mode off, as RunProd does. Development daemons subscribe
+// to coordinator build notifications, as RunDev does, and keep the subscription until
+// Stop. Only the first call prepares anything; later calls return the same handler.
+//
+// The handler implements InProcessGate: the embedder closes it to refuse new requests
+// with 503 and waits for the admitted ones before stopping the daemon.
+//
+// Returns http.Handler which serves requests in-process and is safe for concurrent use.
+func (ds *daemonService) InProcessHandler(ctx context.Context) http.Handler {
+	ds.inProcOnce.Do(func() {
+		ds.prepareInProcess(ctx)
+	})
+	return ds.inProcHandler
+}
+
+// prepareInProcess builds the in-process handler, then applies the run-mode side effects
+// RunProd or RunDev would apply, without starting any listener. The handler is built
+// first so that a later call still gets a handler if a side effect panics, because the
+// sync.Once that guards this method is spent either way.
+func (ds *daemonService) prepareInProcess(ctx context.Context) {
+	ctx, l := logger_domain.From(ctx, log)
+
+	ds.inProcHandler = newInProcessHandler(ds.createTracingHandler())
+
+	if ds.daemonConfig.DevelopmentMode {
+		ds.subscribeInProcess(ctx)
+	} else if ds.watchMode != nil {
+		*ds.watchMode = false
+	}
+
+	l.Internal(ctx, "In-process handler prepared",
+		logger_domain.Bool("development_mode", ds.daemonConfig.DevelopmentMode))
+}
+
+// subscribeInProcess subscribes an in-process development daemon to coordinator build
+// notifications, as RunDev does, and tracks the listener goroutine so that Stop can wait
+// for it to exit. It does nothing when there is no coordinator or Stop has already begun.
+//
+// Spawns a goroutine that handles build notifications until Stop cancels its context.
+func (ds *daemonService) subscribeInProcess(ctx context.Context) {
+	ctx, l := logger_domain.From(ctx, log)
+
+	ds.inProcMu.Lock()
+	defer ds.inProcMu.Unlock()
+
+	if ds.stopRequested() {
+		l.Internal(ctx, "Stop already requested; not subscribing to build notifications")
+		return
+	}
+	if ds.buildEvents == nil {
+		return
+	}
+
+	subCtx, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
+	notifications, unsubscribe := ds.buildEvents.Subscribe("daemon-watcher")
+	ds.inProcCancel = cancel
+	ds.inProcUnsubscribe = unsubscribe
+	ds.inProcWg.Go(func() {
+		ds.handleBuildNotifications(subCtx, notifications)
+	})
+}
+
+// endInProcessSubscription ends the in-process build-notification subscription when one
+// is live: it unsubscribes from the coordinator, cancels the listener's context (which
+// releases the listener even if the coordinator never closes its channel) and waits for
+// the listener goroutine to exit, so no build notification can start SEO work after Stop
+// has waited for it.
+func (ds *daemonService) endInProcessSubscription(ctx context.Context) {
+	ctx, l := logger_domain.From(ctx, log)
+
+	ds.inProcMu.Lock()
+	unsubscribe := ds.inProcUnsubscribe
+	cancel := ds.inProcCancel
+	ds.inProcUnsubscribe = nil
+	ds.inProcCancel = nil
+	ds.inProcMu.Unlock()
+
+	if cancel == nil {
+		return
+	}
+
+	l.Internal(ctx, "Ending in-process build notification subscription...")
+	if unsubscribe != nil {
+		unsubscribe()
+	}
+	cancel(errors.New("daemon stopped"))
+	ds.inProcWg.Wait()
+}
+
+// stopRequested reports whether Stop has begun, which is when the stop channel is closed.
+// A daemon without a stop channel is never considered stopped.
+//
+// Returns bool which is true once Stop has closed the stop channel.
+func (ds *daemonService) stopRequested() bool {
+	if ds.stopChan == nil {
+		return false
+	}
+	select {
+	case <-ds.stopChan:
+		return true
+	default:
+		return false
+	}
 }
 
 // launchDaemonProcess starts the main daemon process in a background task, running the
@@ -489,6 +621,12 @@ func NewService(dependencies *DaemonServiceDependencies) DaemonService {
 		stopChan:            make(chan struct{}),
 		stopOnce:            sync.Once{},
 		seo:                 nil,
+		inProcHandler:       nil,
+		inProcCancel:        nil,
+		inProcUnsubscribe:   nil,
+		inProcWg:            sync.WaitGroup{},
+		inProcOnce:          sync.Once{},
+		inProcMu:            sync.Mutex{},
 	}
 	service.seo = newSEOCoalescer(service.regenerateSEOArtefacts)
 	return service

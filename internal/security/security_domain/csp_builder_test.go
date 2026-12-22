@@ -812,3 +812,34 @@ func TestCSPBuilder_Presets(t *testing.T) {
 		}
 	})
 }
+
+func TestCSPBuilder_ExtendScriptSrc(t *testing.T) {
+	testCases := []struct {
+		name     string
+		builder  *CSPBuilder
+		expected string
+	}{
+		{
+			name:     "starts from default-src when script-src is unset",
+			builder:  NewCSPBuilder().DefaultSrc(Self).ExtendScriptSrc(WasmUnsafeEval),
+			expected: "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'",
+		},
+		{
+			name:     "adds to an existing script-src without repeating a source",
+			builder:  NewCSPBuilder().DefaultSrc(None).ScriptSrc(Self).ExtendScriptSrc(Self, WasmUnsafeEval),
+			expected: "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'",
+		},
+		{
+			name:     "without default-src it is the sources alone",
+			builder:  NewCSPBuilder().ExtendScriptSrc(WasmUnsafeEval),
+			expected: "script-src 'wasm-unsafe-eval'",
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.builder.Build(); got != tc.expected {
+				t.Errorf("Build() = %q, want %q", got, tc.expected)
+			}
+		})
+	}
+}

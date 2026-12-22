@@ -181,3 +181,14 @@ func TestSRIAndModuleHTML_ConcurrentResetAndReadSafe(t *testing.T) {
 	})
 	waitGroup.Wait()
 }
+
+func TestFilterSRIHash(t *testing.T) {
+	assets := &FrameworkAssets{}
+	t.Cleanup(assets.ResetSRIState)
+
+	assets.ResetSRIState()
+	assert.Empty(t, assets.FilterSRIHash("sha384-abc"))
+
+	assets.SetSRIEnabled(true)
+	assert.Equal(t, "sha384-abc", assets.FilterSRIHash("sha384-abc"))
+}

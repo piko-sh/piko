@@ -19,6 +19,10 @@
 package persistence
 
 import (
+	"flag"
+	"os"
+	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -28,6 +32,13 @@ import (
 	"piko.sh/piko/internal/orchestrator/orchestrator_domain"
 	"piko.sh/piko/internal/persistence/persistence_schema/wal_records_pwk"
 	"piko.sh/piko/internal/registry/registry_dto"
+	"piko.sh/piko/internal/wal/wal_adapters/driven_disk"
+	"piko.sh/piko/internal/wal/wal_domain"
+)
+
+var (
+	// updateTaskGolden rewrites testdata/task_v3.bin from the current encoder.
+	updateTaskGolden = flag.Bool("update", false, "rewrite testdata/task_v3.bin from the current encoder")
 )
 
 func TestStringKeyCodec_RoundTrip(t *testing.T) {
@@ -358,4 +369,157 @@ func TestArtefactMetaCodec_InvalidRecord(t *testing.T) {
 	require.NoError(t, err)
 	_, err = codec.DecodeValue(record)
 	require.Error(t, err, "a record whose metadata is not an artefact frame is rejected")
+}
+
+// goldenTask returns the task the testdata fixtures hold; index sets its ID and count.
+func goldenTask(index int) *orchestrator_domain.Task {
+	base := time.Date(2026, 3, 14, 15, 9, 26, 535897932, time.UTC)
+	return &orchestrator_domain.Task{
+		ID:                 "task-" + string(rune('a'+index)),
+		WorkflowID:         "workflow-1",
+		Executor:           "email.send",
+		Status:             orchestrator_domain.StatusRetrying,
+		LastError:          "smtp: connection refused",
+		DeduplicationKey:   "dedupe-key",
+		BuildTag:           "build-42",
+		OwnerInstance:      "instance-7",
+		Attempt:            3,
+		Config:             orchestrator_domain.TaskConfig{Timeout: 30 * time.Second, MaxRetries: 5, Priority: orchestrator_domain.TaskPriority(2)},
+		Background:         true,
+		ExecuteAt:          base,
+		CreatedAt:          base.Add(-time.Hour),
+		UpdatedAt:          base.Add(time.Minute),
+		ScheduledExecuteAt: base.Add(2 * time.Minute),
+		LastPublishedAt:    base.Add(3 * time.Minute),
+		Payload: map[string]any{
+			"recipient": "someone@example.com",
+			"count":     float64(index + 1),
+			"ratio":     0.25,
+			"flags":     []any{true, false, nil, "x", float64(-7)},
+			"nested":    map[string]any{"depth": float64(2), "name": "inner"},
+		},
+		Result: map[string]any{"status": "queued", "attempts": float64(3)},
+		Rerun: &orchestrator_domain.RerunRequest{
+			ID:      "rerun-1",
+			Config:  orchestrator_domain.TaskConfig{Timeout: time.Minute, MaxRetries: 1, Priority: orchestrator_domain.TaskPriority(1)},
+			Payload: map[string]any{"reason": "manual"},
+		},
+	}
+}
+
+// goldenSnapshotEntries returns the entries the testdata snapshot fixtures hold.
+func goldenSnapshotEntries() []wal_domain.Entry[string, *orchestrator_domain.Task] {
+	var entries []wal_domain.Entry[string, *orchestrator_domain.Task]
+	for index := range 3 {
+		task := goldenTask(index)
+		entries = append(entries, wal_domain.Entry[string, *orchestrator_domain.Task]{
+			Operation: wal_domain.OpSet, Key: task.ID, Value: task,
+			Timestamp: time.Date(2026, 3, 14, 15, 0, index, 0, time.UTC).UnixNano(),
+		})
+	}
+	return append(entries, wal_domain.Entry[string, *orchestrator_domain.Task]{
+		Operation: wal_domain.OpDelete, Key: "task-z", Timestamp: time.Date(2026, 3, 14, 15, 1, 0, 0, time.UTC).UnixNano(),
+	})
+}
+
+// readGolden returns the bytes of a file under testdata.
+func readGolden(t *testing.T, name string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("testdata", name))
+	require.NoError(t, err)
+	return data
+}
+
+func TestTaskCodec_DecodesVersion2Golden(t *testing.T) {
+	data := readGolden(t, "task_v2.bin")
+	require.Equal(t, taskCodecVersion2, data[0])
+	decoded, err := TaskCodec{}.DecodeValue(data)
+	require.NoError(t, err)
+	assertSameTask(t, goldenTask(0), decoded)
+}
+
+func TestTaskCodec_EncodesVersion3Golden(t *testing.T) {
+	encoded, err := p15TaskCodec{}.EncodeValue(goldenTask(0))
+	require.NoError(t, err)
+	if *updateTaskGolden {
+		require.NoError(t, os.WriteFile(filepath.Join("testdata", "task_v3.bin"), encoded, 0o600))
+	}
+	data := readGolden(t, "task_v3.bin")
+	require.Equal(t, taskCodecVersion3, data[0])
+	assert.Equal(t, data, encoded, "the encoder writes the golden bytes")
+	decoded, err := p15TaskCodec{}.DecodeValue(data)
+	require.NoError(t, err)
+	assertSameTask(t, goldenTask(0), decoded)
+}
+
+func TestTaskCodec_LoadsGoldenSnapshots(t *testing.T) {
+	for _, testCase := range []struct {
+		file       string
+		compressed bool
+	}{
+		{file: "snapshot_v1.bin", compressed: false},
+		{file: "snapshot_v1_zstd.bin", compressed: true},
+	} {
+		t.Run(testCase.file, func(t *testing.T) {
+			directory := t.TempDir()
+			config := wal_domain.Config{Dir: directory, EnableCompression: testCase.compressed}.WithDefaults()
+			require.NoError(t, os.WriteFile(filepath.Join(directory, config.SnapshotFileName), readGolden(t, testCase.file), 0o600))
+			snapshot, err := driven_disk.NewDiskSnapshot(t.Context(), config, newTaskBinaryCodec())
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, snapshot.Close()) })
+
+			want := goldenSnapshotEntries()
+			var loaded []wal_domain.Entry[string, *orchestrator_domain.Task]
+			for entry, err := range snapshot.Load(t.Context()) {
+				require.NoError(t, err)
+				loaded = append(loaded, entry)
+			}
+			require.Len(t, loaded, len(want))
+			for index := range want {
+				assert.Equal(t, want[index].Operation, loaded[index].Operation)
+				assert.Equal(t, want[index].Key, loaded[index].Key)
+				assert.Equal(t, want[index].Timestamp, loaded[index].Timestamp)
+				if want[index].Value != nil {
+					assertSameTask(t, want[index].Value, loaded[index].Value)
+				}
+			}
+		})
+	}
+}
+
+func TestTaskCodec_RejectsUnknownBinaryVersion(t *testing.T) {
+	for _, version := range []byte{0x00, 0x01, 0x04, 0x08, 0x1f} {
+		_, err := p15TaskCodec{}.DecodeValue([]byte{version, 0x00, 0x00})
+		require.ErrorIs(t, err, ErrUnsupportedTaskCodecVersion, "version %d", version)
+		assert.ErrorContains(t, err, "version "+strconv.Itoa(int(version)))
+	}
+}
+
+func TestTaskCodec_DecodesJSONWithLeadingWhitespace(t *testing.T) {
+	for _, prefix := range []string{" ", "\t", "\n", "\r\n"} {
+		decoded, err := p15TaskCodec{}.DecodeValue([]byte(prefix + `{"ID":"spaced","Status":"PENDING"}`))
+		require.NoError(t, err)
+		assert.Equal(t, "spaced", decoded.ID)
+	}
+}
+
+func TestTaskCodec_EqualMapsEncodeToEqualBytes(t *testing.T) {
+	payload := make(map[string]any, 40)
+	for index := range 40 {
+		payload["key-"+strconv.Itoa(index)] = map[string]any{"a": float64(index), "b": "x", "c": []any{"y"}}
+	}
+	task := &orchestrator_domain.Task{ID: "sorted", Payload: payload, Result: map[string]any{"z": true, "a": false, "m": nil}}
+	first, err := TaskCodec{}.EncodeValue(task)
+	require.NoError(t, err)
+	for range 20 {
+		again, err := TaskCodec{}.EncodeValue(task)
+		require.NoError(t, err)
+		require.Equal(t, first, again)
+	}
+}
+
+func TestTaskCodec_SizeHintMatchesEstimate(t *testing.T) {
+	for _, task := range []*orchestrator_domain.Task{nil, goldenTask(0), {ID: "bare"}} {
+		assert.Equal(t, taskSizeEstimate(task), p15TaskCodec{}.SizeHint(task))
+	}
 }

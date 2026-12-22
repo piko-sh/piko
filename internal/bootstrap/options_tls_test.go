@@ -225,3 +225,26 @@ func TestWithMonitoringTLS_WithMTLS(t *testing.T) {
 	assert.Equal(t, uint16(tls.VersionTLS13), monitoringConfig.TLS.MinVersion)
 	assert.True(t, monitoringConfig.TLS.HotReload)
 }
+
+func TestWithTLS_EnablesTLSAndAppliesOptions(t *testing.T) {
+	t.Parallel()
+
+	c := NewContainer(WithTLS(WithTLSCertFile("/certs/server.pem"), WithTLSRedirectHTTP(8080)))
+
+	tlsConfig := c.configServerOverrides.Network.TLS
+	require.NotNil(t, tlsConfig.Enabled)
+	assert.True(t, *tlsConfig.Enabled)
+	assert.Equal(t, "/certs/server.pem", *tlsConfig.CertFile)
+	assert.Equal(t, "8080", *tlsConfig.RedirectHTTPPort)
+}
+
+func TestWithHealthTLS_EnablesTLSAndAppliesOptions(t *testing.T) {
+	t.Parallel()
+
+	c := NewContainer(WithHealthTLS(WithHealthTLSCertFile("/certs/health.pem")))
+
+	tlsConfig := c.configServerOverrides.HealthProbe.TLS
+	require.NotNil(t, tlsConfig.Enabled)
+	assert.True(t, *tlsConfig.Enabled)
+	assert.Equal(t, "/certs/health.pem", *tlsConfig.CertFile)
+}

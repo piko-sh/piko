@@ -18,6 +18,7 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { trace, traceLog, traceAsync } from '@/pk/trace';
+import type { TraceInspectionHandle } from '@/pk/trace';
 
 describe('trace (PK Tracing)', () => {
     beforeEach(() => {
@@ -308,5 +309,101 @@ describe('trace (PK Tracing)', () => {
             expect(entries).toHaveLength(1);
             expect(entries[0].name).toBe('failingFn');
         });
+    });
+});
+
+describe('native inspection tracing', () => {
+    const globalRecord = globalThis as unknown as Record<symbol, TraceInspectionHandle | undefined>;
+
+    function inspectionHandle(): TraceInspectionHandle {
+        const handle = globalRecord[Symbol.for('piko.debug.trace')];
+        if (!handle) {
+            throw new Error('inspection handle is not published');
+        }
+        return handle;
+    }
+
+    beforeEach(() => {
+        vi.spyOn(console, 'log').mockImplementation(() => {});
+        trace.clear();
+    });
+
+    afterEach(() => {
+        trace.disableInspection();
+        trace.disable();
+        trace.clear();
+        document.body.innerHTML = '';
+        vi.restoreAllMocks();
+    });
+
+    it('publishes the supported inspection hook version', () => {
+        expect(inspectionHandle().hookVersion).toBe(1);
+    });
+
+    it('reports bounded capture loss and clears it explicitly', () => {
+        trace.enable();
+        for (let index = 0; index < 1005; index++) {
+            trace.recordSpan(`render.patch.${index}`, 1);
+        }
+
+        const snapshot = trace.snapshot();
+        expect(snapshot.entries).toHaveLength(1000);
+        expect(snapshot.dropped).toBe(5);
+        expect(snapshot.entries[0].name).toBe('render.patch.5');
+        expect(snapshot.entries[999].name).toBe('render.patch.1004');
+
+        trace.clear();
+        expect(trace.snapshot().dropped).toBe(0);
+        expect(trace.getEntries()).toHaveLength(0);
+    });
+
+    it('counts every entry in the metrics once the buffer has wrapped', () => {
+        trace.enable();
+        for (let index = 0; index < 1200; index++) {
+            trace.recordSpan('render.patch', 1);
+        }
+
+        expect(trace.getMetrics()['render.patch'].count).toBe(1000);
+    });
+
+    it('cuts long span details and records nothing while disabled', () => {
+        trace.enable();
+        trace.recordSpan('render.vdom', 3, 'x'.repeat(1000));
+        expect(trace.snapshot().entries[0].metadata?.detail).toHaveLength(256);
+
+        trace.disable();
+        trace.recordSpan('render.vdom', 5);
+        expect(trace.getEntries()).toHaveLength(1);
+    });
+
+    it('publishes a handle that drives the shared tracer', () => {
+        const handle = inspectionHandle();
+        trace.enable();
+
+        expect(handle.isEnabled()).toBe(true);
+        handle.mark('ready');
+        expect(handle.snapshot().markers[0].name).toBe('ready');
+
+        handle.disable();
+        expect(trace.isEnabled()).toBe(false);
+    });
+
+    it('turns tracing on through the handle without the dev widget and holds it on', () => {
+        inspectionHandle().enable();
+
+        expect(trace.isEnabled()).toBe(true);
+        trace.disable();
+        expect(trace.isEnabled()).toBe(true);
+
+        inspectionHandle().disable();
+        expect(trace.isEnabled()).toBe(false);
+    });
+
+    it('turns tracing on through the handle while the dev widget is on the page', () => {
+        document.body.appendChild(document.createElement('piko-dev-widget'));
+
+        inspectionHandle().enable();
+
+        expect(trace.isEnabled()).toBe(true);
     });
 });

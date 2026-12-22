@@ -22,6 +22,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"hash/crc32"
+	"slices"
 
 	"piko.sh/piko/internal/mem"
 	"piko.sh/piko/internal/wal/wal_domain"
@@ -65,6 +66,15 @@ const (
 
 	// maxTagSize is the largest allowed size for a single tag in bytes.
 	maxTagSize = 1024
+
+	// appendBufferCapacity is the smallest pooled buffer capacity a log entry from an
+	// appending codec starts with. A value codec with a size hint can ask for more; larger
+	// entries grow out of it.
+	appendBufferCapacity = 1024
+
+	// appendKeySizeEstimate is the number of bytes reserved for a key when sizing a
+	// buffer from a value's size hint.
+	appendKeySizeEstimate = 64
 )
 
 var (
@@ -99,6 +109,15 @@ type BinaryCodec[K comparable, V any] struct {
 
 	// fastValueCodec encodes and decodes values for fast WAL operations.
 	fastValueCodec wal_domain.FastValueCodec[V]
+
+	// appendKeyCodec appends keys to a buffer; nil if not supported.
+	appendKeyCodec wal_domain.AppendKeyCodec[K]
+
+	// appendValueCodec appends values to a buffer; nil if not supported.
+	appendValueCodec wal_domain.AppendValueCodec[V]
+
+	// valueSizeHint estimates the encoded size of values; nil if not supported.
+	valueSizeHint wal_domain.SizeHintValueCodec[V]
 }
 
 // Encode serialises an entry to bytes.
@@ -536,6 +555,15 @@ func (c *BinaryCodec[K, V]) encodeWithLengthAndCRC(entry wal_domain.Entry[K, V])
 		if c.fastKeyCodec != nil && c.fastValueCodec != nil {
 			return c.encodeWithLengthAndCRCFast(entry)
 		}
+		if c.appends() {
+			pool, buffer := GetByteBuffer(c.appendCapacity(entry))
+			buffer, err := c.AppendWithLengthAndCRC(buffer, entry)
+			if err != nil {
+				PutByteBuffer(pool, buffer)
+				return EncodeResult{}, fmt.Errorf("encoding entry payload: %w", err)
+			}
+			return EncodeResult{Data: buffer, pool: pool}, nil
+		}
 		return c.encodeWithLengthAndCRCSlow(entry)
 	}
 
@@ -599,6 +627,177 @@ func (c *BinaryCodec[K, V]) encodeWithLengthAndCRCSlow(entry wal_domain.Entry[K,
 	binary.BigEndian.PutUint32(buffer[lengthSize:lengthSize+crcSize], crc32.Checksum(payload, crcTable))
 
 	return EncodeResult{Data: buffer, pool: pool}, nil
+}
+
+// AppendWithLengthAndCRC appends an entry framed exactly as EncodeWithLengthAndCRC frames
+// it: a length prefix, a CRC32 checksum, then the payload.
+//
+// Encoding into the caller's buffer lets a writer frame many entries without a buffer
+// per entry.
+//
+// Takes buffer ([]byte) which is the encoding so far.
+// Takes entry (wal_domain.Entry[K, V]) which is the entry to append.
+//
+// Returns []byte which is the extended buffer.
+// Returns error when encoding fails, or wraps wal_domain.ErrEntryTooLarge when the
+// framed entry is larger than readers accept; the buffer is then returned as it was.
+func (c *BinaryCodec[K, V]) AppendWithLengthAndCRC(buffer []byte, entry wal_domain.Entry[K, V]) ([]byte, error) {
+	start := len(buffer)
+	var frame [lengthSize + crcSize]byte
+	buffer = append(buffer, frame[:]...)
+	buffer, err := c.appendPayload(buffer, entry)
+	if err != nil {
+		return buffer[:start], err
+	}
+	payload := buffer[start+lengthSize+crcSize:]
+	if size := crcSize + len(payload); size > maxEntrySize {
+		return buffer[:start], fmt.Errorf("%w: %d bytes, limit %d", wal_domain.ErrEntryTooLarge, size, maxEntrySize)
+	}
+	binary.BigEndian.PutUint32(buffer[start:], safeconv.IntToUint32(crcSize+len(payload)))
+	binary.BigEndian.PutUint32(buffer[start+lengthSize:], crc32.Checksum(payload, crcTable))
+	return buffer, nil
+}
+
+// appendCapacity returns the pooled buffer capacity to frame an entry in, using the
+// value codec's size hint when it has one so large entries do not grow out of the pool.
+// The capacity never exceeds the largest entry a reader accepts.
+//
+// Takes entry (wal_domain.Entry[K, V]) which is the entry to be framed.
+//
+// Returns int which is the capacity in bytes.
+func (c *BinaryCodec[K, V]) appendCapacity(entry wal_domain.Entry[K, V]) int {
+	if c.valueSizeHint == nil || entry.Operation != wal_domain.OpSet {
+		return appendBufferCapacity
+	}
+	hint := lengthSize + crcSize + minPayloadSize + appendKeySizeEstimate + c.valueSizeHint.SizeHint(entry.Value)
+	return min(max(appendBufferCapacity, hint), lengthSize+maxEntrySize)
+}
+
+// appends reports whether the codec appends keys or values without allocating a buffer
+// for each.
+//
+// Returns bool which is true when the key or value codec supports appending.
+func (c *BinaryCodec[K, V]) appends() bool {
+	return c.appendKeyCodec != nil || c.appendValueCodec != nil
+}
+
+// appendPayload appends an entry's payload, as Encode returns it.
+//
+// Takes buffer ([]byte) which is the encoding so far.
+// Takes entry (wal_domain.Entry[K, V]) which is the entry to append.
+//
+// Returns []byte which is the extended buffer.
+// Returns error when encoding fails.
+func (c *BinaryCodec[K, V]) appendPayload(buffer []byte, entry wal_domain.Entry[K, V]) ([]byte, error) {
+	if entry.Operation == wal_domain.OpBatch {
+		payload, err := c.Encode(entry)
+		if err != nil {
+			return buffer, err
+		}
+		return append(buffer, payload...), nil
+	}
+	if c.fastKeyCodec != nil && c.fastValueCodec != nil {
+		return c.appendPayloadFast(buffer, entry)
+	}
+
+	var fixed [fixedPayloadSize]byte
+	encodeFixedFields(fixed[:], entry.Operation, entry.Timestamp, entry.ExpiresAt)
+	buffer = append(buffer, fixed[:]...)
+
+	buffer, err := c.appendKey(buffer, entry.Key)
+	if err != nil {
+		return buffer, fmt.Errorf("encoding key: %w", err)
+	}
+	buffer, err = c.appendValue(buffer, entry)
+	if err != nil {
+		return buffer, fmt.Errorf("encoding value: %w", err)
+	}
+	return appendTags(buffer, entry.Tags), nil
+}
+
+// appendPayloadFast appends an entry's payload with the fast key and value codecs,
+// encoding it in place in the buffer.
+//
+// Takes buffer ([]byte) which is the encoding so far.
+// Takes entry (wal_domain.Entry[K, V]) which is the entry to append; it is not a batch.
+//
+// Returns []byte which is the extended buffer, or the buffer as it was on error.
+// Returns error when the key or value codec fails.
+func (c *BinaryCodec[K, V]) appendPayloadFast(buffer []byte, entry wal_domain.Entry[K, V]) ([]byte, error) {
+	keySize := c.fastKeyCodec.KeySize(entry.Key)
+	valueSize := c.getValueSize(entry)
+	tagsSize := c.calculateTagsSize(entry.Tags)
+	payloadSize := fixedPayloadSize + uint32Size + keySize + uint32Size + valueSize + uint16Size + tagsSize
+
+	start := len(buffer)
+	buffer = slices.Grow(buffer, payloadSize)[:start+payloadSize]
+	payload := buffer[start:]
+	offset := encodeFixedFields(payload, entry.Operation, entry.Timestamp, entry.ExpiresAt)
+
+	offset, err := c.encodeKeyFast(payload, offset, entry.Key, keySize)
+	if err != nil {
+		return buffer[:start], err
+	}
+	offset, err = c.encodeValueFast(payload, offset, entry, valueSize)
+	if err != nil {
+		return buffer[:start], err
+	}
+	encodeTags(payload, offset, entry.Tags)
+	return buffer, nil
+}
+
+// appendKey appends a key with its length prefix.
+//
+// Takes buffer ([]byte) which is the encoding so far.
+// Takes key (K) which is the key.
+//
+// Returns []byte which is the extended buffer.
+// Returns error when the key codec fails.
+func (c *BinaryCodec[K, V]) appendKey(buffer []byte, key K) ([]byte, error) {
+	lengthAt := len(buffer)
+	buffer = append(buffer, 0, 0, 0, 0)
+	var err error
+	if c.appendKeyCodec != nil {
+		buffer, err = c.appendKeyCodec.AppendKey(buffer, key)
+	} else {
+		var keyBytes []byte
+		keyBytes, err = c.keyCodec.EncodeKey(key)
+		buffer = append(buffer, keyBytes...)
+	}
+	if err != nil {
+		return buffer, err
+	}
+	binary.BigEndian.PutUint32(buffer[lengthAt:], safeconv.IntToUint32(len(buffer)-lengthAt-uint32Size))
+	return buffer, nil
+}
+
+// appendValue appends a set entry's value with its length prefix, or an empty value for
+// other operations.
+//
+// Takes buffer ([]byte) which is the encoding so far.
+// Takes entry (wal_domain.Entry[K, V]) which holds the value.
+//
+// Returns []byte which is the extended buffer.
+// Returns error when the value codec fails.
+func (c *BinaryCodec[K, V]) appendValue(buffer []byte, entry wal_domain.Entry[K, V]) ([]byte, error) {
+	lengthAt := len(buffer)
+	buffer = append(buffer, 0, 0, 0, 0)
+	if entry.Operation != wal_domain.OpSet {
+		return buffer, nil
+	}
+	var err error
+	if c.appendValueCodec != nil {
+		buffer, err = c.appendValueCodec.AppendValue(buffer, entry.Value)
+	} else {
+		var valueBytes []byte
+		valueBytes, err = c.valueCodec.EncodeValue(entry.Value)
+		buffer = append(buffer, valueBytes...)
+	}
+	if err != nil {
+		return buffer, err
+	}
+	binary.BigEndian.PutUint32(buffer[lengthAt:], safeconv.IntToUint32(len(buffer)-lengthAt-uint32Size))
+	return buffer, nil
 }
 
 // EncodeWithCRC encodes an entry with CRC32 checksum using a pooled buffer.
@@ -957,18 +1156,29 @@ func NewBinaryCodec[K comparable, V any](
 	valueCodec wal_domain.ValueCodec[V],
 ) *BinaryCodec[K, V] {
 	codec := &BinaryCodec[K, V]{
-		keyCodec:       keyCodec,
-		valueCodec:     valueCodec,
-		fastKeyCodec:   nil,
-		fastValueCodec: nil,
+		keyCodec:         keyCodec,
+		valueCodec:       valueCodec,
+		fastKeyCodec:     nil,
+		fastValueCodec:   nil,
+		appendKeyCodec:   nil,
+		appendValueCodec: nil,
+		valueSizeHint:    nil,
 	}
 
-	//nolint:govet // generic assertion valid at runtime
 	if fk, ok := keyCodec.(wal_domain.FastKeyCodec[K]); ok {
 		codec.fastKeyCodec = fk
 	}
-	if fv, ok := valueCodec.(wal_domain.FastValueCodec[V]); ok { //nolint:govet // generic assertion valid at runtime
+	if fv, ok := valueCodec.(wal_domain.FastValueCodec[V]); ok {
 		codec.fastValueCodec = fv
+	}
+	if ak, ok := keyCodec.(wal_domain.AppendKeyCodec[K]); ok {
+		codec.appendKeyCodec = ak
+	}
+	if av, ok := valueCodec.(wal_domain.AppendValueCodec[V]); ok {
+		codec.appendValueCodec = av
+	}
+	if hint, ok := valueCodec.(wal_domain.SizeHintValueCodec[V]); ok {
+		codec.valueSizeHint = hint
 	}
 
 	return codec
@@ -1051,6 +1261,22 @@ func encodeTags(buffer []byte, offset int, tags []string) {
 		copy(buffer[offset:], tag)
 		offset += len(tag)
 	}
+}
+
+// appendTags appends a tag count followed by each length-prefixed tag, as encodeTags
+// writes them.
+//
+// Takes buffer ([]byte) which is the encoding so far.
+// Takes tags ([]string) which are the tags.
+//
+// Returns []byte which is the extended buffer.
+func appendTags(buffer []byte, tags []string) []byte {
+	buffer = binary.BigEndian.AppendUint16(buffer, safeconv.IntToUint16(len(tags)))
+	for _, tag := range tags {
+		buffer = binary.BigEndian.AppendUint16(buffer, safeconv.IntToUint16(len(tag)))
+		buffer = append(buffer, tag...)
+	}
+	return buffer
 }
 
 // decodeComponent reads a length-prefixed component from the buffer.
